@@ -522,6 +522,17 @@ export class Flow {
     }, undefined, (e) => console.warn('asset', id, e));
   }
 
+  // load a GLB into a make() holder in place of its placeholder (fix = orient / scale the model in the holder's space)
+  swapModel(holder, file, fix) {
+    (this.modelLoader ||= new GLTFLoader()).load(file, (g) => {
+      const m = g.scene; fix?.(m);
+      m.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
+      const ph = holder.userData.placeholder; if (ph) ph.removeFromParent();
+      holder.userData.swapped = true; holder.add(m);
+      holder.userData.bladeLen = 0;                                          // the knife's blade length is measured again from the model
+    }, undefined, (e) => console.warn('model', file, e));
+  }
+
   // ---------------------------------------------------------------- build the stations
   build() {
     const G = this.group;
@@ -548,6 +559,14 @@ export class Flow {
     this.board = this.make('board', PH.board); this.board.position.copy(L.board); this.board.rotation.y = Math.PI / 2; G.add(this.board);
     this.zones.board = { obj: this.board, off: V(0, 0.02, 0), r: 0.13, hover: 0.07 };
     this.knife = this.make('knife', PH.knife); this.knife.position.copy(L.knife); this.knife.rotation.y = Math.PI / 2; G.add(this.knife);
+    // real models for the cutting board and the knife (assets/models); the placeholders stay until they have loaded
+    this.swapModel(this.board, 'assets/models/doma.glb', (m) => {              // board: long side on x, lying on y = 0; scaled down to the placeholder's footprint
+      m.scale.setScalar(Math.min(0.22 / 0.464, 0.15 / 0.268, 0.016 / 0.034));
+    });
+    this.swapModel(this.knife, 'assets/models/knife.glb', (m) => {             // modelled blade +x, edge -y, on its edge: lay it flat as the
+      m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(-1, 0, 0), V(0, 0, 1), V(0, 1, 0)));   // code expects (blade -x, edge -z)
+      m.position.y = 0.004;
+    });
     this.mold = null;   // made once the recipe is known
     // back shelf: bottles + fruit basket + fir pot
     this.bottles = {};
