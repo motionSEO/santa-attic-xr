@@ -95,6 +95,8 @@ export const STAGE_LINES = {
   basin:   '받은 선물을 수반 위에 놓아보세요.'
 };
 const LID_UP = 0.09;           // how high the mold lid hovers before the hands press it down
+// hand-motion guide board: fixed on the far edge of the making desk (x = far edge, z = across the desk), leaning back `tilt` degrees
+const GUIDE = { x: 0.19, z: -0.32, lift: 0.04, tilt: 45, scale: 0.9, stageComp: 1 };
 const josa = (w, a, b) => { const c = w.charCodeAt(w.length - 1); return (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28) ? a : b; };
 
 // ------------------------------------------------------------------ layout in the attic (world metres)
@@ -429,8 +431,8 @@ function useSpaceModels(K) {
   PH.fruitHalf = (id) => id === 'lemon' ? onFloor(K.lemonHalf(1), K.LEMON_LEN / 2) : half(id);
 }
 
-// which hand motion the guide board shows. Only four moments get one: pouring a bottle into the mortar (pour),
-// pulling an ingredient drawer open (grab, set in naturalsHint), pounding in the mortar (pound = 'Prep') and pressing
+// which hand motion the guide board shows. Only these moments get one: pouring a bottle into the mortar (pour),
+// pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the right (pinch, naturalsHint), pounding in the mortar (pound = 'Prep') and pressing
 // the filled mold (press). Every other step hides the board.
 function guideFor(title = '') {
   if (title.startsWith('03 재료 수집')) return 'pour';
@@ -558,7 +560,9 @@ export class Flow {
         const id = L.drawers[i]; if (!id) return;
         const front = x.parts[0].o, plate = x.parts.find(p => /^NameTag/.test(p.o.name))?.o || front;
         const c = new THREE.Box3().setFromObject(front).getCenter(V());
-        this.drawers.push({ obj: front, ds: x, id, c, tag: plate, open: false, item: null });
+        const d = { obj: front, ds: x, id, c, tag: plate, open: false, item: null };
+        this.drawers.push(d);
+        this.knobGrab(d);
       });
     } else {
       const dObjs = []; this.root.traverse(o => { if (/^Drawer00[2-7]$/.test(o.name)) dObjs.push(o); });
@@ -996,7 +1000,7 @@ export class Flow {
   }
 
   // hand-motion guide (rush-xr-ui GuidePanel): a chalkboard with two hands looping the motion for the current step.
-  // It hangs low on the right of the view (VR and PC) and hides when the step needs no special motion.
+  // It stands fixed on the far edge of the desk, tilted 45 degrees towards the player, and hides when the step needs no special motion.
   setGuide(name) {
     if (!this.guide) {
       const g = this.guide = new GuidePanel();
@@ -1022,16 +1026,22 @@ export class Flow {
   }
   updateGuide(dt) {
     const g = this.guide; if (!g || !this.guideName) return;
-    g.visible = !!(this.santa?.object.visible);
-    if (!g.visible) return;
+    g.visible = true;
     g.update(dt);
-    const S = 0.75; g.scale.setScalar(S);
-    // fixed right under Nicolas's speech bubble (where the bubble hangs, whether he is talking or not)
-    const bubbleH = 0.46 * 661 / 1550 * 1.55;
-    const target = this.bubbleSpot().add(V(0, -(bubbleH / 2 + 0.27 * S / 2 + 0.03), 0));
-    if (!g.userData.placed || g.position.distanceTo(target) > 0.6) { g.userData.placed = true; g.position.copy(target); }
-    g.position.lerp(target, 1 - Math.exp(-dt * 5));
-    const head = this.headPos(); g.lookAt(head.x, g.position.y + (head.y - g.position.y) * 0.5, head.z);
+    if (g.userData.placed) return;
+    // fixed in the room: standing on the far edge of the making desk (right of the recipe book), leaning back 45 degrees
+    // like a lectern so it faces the player's eyes. The hands inside keep their own viewing angle (the board's tilt is taken
+    // off their stage), so the motion reads the same as on an upright board.
+    g.userData.placed = true;
+    const S = GUIDE.scale, T = THREE.MathUtils.degToRad(GUIDE.tilt), h = 0.27 * 1.06 * S;
+    g.scale.setScalar(S);
+    const foot = V(GUIDE.x, DESK_Y + GUIDE.lift, GUIDE.z);
+    const toP = V(L.stand.x - foot.x, 0, L.stand.z - foot.z).normalize();
+    const up = toP.clone().multiplyScalar(-Math.sin(T)).add(V(0, Math.cos(T), 0));
+    const n = toP.clone().multiplyScalar(Math.cos(T)).add(V(0, Math.sin(T), 0));
+    g.position.copy(foot).addScaledVector(up, h / 2);
+    g.lookAt(g.position.clone().add(n));
+    if (g.stage) g.stage.rotation.x -= T * GUIDE.stageComp;
   }
 
   // ================================================================ 00 opening: Nicolas opens the door, walks in, waves and talks
@@ -1416,12 +1426,12 @@ export class Flow {
   naturalsHint() {
     const left = this.s.recipe.naturals.filter(id => !this.s.done.has(id));
     const lines = left.map(id => `${ING[id].name}(${LOC[ING[id].location]})`).join(', ');
-    this.setHint('03~04 자연재료 수집 · 손질', `레시피북을 보며 ${lines}${josa(lines, '을', '를')} 모아 손질한 뒤 절구에 넣어주세요.${left.some(id => ING[id].location === 'drawer') ? ' 서랍은 멀리 있으니 손으로 가리킨 뒤 집으면 열려요 (PC: 클릭).' : ''}`);
+    this.setHint('03~04 자연재료 수집 · 손질', `레시피북을 보며 ${lines}${josa(lines, '을', '를')} 모아 손질한 뒤 절구에 넣어주세요.${left.some(id => ING[id].location === 'drawer') ? ' 서랍은 손잡이를 쥐고 앞으로 당기면 열려요 (PC: 클릭).' : ''}`);
     const next = this.nextNeeded();
     this.setMarkers([next && this.locationTarget(next)]);                     // only the next ingredient of the recipe
-    // motion guide for that ingredient: a drawer one -> pull the drawer (grab), a bottle one -> pour
+    // motion guide for that ingredient: a drawer one -> pull the drawer (grab), a bottle one -> pour, a herb in the pots on the right -> pinch
     const loc = ING[next]?.location;
-    this.setGuide(loc === 'drawer' ? 'grab' : loc === 'shelf' ? 'pour' : null);
+    this.setGuide(loc === 'drawer' ? 'grab' : loc === 'shelf' ? 'pour' : loc === 'pot' ? 'pinch' : null);
     this.pages.redraw();
   }
   locationTarget(id) {
@@ -1460,6 +1470,24 @@ export class Flow {
   }
 
   // drawers
+  // VR: the knob is a handle of the herb garden's input hub. Close the fist (or pinch) on it and pull: the drawer slides out
+  // along its rails and follows the hand (drawers.js turns the hand position into how far it is open). Let go = it stays
+  // where it is (nearly shut = it closes by itself). PC keeps the click on the drawer (toggleDrawer).
+  knobGrab(d) {
+    const ds = this.drawerSet, x = d.ds; if (!this.garden || !ds) return;
+    const knob = x.parts.find(p => /^Drawer_Knob/.test(p.o.name))?.o || d.obj;
+    const src = { id: 'hand', hold: V(), hvel: V(), pos: V() }; let anchor = null;
+    this.garden.addGrabbable({
+      object: knob, meshes: [], modes: ['fist', 'pinch'], reach: 0.06,   // meshes: [] = the mouse does not take it (PC clicks open drawers)
+      distance: (p) => Math.max(0, ds.knobPos(x).distanceTo(p) - 0.02),
+      onGrab: (a) => {
+        anchor = a; a.getWorldPosition(src.hold);
+        ds.grabs.set(src, { d: x, t0: x.t, p0: src.hold.clone() }); x.shut = false;
+      },
+      onRelease: () => { if (!anchor) return; anchor = null; ds.drop(src); d.open = x.t >= 0.15; },
+      update: () => { if (anchor) anchor.getWorldPosition(src.hold); }
+    });
+  }
   toggleDrawer(d) {
     if (d.busy) return; d.busy = true; setTimeout(() => d.busy = false, 500);
     d.open = !d.open;
@@ -1737,31 +1765,32 @@ export class Flow {
     this.later(1.6, () => this.toLetter());
   }
 
-  // ================================================================ 09 hand letter (modules/hand-letter.js), on the wrapping table
-  // A big letter paper stands in front of the player (its stand goes down to the wrapping table). Pick up the pencil next to it
-  // and write with the pencil tip (Quest hands: pinch / fist, controllers: trigger / grip, PC: hold the left button and drag).
-  // [지우기] 1 s / [보내기] 0.7 s held down. Sending folds the letter and it flies away, then it becomes the envelope.
+  // ================================================================ 09 hand letter (modules/hand-letter.js, used as it came)
+  // A parchment picture letter ("Dear Stranger...") lies flat on the wrapping table in front of the player. Pick up the quill
+  // (pinch or fist: it settles into a writing grip), dip it in one of the five paint pots on the left and draw. On the right:
+  // the [각도] handle, [지우기] (1 s) and [보내기] (0.7 s, nearest to you). Sending folds the letter and it flies away.
+  // PC: hold the left button and drag on the paper.
   toLetter() {
     this.s.step = 'letter';
     const gp = wp(this.gift).add(V(0.06, 0, 0.3)); this.tweenTo(this.gift, gp, null, 0.8, () => this.restBelow(this.gift));
     if (!this.handLetter) {
       const hl = this.handLetter = createHandLetter({
-        renderer: this.renderer, scene: this.scene, camera: this.camera, parent: this.rig || this.scene,
-        lang: 'ko', texts: { dear: '이름 모를 산타에게' }, storageKey: 'santa-attic-hand-letter-pose',
+        renderer: this.renderer, scene: this.scene, camera: this.camera,
+        parent: this.scene,                                // placed in world space (the player rig is turned to face the desk)
+        lang: 'ko', storageKey: 'santa-attic-hand-letter-v2',
+        deskY: DESK_Y,                                     // lies flat on the wrapping table
         addLight: false,                                   // the attic has its own lights (a hemisphere light would light the whole room)
-        floorY: () => DESK_Y,                              // the stand rests on the wrapping table
       });
-      // the room renders with AgX tone mapping: keep the paper, buttons and handles at the colours of the design
-      for (const o of [hl.letter.group, hl.letter.stand, hl.letter.shadow]) o.traverse((m) => { if (m.isMesh && m.material.isMeshBasicMaterial) m.material.toneMapped = false; });
-      hl.onBeforeSend = (png) => { this.letterImage = png; };
+      // the room renders with AgX tone mapping: keep the parchment, paint pots and buttons at the colours of the design
+      hl.anchor.traverse((m) => { if (m.isMesh && m.material.isMeshBasicMaterial) m.material.toneMapped = false; });
+      hl.onBeforeSend = (img) => { this.letterImage = img; };
       hl.onSend = () => this.sfx('letter');
       hl.onDone = () => this.finishLetter();
-      hl.letter.onInk = () => Foley.press?.(wp(hl.letter.paper));   // a soft tap when a pen colour is picked
-      hl.letter.handedOf = (i) => this.garden?.hands.find(s => s.hand === this.renderer.xr.getHand(i))?.handedness;   // pencil grip: which hand
+      hl.onColor = () => Foley.press?.(wp(hl.letter.paper));   // a soft tap when a paint pot is picked
     }
     this.letterImage = null;
     this.handLetter.show(); this.stageSay('letter', 7);
-    this.setHint('09 손편지', '편지지 옆의 연필을 집어(꼬집거나 쥐어서) 이름 모를 산타에게 편지를 써보세요. 다 쓰면 [보내기]를 잠시 누르고 있어요. 아래 색 동그라미로 펜 색을 고르고, 오른쪽 [각도] 손잡이로 편지지를 맞출 수 있어요. (PC: 종이 위에서 왼쪽 버튼을 누른 채 끌어서 쓰기)');
+    this.setHint('09 손편지', '깃펜을 집어(꼬집거나 쥐어서) 이름 모를 산타에게 그림편지를 그려보세요. 왼쪽 물감 통에 펜 끝을 담그면 색이 바뀌어요. 다 그리면 오른쪽 맨 아래 [보내기]를 잠시 누르고 있어요. (PC: 종이 위에서 왼쪽 버튼을 누른 채 끌어서 그리기)');
     this.setMarkers([]);
   }
   finishLetter() {
@@ -2291,18 +2320,8 @@ export class Flow {
       for (const s of this.garden?.hands || []) if (s.connected && s.pinch && s.point.distanceTo(wp(this.wrapHandle)) < 0.06) { this.wrapGrab = s; }
       if (this.wrapGrab) { if (!this.wrapGrab.pinch) this.wrapGrab = null; else if (this.wrapGrab.point.distanceTo(wp(this.bomb)) < 0.1) this.coverWrap(); }
     }
-    // hand letter (09): its own pencil, hands / controllers / mouse
-    if (this.handLetter) {
-      // PC: the view looks down at the workbench, so the paper would sink into the desk. Draw it over the room like UI.
-      // VR: normal depth, so your own hands stay in front of the paper.
-      const overlay = !this.renderer.xr.isPresenting, L2 = this.handLetter.letter;
-      if (L2.overlay !== overlay) {
-        L2.overlay = overlay;
-        for (const o of [L2.paper, L2.pencil]) o.traverse((m) => { if (m.isMesh && m !== L2.cursor) { m.material.depthTest = !overlay; m.material.needsUpdate = true; } });
-        for (const h of L2.handles) h.mesh.material.depthTest = !overlay;
-      }
-      this.handLetter.update(dt);
-    }
+    // hand letter (09): its own quill, hands / mouse
+    if (this.handLetter) this.handLetter.update(dt);
   }
 }
 

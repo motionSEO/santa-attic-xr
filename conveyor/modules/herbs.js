@@ -153,7 +153,7 @@ window.herbsReady = Promise.all([
         for (const it of this.items) if (!it.held) consider(it.mesh.getWorldPosition(_v).distanceTo(point), { type: 'item', it }, mode === 'fist' ? 0.07 : 0.045);
       }
       for (const g of this.grabbables) if (g.modes.includes(mode) && !g.held && g.enabled !== false && g.object.visible) consider(g.distance(point), { type: 'ext', g }, g.reach ?? 0.08);
-      if (mode === 'pinch' && !best) for (const p of this.plants) consider(this.plantDistance(p, point), { type: 'plant', p }, 0.02);
+      if (mode === 'pinch' && !best) for (const p of this.plants) consider(this.plantDistance(p, point), { type: 'plant', p }, 0.03);
       return best;
     }
 
