@@ -528,6 +528,157 @@ var I = {
 			}
 		]
 	},
+	pinch: {
+		title: "집어 들기",
+		en: "Pinch",
+		hint: "엄지와 검지 끝을 맞대어 집으세요",
+		duration: 2,
+		view: {
+			yaw: 90,
+			pitch: 6,
+			x: .045
+		},
+		props: { bead: {
+			type: "sphere",
+			s: .012,
+			attach: "R",
+			pos: z
+		} },
+		keys: [
+			{
+				t: 0,
+				R: U({
+					...R,
+					curl: [
+						.15,
+						.2,
+						.12,
+						.1,
+						.08
+					],
+					opp: .2,
+					spread: .3,
+					pos: [
+						.06,
+						0,
+						.04
+					],
+					rot: [
+						20,
+						0,
+						0
+					]
+				}),
+				props: { bead: { alpha: 0 } }
+			},
+			{
+				t: .4,
+				R: U({
+					...R,
+					curl: [
+						.8,
+						.6,
+						.15,
+						.12,
+						.1
+					],
+					spread: .3,
+					pos: [
+						.06,
+						0,
+						.04
+					],
+					rot: [
+						20,
+						0,
+						0
+					]
+				}),
+				props: { bead: { alpha: 0 } }
+			},
+			{
+				t: .45,
+				props: { bead: { alpha: 1 } }
+			},
+			{
+				t: .75,
+				R: U({
+					...R,
+					curl: [
+						.8,
+						.6,
+						.15,
+						.12,
+						.1
+					],
+					spread: .3,
+					pos: [
+						.06,
+						.025,
+						.05
+					],
+					rot: [
+						15,
+						0,
+						0
+					]
+				}),
+				props: { bead: { alpha: 1 } }
+			},
+			{
+				t: .9,
+				R: U({
+					...R,
+					curl: [
+						.15,
+						.2,
+						.12,
+						.1,
+						.08
+					],
+					opp: .2,
+					spread: .3,
+					pos: [
+						.06,
+						.025,
+						.05
+					],
+					rot: [
+						15,
+						0,
+						0
+					]
+				}),
+				props: { bead: { alpha: 0 } }
+			},
+			{
+				t: 1,
+				R: U({
+					...R,
+					curl: [
+						.15,
+						.2,
+						.12,
+						.1,
+						.08
+					],
+					opp: .2,
+					spread: .3,
+					pos: [
+						.06,
+						0,
+						.04
+					],
+					rot: [
+						20,
+						0,
+						0
+					]
+				}),
+				props: { bead: { alpha: 0 } }
+			}
+		]
+	},
 	pluck: {
 		title: "잎·꽃잎 떼기",
 		hint: "엄지와 검지로 집고 위로 떼어내세요",
@@ -673,14 +824,14 @@ var I = {
 		]
 	},
 	cut: {
-		title: "자르기",
-		en: "Cut",
-		hint: "칼을 쥔 손을 위아래로",
+		title: "손질하기",
+		en: "Prep",
+		hint: "칼을 눕혀 쥐고 위아래로 썰기",
 		duration: 2.2,
 		view: {
-			yaw: 25,
-			pitch: 22,
-			x: 0
+			yaw: 80,
+			pitch: 14,
+			x: .02
 		},
 		props: {
 			knife: {
@@ -688,21 +839,21 @@ var I = {
 				attach: "R",
 				pos: [
 					0,
-					-.02,
-					-.055
+					-.03,
+					-.075
 				],
 				rot: [
-					0,
-					0,
-					-90
+					-90,
+					-90,
+					0
 				]
 			},
 			lemon: {
 				type: "lemon",
 				pos: [
-					.005,
-					-.075,
-					-.02
+					.03,
+					-.05,
+					-.08
 				]
 			}
 		},
@@ -712,12 +863,12 @@ var I = {
 				R: U({
 					...L,
 					pos: [
-						.04,
-						.05,
-						.04
+						.03,
+						.045,
+						.06
 					],
 					rot: [
-						0,
+						12,
 						0,
 						-90
 					]
@@ -732,9 +883,9 @@ var I = {
 				R: U({
 					...L,
 					pos: [
-						.04,
-						0,
-						.04
+						.03,
+						-.004,
+						.06
 					],
 					rot: [
 						0,
@@ -748,12 +899,12 @@ var I = {
 				R: U({
 					...L,
 					pos: [
-						.04,
-						.05,
-						.04
+						.03,
+						.045,
+						.06
 					],
 					rot: [
-						0,
+						12,
 						0,
 						-90
 					]
@@ -764,9 +915,9 @@ var I = {
 				R: U({
 					...L,
 					pos: [
-						.04,
-						0,
-						.04
+						.03,
+						-.004,
+						.06
 					],
 					rot: [
 						0,
@@ -780,12 +931,12 @@ var I = {
 				R: U({
 					...L,
 					pos: [
-						.04,
-						.05,
-						.04
+						.03,
+						.045,
+						.06
 					],
 					rot: [
-						0,
+						12,
 						0,
 						-90
 					]
@@ -1517,10 +1668,17 @@ var I = {
 		]
 	},
 	pound: {
-		title: "손질하기",
-		en: "Prep",
-		hint: "도구를 쥐고 위아래로 내리치세요",
-		duration: 2,
+		title: "빻기",
+		en: "Grind",
+		hint: "절굿공이를 쥐고 빙글빙글 돌리세요",
+		duration: 2.4,
+		view: {
+			yaw: 40,
+			pitch: 24,
+			x: 0,
+			y: .03
+		},
+		linear: !0,
 		props: {
 			pestle: {
 				type: "pestle",
@@ -1551,14 +1709,14 @@ var I = {
 				R: U({
 					...L,
 					pos: [
-						0,
-						.05,
+						.02,
+						.016,
 						.04
 					],
 					rot: [
 						0,
 						0,
-						-90
+						-82
 					]
 				}),
 				props: {
@@ -1567,18 +1725,50 @@ var I = {
 				}
 			},
 			{
+				t: .125,
+				R: U({
+					...L,
+					pos: [
+						.0141,
+						.016,
+						.0541
+					],
+					rot: [
+						5.7,
+						0,
+						-84.3
+					]
+				})
+			},
+			{
 				t: .25,
 				R: U({
 					...L,
 					pos: [
 						0,
-						.01,
-						.04
+						.016,
+						.06
 					],
 					rot: [
-						0,
+						8,
 						0,
 						-90
+					]
+				})
+			},
+			{
+				t: .375,
+				R: U({
+					...L,
+					pos: [
+						-.0141,
+						.016,
+						.0541
+					],
+					rot: [
+						5.7,
+						0,
+						-95.7
 					]
 				})
 			},
@@ -1587,14 +1777,30 @@ var I = {
 				R: U({
 					...L,
 					pos: [
-						0,
-						.05,
+						-.02,
+						.016,
 						.04
 					],
 					rot: [
 						0,
 						0,
-						-90
+						-98
+					]
+				})
+			},
+			{
+				t: .625,
+				R: U({
+					...L,
+					pos: [
+						-.0141,
+						.016,
+						.0259
+					],
+					rot: [
+						-5.7,
+						0,
+						-95.7
 					]
 				})
 			},
@@ -1603,14 +1809,30 @@ var I = {
 				R: U({
 					...L,
 					pos: [
-						0,
-						.01,
-						.04
+						-0,
+						.016,
+						.02
 					],
 					rot: [
-						0,
+						-8,
 						0,
 						-90
+					]
+				})
+			},
+			{
+				t: .875,
+				R: U({
+					...L,
+					pos: [
+						.0141,
+						.016,
+						.0259
+					],
+					rot: [
+						-5.7,
+						0,
+						-84.3
 					]
 				})
 			},
@@ -1619,14 +1841,14 @@ var I = {
 				R: U({
 					...L,
 					pos: [
-						0,
-						.05,
+						.02,
+						.016,
 						.04
 					],
 					rot: [
+						-0,
 						0,
-						0,
-						-90
+						-82
 					]
 				}),
 				props: {
@@ -2025,17 +2247,21 @@ var I = {
 	}
 }, oe = [
 	"grab",
+	"pinch",
+	"cut",
 	"pound",
 	"pour",
 	"press"
 ], G = {
 	grab: "grab",
-	pluck: "grab",
 	squeeze: "grab",
-	cut: "pound",
-	tear: "pound",
-	snap: "pound",
+	pinch: "pinch",
+	pluck: "pinch",
+	cut: "cut",
+	tear: "cut",
+	snap: "cut",
 	pound: "pound",
+	grind: "pound",
 	pour: "pour",
 	press: "press",
 	wrap: "press"
@@ -2085,17 +2311,18 @@ function ce(t, n) {
 				0
 			]);
 			break;
-		case "knife":
-			i(new e.CylinderGeometry(.007, .007, .07, 8), [
-				0,
-				0,
-				0
-			]), i(new e.BoxGeometry(.003, .09, .022), [
-				0,
-				.08,
-				-.006
-			]);
+		case "knife": {
+			let t = new e.Matrix4().set(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1), n = new e.Shape();
+			n.moveTo(.05, .006), n.lineTo(.1, .004), n.quadraticCurveTo(.16, 0, .185, -.036), n.quadraticCurveTo(.15, -.044, .07, -.044), n.lineTo(.05, -.044), n.closePath();
+			let r = new e.ExtrudeGeometry(n, {
+				depth: .003,
+				bevelEnabled: !1
+			});
+			r.translate(0, 0, -.0015), r.applyMatrix4(t), i(r).userData.flat = !0;
+			let a = new e.CapsuleGeometry(.011, .05, 4, 10);
+			a.scale(.8, 1, 1.2), a.translate(0, .012, -.008), i(a);
 			break;
+		}
 		case "bottle":
 			i(new e.CylinderGeometry(.017, .017, .085, 14), [
 				0,
@@ -2196,9 +2423,10 @@ var ue = class extends e.Group {
 			yaw: 0,
 			pitch: 38,
 			x: 0,
+			y: 0,
 			...r.view
 		};
-		this.stage.rotation.set(J(i.pitch), J(i.yaw), 0, "XYZ"), this.stage.position.set(i.x, -.025, .06), this.name = t, this.time = 0, this.loops = 0;
+		this.stage.rotation.set(J(i.pitch), J(i.yaw), 0, "XYZ"), this.stage.position.set(i.x, -.025 + i.y, .06), this.name = t, this.time = 0, this.loops = 0;
 		for (let e of Object.values(this.props)) e.parent?.remove(e);
 		this.props = {};
 		for (let [t, n] of Object.entries(r.props || {})) {
@@ -2212,7 +2440,7 @@ var ue = class extends e.Group {
 			o.traverse((e) => {
 				e.isMesh && c.push(e);
 			});
-			for (let e of c) e.material = i, r ? s.push(h(e, d).material) : m(e, a);
+			for (let e of c) e.material = i, r || e.userData.flat ? s.push(h(e, d).material) : m(e, a);
 			o.userData = {
 				def: n,
 				mats: s
@@ -2241,11 +2469,15 @@ var ue = class extends e.Group {
 				break;
 			}
 		}
-		if (r || i) return r ? !i || i.t === r.t ? r.v : {
+		if (!r && !i) return;
+		if (!r) return i.v;
+		if (!i || i.t === r.t) return r.v;
+		let a = (n - r.t) / (i.t - r.t);
+		return {
 			a: r.v,
 			b: i.v,
-			u: se((n - r.t) / (i.t - r.t))
-		} : i.v;
+			u: this.gesture?.linear ? a : se(a)
+		};
 	}
 	update(e) {
 		let t = this.gesture;
