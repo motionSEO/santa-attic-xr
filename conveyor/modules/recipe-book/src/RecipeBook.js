@@ -153,7 +153,7 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
   function dataTex(uri, flipY) { const img = new Image(); const t = new THREE.Texture(img); img.onload = () => { t.needsUpdate = true; }; img.src = uri;
     t.colorSpace = THREE.SRGBColorSpace; t.flipY = flipY; t.anisotropy = 8; return t; }
   const sheetTex = dataTex(A.paperSheet, true), spreadTex = dataTex(A.paperSpread, false);
-  const paperLook = (map, extra) => new THREE.MeshStandardMaterial(Object.assign({ map, color: 0x7a7a7a, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.62, roughness: 0.95, metalness: 0, toneMapped: false }, extra));
+  const paperLook = (map, extra) => new THREE.MeshStandardMaterial(Object.assign({ map, color: 0x7a7a7a, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: 0.62, roughness: 0.95, metalness: 0, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 }, extra));   // loose sheets always win the depth test over the page they lie on (VR depth buffers are coarse)
   const paperMat = paperLook(sheetTex, { side: THREE.DoubleSide, alphaTest: 0.5 });
   const sheets = [];
   for (let i = 0; i < SHEETS; i++) {
@@ -262,17 +262,17 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
      Game hook: completeIngredient() / resetQuests().
      ===================================================================== */
   const RECIPES = {
-    santa: { label: '매지컬 산타', rows: [{ name: 'Fairy Sugar', y0: 345, x1: 2027 }, { name: 'Star Powder', y0: 476, x1: 2070 }, { name: 'Turmeric', y0: 974, x1: 1936 }, { name: 'Rose wood', y0: 1168, x1: 1999 }, { name: 'Lemon', y0: 1368, x1: 1825 }] },
-    tree: { label: '크리스마스 트리', rows: [{ name: 'Fairy Sugar', y0: 345, x1: 2027 }, { name: 'Star Powder', y0: 476, x1: 2070 }, { name: 'Bergamot', y0: 974, x1: 1962 }, { name: 'Fir Needles', y0: 1168, x1: 2027 }, { name: 'Mint', y0: 1368, x1: 1777 }] },
-    ginger: { label: '진저브레드 스파클', rows: [{ name: 'Fairy Sugar', y0: 345, x1: 2027 }, { name: 'Star Powder', y0: 476, x1: 2070 }, { name: 'Ginger', y0: 974, x1: 1838 }, { name: 'Cinnamon', y0: 1168, x1: 1950 }, { name: 'Benzoin', y0: 1368, x1: 1883 }] },
-    snowman: { label: '스노우맨 드리밍', rows: [{ name: 'Fairy Sugar', y0: 345, x1: 2027 }, { name: 'Star Powder', y0: 476, x1: 2070 }, { name: 'Lavender', y0: 974, x1: 1935 }, { name: 'Cedarwood', y0: 1168, x1: 2001 }, { name: 'Coconut Oil', y0: 1368, x1: 2051 }] },
-    silent: { label: '사일런트 나이트', rows: [{ name: 'Fairy Sugar', y0: 345, x1: 2027 }, { name: 'Star Powder', y0: 476, x1: 2070 }, { name: 'Rose', y0: 974, x1: 1758 }, { name: 'Vanilla', y0: 1168, x1: 1880 }, { name: 'Benzoin', y0: 1368, x1: 1883 }] },
-    drift: { label: '스노우드리프트', rows: [{ name: 'Fairy Sugar', y0: 345, x1: 2027 }, { name: 'Star Powder', y0: 476, x1: 2070 }, { name: 'Eucalyptus', y0: 974, x1: 2005 }, { name: 'Lemongrass', y0: 1168, x1: 2042 }, { name: 'Mint', y0: 1368, x1: 1777 }] },
+    santa: { label: '매지컬 산타', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Turmeric', y0: 900, x1: 1906, iy1: 1019, ix1: 1999 }, { name: 'Rose wood', y0: 1109, x1: 1970, iy1: 1229, ix1: 2020 }, { name: 'Lemon', y0: 1320, x1: 1795, iy1: 1441, ix1: 2086 }] },
+    tree: { label: '크리스마스 트리', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Bergamot', y0: 897, x1: 1932, iy1: 1021, ix1: 2086 }, { name: 'Fir Needles', y0: 1109, x1: 1997, iy1: 1229, ix1: 2020 }, { name: 'Mint', y0: 1320, x1: 1747, iy1: 1439, ix1: 1968 }] },
+    ginger: { label: '진저브레드 스파클', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Ginger', y0: 900, x1: 1809, iy1: 1019, ix1: 2020 }, { name: 'Cinnamon', y0: 1110, x1: 1920, iy1: 1229, ix1: 2020 }, { name: 'Benzoin', y0: 1317, x1: 1854, iy1: 1439, ix1: 1999 }] },
+    snowman: { label: '스노우맨 드리밍', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Lavender', y0: 900, x1: 1905, iy1: 1019, ix1: 1968 }, { name: 'Cedarwood', y0: 1110, x1: 1972, iy1: 1229, ix1: 2020 }, { name: 'Coconut Oil', y0: 1320, x1: 2022, iy1: 1439, ix1: 1999 }] },
+    silent: { label: '사일런트 나이트', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Rose', y0: 899, x1: 1728, iy1: 1019, ix1: 1968 }, { name: 'Vanilla', y0: 1110, x1: 1850, iy1: 1229, ix1: 2020 }, { name: 'Benzoin', y0: 1317, x1: 1854, iy1: 1439, ix1: 1999 }] },
+    drift: { label: '스노우드리프트', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Eucalyptus', y0: 898, x1: 1975, iy1: 1019, ix1: 2020 }, { name: 'Lemongrass', y0: 1109, x1: 2012, iy1: 1229, ix1: 1968 }, { name: 'Mint', y0: 1320, x1: 1747, iy1: 1439, ix1: 1968 }] },
   };
   let curRecipe = 'santa', ING = RECIPES.santa.rows;
   const questDoneOf = {};
   function useRecipe(k) { questDoneOf[curRecipe] = questDone; curRecipe = k; ING = RECIPES[k].rows; questDone = questDoneOf[k] || 0; questAnim = null; questAcc = 1; drawSantaStatic(); }
-  const RG_X = 1560, RG_Y = 160, RG_W = 680, RG_H = 1290;            // page region the quest marks live in
+  const RG_X = 1530, RG_Y = 160, RG_W = 710, RG_H = 1420;            // page region the quest marks live in
   const santaCanvas = mkCanvas(PGW, PGH), santaCtx = santaCanvas.getContext('2d');      // with the arrow (used for page turns)
   const santaBase = mkCanvas(PGW, PGH), santaBaseCtx = santaBase.getContext('2d');      // clean page + finished strikes
   const ovCanvas = mkCanvas(RG_W, RG_H), ovCtx = ovCanvas.getContext('2d');             // live marks drawn over the page in the shader
@@ -293,27 +293,30 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
   }
   let questDone = 0, questAnim = null, questClock = 0, questAcc = 0, questWasLive = false;
   const ARROW_DIR = (() => { const x = -125, y = 107, l = Math.hypot(x, y); return [x / l, y / l]; })();   // tail -> tip (down-left)
-  const ARROW_SC = 1.15, ARROW_TIP = [0, 117];                         // tip of the arrow image (px, image space)
-  const arrowPos = i => [ING[i].x1 - 46, ING[i].y0 - 18];                // where the tip points: just above the end of the word
+  const ARROW_SC = 0.9, ARROW_TIP = [0, 117], ARROW_ROT = 24 * Math.PI / 180;   // smaller + tilted towards horizontal so it stays on its own row                         // tip of the arrow image (px, image space)
+  const ARROW_MAXX = 2053;                                             // keep the arrow on the paper (torn edge ~2175)
+  const arrowPos = i => { const it = ING[i];                            // tip touches the end of the ingredient NAME (its own row)
+    return [Math.min(it.x1 + 14, ARROW_MAXX), it.y0 + 24]; };
   function drawStrike(ctx, i, p, ox = 0, oy = 0) {
     if (p <= 0) return;
-    const it = ING[i], w = IMG.strike.width * (it.x1 - 1615) / (2027 - 1615), h = IMG.strike.height, x = 1615 - ox, y = it.y0 - 3 - oy;
+    const it = ING[i], w = IMG.strike.width * (it.x1 - 1585) / (2027 - 1615), h = IMG.strike.height, x = 1585 - ox, y = it.y0 - 3 - oy;
     ctx.save(); ctx.beginPath(); ctx.rect(x, y - 4, w * p, h + 8); ctx.clip();
     ctx.drawImage(IMG.strike, x, y, w, h); ctx.restore();
   }
   function drawArrow(ctx, pos, bob, ox = 0, oy = 0) {   // bob > 0 pulls the arrow back along its direction
-    const w = IMG.arrow.width * ARROW_SC, h = IMG.arrow.height * ARROW_SC;
-    const x = pos[0] - ARROW_DIR[0] * bob - ARROW_TIP[0] * ARROW_SC, y = pos[1] - ARROW_DIR[1] * bob - ARROW_TIP[1] * ARROW_SC;
-    ctx.drawImage(IMG.arrow, x - ox, y - oy, w, h);
+    const w = IMG.arrow.width * ARROW_SC, h = IMG.arrow.height * ARROW_SC, c = Math.cos(ARROW_ROT), sn = Math.sin(ARROW_ROT);
+    const dx = ARROW_DIR[0] * c - ARROW_DIR[1] * sn, dy = ARROW_DIR[0] * sn + ARROW_DIR[1] * c;   // pointing direction after the tilt
+    ctx.save(); ctx.translate(pos[0] - dx * bob - ox, pos[1] - dy * bob - oy); ctx.rotate(ARROW_ROT);
+    ctx.drawImage(IMG.arrow, -ARROW_TIP[0] * ARROW_SC, -ARROW_TIP[1] * ARROW_SC, w, h); ctx.restore();
   }
   // ingredient text recoloured for the blink: dark text pixels of the page become a bright highlight colour
   const fxCache = {};
   function rowFx(i) {
     const key = curRecipe + ':' + i; if (fxCache[key]) return fxCache[key];
-    const it = ING[i], x0 = 1590, y0 = it.y0 - 8, w = it.x1 + 14 - x0, h = 70;
+    const it = ING[i], x0 = 1560, y0 = it.y0 - 8, w = Math.max(it.x1, it.ix1) + 14 - x0, h = it.iy1 + 10 - y0;
     const c = mkCanvas(w, h), g = c.getContext('2d'); g.drawImage(IMG.recipes[curRecipe], x0, y0, w, h, 0, 0, w, h);
     const d = g.getImageData(0, 0, w, h), p = d.data;
-    for (let k = 0; k < p.length; k += 4) { const L = (p[k] + p[k + 1] + p[k + 2]) / 3, a = Math.min(1, Math.max(0, (150 - L) / 60));
+    for (let k = 0; k < p.length; k += 4) { const L = (p[k] + p[k + 1] + p[k + 2]) / 3, a = Math.min(1, Math.max(0, (150 - L) / 60, (p[k] - p[k + 2] - 85) / 40));   // dark name + orange instruction
       p[k] = 214; p[k + 1] = 52; p[k + 2] = 38; p[k + 3] = 255 * a; }
     g.putImageData(d, 0, 0);
     return (fxCache[key] = { c, x: x0, y: y0, w, h });
@@ -376,7 +379,7 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
   }
   /* ---------- page-turn sheets (riffle between spreads) ---------- */
   const FLIPN = 5, flipSheets = [];
-  const pageFaceMat = (side) => new THREE.MeshStandardMaterial({ map: snapTex, emissiveMap: snapTex, color: 0x3a3a3a, emissive: 0xffffff, emissiveIntensity: 0.84, roughness: 0.95, metalness: 0, toneMapped: false, side });
+  const pageFaceMat = (side) => new THREE.MeshStandardMaterial({ map: snapTex, emissiveMap: snapTex, color: 0x3a3a3a, emissive: 0xffffff, emissiveIntensity: 0.84, roughness: 0.95, metalness: 0, toneMapped: false, side, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
   function makeFlipMesh(side) {
     const geo = new THREE.PlaneGeometry(SW, SD, SEG, 1); geo.rotateX(-Math.PI / 2); geo.translate(SW / 2, 0, 0);
     const m = new THREE.Mesh(geo, paperMat); m.userData.base = geo.attributes.position.array.slice(); m.userData.uv0 = geo.attributes.uv.array.slice();
@@ -444,7 +447,7 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
   }
   function emotionAt(u, v) { const x = u * PGW, y = v * PGH; return EMOTIONS.findIndex(e => x >= e.box[0] && x <= e.box[2] && y >= e.box[1] && y <= e.box[3]); }
 
-  const MARK_DUR = 1.1;
+  const MARK_DUR = 0.85;   // 30% faster pencil check (was 1.1)
   let toast = null;
   function updatePage(dt) {
     updateQuests(dt);
@@ -452,7 +455,7 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
     const a = pageAnim; a.t += dt;
     if (a.type === 'mark') {
       const p = clamp01(a.t / MARK_DUR); drawEmotion(a.idx, p); drawPage(emoCanvas, emoCanvas);
-      if (a.t >= MARK_DUR + 0.45) {
+      if (a.t >= MARK_DUR + 0.35) {
         const r = EMOTIONS[a.idx].recipe;
         if (r) { useRecipe(r); startFlip('recipe', 1); }
         else { pageAnim = { type: 'notready', t: 0, idx: a.idx }; toast = `‘${EMOTIONS[a.idx].label}’ 레시피는 아직 준비 중이에요`; ui(); }
@@ -562,10 +565,15 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
     const map = m.material.map; map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = aniso;
     m.userData.glbMat = m.material;
     // light only adds a little shading; the artwork itself comes through unchanged (no ACES wash-out)
-    m.userData.viewMat = new THREE.MeshStandardMaterial({ map: pageTex, emissiveMap: pageTex, color: 0x3a3a3a, emissive: 0xffffff, emissiveIntensity: 0.84, roughness: 0.95, metalness: 0, toneMapped: false });
+    m.userData.viewMat = new THREE.MeshStandardMaterial({ map: pageTex, emissiveMap: pageTex, color: 0x3a3a3a, emissive: 0xffffff, emissiveIntensity: 0.84, roughness: 0.95, metalness: 0, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });   // page art wins over the page-block rim right under it
     addOverlay(m.userData.viewMat);
     pageMeshes.push(m); } }));
   book.traverse(n => { if (n.isMesh) { n.castShadow = n.receiveShadow = true; const mt = n.material; if (mt.map) mt.map.anisotropy = aniso; } });
+  // VR safety: the book is small and its layers sit fractions of a millimetre apart.
+  //  - never frustum-cull book parts (XR cameras cull with a combined stereo frustum; deformed parts can be dropped per eye)
+  //  - paper scraps / tabs glued on the page block edge get a depth bias so they don't flicker against the edge
+  book.traverse(n => { if (!n.isMesh) return; n.frustumCulled = false;
+    if (/Scrap|Tabs|LeafB/.test(n.name)) { n.material = n.material.clone(); Object.assign(n.material, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }); } });
   await loadPageAssets(); drawEmotion(-1, 0); drawPage(emoCanvas, emoCanvas);
   snapCanvas.getContext('2d').drawImage(pageCanvas, 0, 0); targetCanvas.getContext('2d').drawImage(santaCanvas, 0, 0, PGW, PGH);
   [pageTex, snapTex, targetTex, sheetTex, spreadTex].forEach(t => { t.needsUpdate = true; if (renderer) renderer.initTexture(t); });
