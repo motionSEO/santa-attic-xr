@@ -1,7 +1,7 @@
 // flow.js — the "Dear Stranger, from Santa" experience, played inside the attic.
 //
 // 오프닝(니콜라스가 문을 열고 들어와 손 흔들며 인사) → 01 마음 고르기(레시피북) → 02 레시피 확인 → 03 공통 베이스 →
-// 03~04 자연재료 수집·손질 → 05 빻기 → 06 틀에 붓기·누르기·열기 → 07 장식 → 08 포장 →
+// 03~04 자연재료 수집·손질 → 05 젓기 → 06 틀에 붓기·누르기·열기 → 08 포장 →
 // 09 손편지(modules/hand-letter.js) → 마법 수반 발송 → 다른 산타의 선물 받기
 //
 // Every object here is a temporary placeholder made from primitives. Each one is created through
@@ -83,7 +83,7 @@ const POUNDS = 5;
 export const STAGE_LINES = {
   base:    'First, tip the fairy sugar and star dust bottles into the mortar.',
   naturals:'Great! Now let’s gather the natural ingredients from the recipe book, one by one.',
-  pound:   'All gathered! Pound them five times with the pestle.',
+  pound:   'All gathered! Stir the mortar five times with the pestle, like stirring a cauldron.',
   pour:    'It’s a fine powder now. Tip the mortar and pour it into the mold.',
   press:   'Press the lid down firmly with both hands!',
   open:    'Now let’s lift the lid. How exciting!',
@@ -94,6 +94,13 @@ export const STAGE_LINES = {
   letter:  'Shall we write a letter to an unknown Santa? Press Send when you’re done!',
   basin:   'Place the gift you received over the basin.'
 };
+// gift-wrap papers (PaperRollRack_Share/web/textures): tile = metres one image covers, as in its paper-config.json
+const WRAPS = {
+  trees:       { file: 'assets/wrap/T_GiftWrap_Trees.jpg', tile: 0.1257 },
+  gingerbread: { file: 'assets/wrap/T_GiftWrap_Gingerbread.jpg', tile: 0.2513 },
+  stripes:     { file: 'assets/wrap/T_GiftWrap_Stripes.jpg', tile: 0.10 }
+};
+const RECIPE_WRAP = { christmasTree: 'trees', magicalSanta: 'stripes', gingerbread: 'gingerbread', snowdrift: 'trees', silentNight: 'stripes', snowmanDreaming: 'gingerbread' };
 const LID_UP = 0.09;           // how high the mold lid hovers before the hands press it down
 // hand-motion guide board: fixed on the far edge of the making desk (x = far edge, z = across the desk), leaning back `tilt` degrees
 const GUIDE = { x: 0.19, z: -0.32, lift: 0.04, tilt: 45, scale: 0.9, stageComp: 1 };
@@ -432,11 +439,11 @@ function useSpaceModels(K) {
 }
 
 // which hand motion the guide board shows. Only these moments get one: pouring a bottle into the mortar (pour),
-// pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the right (pinch, naturalsHint), pounding in the mortar (pound = 'Prep') and pressing
+// pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the right (pinch, naturalsHint), stirring in the mortar (pound = the kit's circular 'Grind' loop) and pressing
 // the filled mold (press). Every other step hides the board.
 function guideFor(title = '') {
   if (title.startsWith('03 재료 수집')) return 'pour';
-  if (title.startsWith('05 빻기')) return 'pound';
+  if (title.startsWith('05 젓기')) return 'pound';
   if (title.startsWith('06 눌러')) return 'press';
   return null;
 }
@@ -455,8 +462,9 @@ export class Flow {
     this.pressHold = null;
     this.s = { step: 'dark', emotion: null, recipe: null, recipeId: null, done: new Set(), pounds: 0, pourT: 0 };
     this.assets = {};
-    this.wrapTex = null;
-    new THREE.TextureLoader().load('giftwrap.webp', t => { t.colorSpace = THREE.SRGBColorSpace; this.wrapTex = t; }, undefined, () => {});
+    // gift-wrap patterns from the PaperRollRack pack (assets/wrap); each recipe gets one, the gift from the other Santa another
+    this.wrapBase = {};
+    for (const [k, w] of Object.entries(WRAPS)) new THREE.TextureLoader().load(w.file, t => { t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; this.wrapBase[k] = t; }, undefined, () => {});
     useSpaceModels(window.Kitchen);
     if (this.layout) for (const [k, v] of Object.entries(this.layout)) L[k] = v?.isVector3 ? v.clone() : v;   // index.html can move stations
     this.loadManifest();
@@ -1376,7 +1384,7 @@ export class Flow {
       P.text(this.hintBody || '', x0, 160, { size: 26, color: INK.sub, maxW: half - 100, lineH: 36 });
       const left = this.needed().filter(id => !this.s.done.has(id)).length;
       P.text(left ? `남은 재료 ${left}개` : '재료 준비 완료 ✓', x0, H - 160, { size: 32, weight: 700, color: left ? INK.ink : INK.green });
-      if (this.s.step === 'pound' || this.s.pounds) P.text(`빻기 ${this.s.pounds} / ${POUNDS}`, x0, H - 100, { size: 30, color: INK.sub });
+      if (this.s.step === 'pound' || this.s.pounds) P.text(`젓기 ${this.s.pounds} / ${POUNDS}`, x0, H - 100, { size: 30, color: INK.sub });
     }
   }
 
@@ -1576,15 +1584,16 @@ export class Flow {
   // ================================================================ 05 pound
   toPound() {
     this.s.step = 'pound'; this.s.pounds = 0;
-    this.setHint('05 빻기', `절굿공이를 들고 절구를 ${POUNDS}번 콩콩 빻아 고운 가루로 만들어주세요. (PC: 절굿공이를 클릭한 채 Space)`);
+    this.setHint('05 젓기', `절굿공이를 절구 안에 넣고 솥을 젓듯 빙글빙글 ${POUNDS}바퀴 저어 고운 가루로 만들어주세요. (PC: 절굿공이를 클릭한 채 Space)`);
+    this.pestle.userData.stirA = 0; this.pestle.userData.stirLast = null;
     this.setMarkers([this.pestle]); this.pages.redraw(); this.stageSay('pound');
   }
   pound() {
-    if (this.s.step !== 'pound') return this.toast('재료를 다 넣은 뒤에 빻아요');
+    if (this.s.step !== 'pound') return this.toast('재료를 다 넣은 뒤에 저어요');
     this.s.pounds++; this.sfx('pound'); Foley.grind(this.zonePoint(this.zones.mortar));
     const c = this.zonePoint(this.zones.mortar);
     this.fx.emit(c, { color: this.s.recipe.powder, count: 18, speed: 0.3, gravity: 0.8, life: 0.5, dir: V(0, 1, 0) });
-    this.toast(`콩! ${this.s.pounds} / ${POUNDS}`);
+    this.toast(`휘익! ${this.s.pounds} / ${POUNDS}`);
     if (this.mouseObj === this.pestle) this.pestleDip = 1;
     this.contents.material.color.lerp(new THREE.Color(this.s.recipe.powder), 1 / (POUNDS - this.s.pounds + 1));
     this.pages.redraw();
@@ -1646,10 +1655,26 @@ export class Flow {
     this.fx.emit(wp(this.mold, V(0, 0.05, 0)), { color: '#fff3b0', count: 60, speed: 0.5, life: 1.0 });
     this.s.revealed = true; this.pages.redraw();
     this.toast(`${r.name}!`);
-    this.later(1.0, () => this.toDecor());
+    this.later(1.0, () => this.bombDone());
   }
 
-  // ================================================================ 07 decoration
+  // the wrap pattern as a texture tiled for a surface `size` metres across (null while it is still loading: plain red paper)
+  wrapTexFor(size, key = RECIPE_WRAP[this.s.recipeId] || 'trees') {
+    const b = this.wrapBase[key]; if (!b) return null;
+    const t = b.clone(); t.needsUpdate = true; t.repeat.setScalar(size / WRAPS[key].tile); return t;
+  }
+  otherWrapKey() { const mine = RECIPE_WRAP[this.s.recipeId] || 'trees'; return Object.keys(WRAPS).find(k => k !== mine); }
+
+  // the bath bomb is finished as it comes out of the mold (the topping step was removed): straight on to wrapping
+  bombDone() {
+    this.s.step = 'decorated';
+    this.zones.bomb = { obj: this.bomb, off: V(0, 0.06, 0), r: 0.09, hover: 0.12 };
+    this.setHint('배쓰밤 완성!', '이제 선물을 포장하러 가볼까요?');
+    this.setMarkers([]);
+    this.later(1.8, () => this.toWrap());
+  }
+
+  // ================================================================ 07 decoration (no longer used: bombDone() skips it)
   toDecor() {
     this.s.step = 'decor';
     const d = this.s.recipe.decor;
@@ -1727,7 +1752,7 @@ export class Flow {
   }
   // the paper is pulled off the roll on the wrapping table and spreads out in the middle of it
   unrollWrap() {
-    this.wrap = this.make('wrapPaper', () => PH.wrapPaper(this.wrapTex)); this.wrap.rotation.y = Math.PI / 2; this.group.add(this.wrap);
+    this.wrap = this.make('wrapPaper', () => PH.wrapPaper(this.wrapTexFor(0.3))); this.wrap.rotation.y = Math.PI / 2; this.group.add(this.wrap);
     const from = L.rolls.clone().setY(DESK_Y), to = L.wrap.clone();
     this.wrap.position.copy(from); this.wrap.scale.set(1, 1, 0.05);
     this.sfx('wrap');
@@ -1757,7 +1782,7 @@ export class Flow {
     const c = wp(this.wrap);
     this.fx.emit(c.clone().add(V(0, 0.06, 0)), { color: '#ffd34d', count: 50, speed: 0.4, life: 0.9 });
     this.wrap.visible = false; this.bomb.visible = false; this.wrapHandle.visible = false;
-    this.gift = this.make('giftBox', () => PH.giftBox(this.wrapTex));
+    this.gift = this.make('giftBox', () => PH.giftBox(this.wrapTexFor(0.11)));
     this.gift.position.copy(this.group.worldToLocal(c.clone())); this.gift.scale.setScalar(0.01); this.group.add(this.gift);
     this.tween(0.6, k => this.gift.scale.setScalar(Math.max(0.01, ease.back(k))));
     this.setHint('포장 완료!', '리본까지 예쁘게 묶였어요.');
@@ -1873,7 +1898,7 @@ export class Flow {
     this.setHint('다른 산타의 선물', '니콜라스가 뒷주머니에서 무언가를 꺼내요.');
     S.pose('pocket');
     this.later(0.9, () => {
-      this.recvBox = this.make('giftBox', () => PH.giftBox(this.wrapTex, '#bfe6ff'));
+      this.recvBox = this.make('giftBox', () => PH.giftBox(this.wrapTexFor(0.11, this.otherWrapKey()), '#bfe6ff'));
       this.recvBox.position.copy(this.group.worldToLocal(wp(S.anchors.pocket))); this.recvBox.scale.setScalar(0.3); this.group.add(this.recvBox);
       S.pose('offer');
       const p0 = wp(this.recvBox);
@@ -1920,7 +1945,7 @@ export class Flow {
     const c = wp(box, V(0, 0.045, 0));
     box.visible = false;
     // the paper tears into pieces that flap off the box and fall around the basin
-    const tex = this.wrapTex, pm = new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0xc8333a, roughness: 0.8, side: THREE.DoubleSide });
+    const tex = this.wrapTexFor(1, this.otherWrapKey()), pm = new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0xc8333a, roughness: 0.8, side: THREE.DoubleSide });
     for (let i = 0; i < 22; i++) {
       const s = 0.03 + Math.random() * 0.035, g = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(s, Math.random() * s * 0.4), new THREE.Vector2(s * (0.6 + Math.random() * 0.5), s), new THREE.Vector2(-s * 0.2, s * 0.8)]));
       const m = new THREE.Mesh(g, i % 5 === 0 ? mat('#bfe6ff', { metalness: 0.3, roughness: 0.4 }) : pm);
@@ -2251,7 +2276,8 @@ export class Flow {
           p = h.point.clone().addScaledVector(n, 0.03).add(V(0, 0.05, 0));
         }
         for (const z of Object.values(this.zones)) if (z.obj?.visible !== false && this.over(o, z) && o !== z.obj) { p = this.zonePoint(z).add(V(0, z.hover || 0.12, 0)); break; }
-        if (o === this.pestle && this.pestleDip) { this.pestleDip = Math.max(0, this.pestleDip - dt * 5); p.y -= Math.sin(this.pestleDip * Math.PI) * 0.08; }
+        if (o === this.pestle && this.pestleDip) { this.pestleDip = Math.max(0, this.pestleDip - dt * 1.6); const t = (1 - this.pestleDip) * Math.PI * 2, r = 0.035 * Math.sin(this.pestleDip * Math.PI);   // PC: one stirring circle
+          p.x += Math.cos(t) * r; p.z += Math.sin(t) * r; p.y -= Math.min(1, this.pestleDip * 4) * 0.03; }
         const cur = wp(o); cur.lerp(p, 1 - Math.exp(-dt * 14)); o.position.copy(this.group.worldToLocal(cur));
         this.tiltAmt += ((this.tiltKey ? 1 : 0) - this.tiltAmt) * Math.min(1, dt * 6);
         const camYaw = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ').y;
@@ -2296,14 +2322,20 @@ export class Flow {
       const h = o.userData.holder; if (!h || h === 'mouse' || !o.userData.breakable || o.userData.broken) continue;
       for (const s of this.garden.hands) if (s !== h && s.connected && (s.pinch || s.fist) && s.point.distanceTo(wp(o)) < 0.1) { this.breakItem(o); break; }
     }
-    // XR: pestle tip strikes into the mortar
+    // XR: the pestle tip stirs round the mortar like a cauldron: every full turn (either direction) counts as one stir
     if (st === 'pound' && this.held(this.pestle) && this.pestle.userData.holder !== 'mouse') {
-      const tip = wp(this.pestle), c = this.zonePoint(this.zones.mortar), last = this.pestle.userData.lastTip || tip.clone();
-      const vy = (tip.y - last.y) / Math.max(dt, 1e-3);
-      const inBowl = Math.hypot(tip.x - c.x, tip.z - c.z) < 0.07 && tip.y < c.y - 0.01;
-      if (inBowl && vy < -0.25 && !this.pestle.userData.down) { this.pestle.userData.down = true; this.pound(); }
-      if (tip.y > c.y + 0.03) this.pestle.userData.down = false;
-      this.pestle.userData.lastTip = tip;
+      const u = this.pestle.userData, tip = wp(this.pestle), c = this.zonePoint(this.zones.mortar);
+      const dx = tip.x - c.x, dz = tip.z - c.z, r = Math.hypot(dx, dz);
+      const inBowl = r < 0.085 && tip.y < c.y + 0.03;
+      if (inBowl && r > 0.008) {
+        const a = Math.atan2(dz, dx);
+        if (u.stirLast != null) { let d = a - u.stirLast; d = Math.atan2(Math.sin(d), Math.cos(d));
+          if (Math.sign(d) !== Math.sign(u.stirA || 0) && Math.abs(u.stirA || 0) < Math.PI * 0.5) u.stirA = 0;   // changed direction early: start the turn again
+          u.stirA = (u.stirA || 0) + d;
+          if (Math.abs(d) > 0.02 && Math.random() < 0.15) Foley.sand(c);
+          if (Math.abs(u.stirA) >= Math.PI * 2) { u.stirA = 0; this.pound(); } }
+        u.stirLast = a;
+      } else u.stirLast = null;
     }
     // mortar tipped over the mold
     if (st === 'pour' && this.held(this.mortar)) {

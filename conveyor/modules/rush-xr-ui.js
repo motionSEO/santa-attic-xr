@@ -1668,9 +1668,9 @@ var I = {
 		]
 	},
 	pound: {
-		title: "빻기",
-		en: "Grind",
-		hint: "절굿공이를 쥐고 빙글빙글 돌리세요",
+		title: "젓기",
+		en: "Stir",
+		hint: "절굿공이를 쥐고 솥 젓듯 빙글빙글 돌리세요",
 		duration: 2.4,
 		view: {
 			yaw: 40,

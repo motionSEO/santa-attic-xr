@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';   // models are meshopt-compressed (decoder ships with three, no extra files)
 
 /* ---------- book dimensions (must match the GLB build) ---------- */
 const BW = 0.30, XS = -BW / 2, CT = 0.007, HB = 0.052, HS = 0.034, PD = 0.40;
@@ -24,8 +25,8 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
   const base = assetsUrl.endsWith('/') ? assetsUrl : assetsUrl + '/';
   const A = {
     closedGlb: base + 'models/recipe_book_closed.glb', openGlb: base + 'models/recipe_book_open.glb',
-    paperSheet: base + 'ui/paper_sheet.webp', paperSpread: base + 'ui/paper_spread.jpg',
-    pageEmotion: base + 'pages/emotion.jpg', page: k => base + 'pages/recipe_' + k + '.jpg',
+    paperSheet: base + 'ui/paper_sheet.webp', paperSpread: base + 'ui/paper_spread.webp',
+    pageEmotion: base + 'pages/emotion.webp', page: k => base + 'pages/recipe_' + k + '.webp',
     arrow: base + 'ui/arrow.png', strike: base + 'ui/strike.png', marks: base + 'ui/emotion_marks.png', marksParam: base + 'ui/emotion_marks_order.png',
   };
   const listeners = {};
@@ -543,7 +544,7 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
 
 
   /* ---------- load ---------- */
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   const [c, o] = await Promise.all([loader.loadAsync(A.closedGlb), loader.loadAsync(A.openGlb)]);
   const closedRoot = c.scene, openRoot = o.scene;
   closedRoot.updateMatrixWorld(true); openRoot.updateMatrixWorld(true);
