@@ -81,18 +81,18 @@ export const RECIPES = {
 const POUNDS = 5;
 // Nicolas tells you what to do at each stage (his chalkboard bubble). Short lines, edit freely.
 export const STAGE_LINES = {
-  base:    '먼저 요정설탕과 별가루를 병째 기울여 절구에 부어주세요.',
-  naturals:'좋아요! 이제 레시피북의 자연재료를 하나씩 모아볼까요?',
-  pound:   '다 모였네요! 절굿공이로 콩콩, 다섯 번 빻아주세요.',
-  pour:    '고운 가루가 됐어요. 절구를 기울여 틀에 부어주세요.',
-  press:   '두 손으로 뚜껑을 꾸욱 눌러주세요!',
-  open:    '이제 뚜껑을 들어 올려볼까요? 두근두근!',
-  decorPlace: '장식을 집어서 배쓰밤 위에 올려주세요.',
-  decorSprinkle: '장식통을 기울여 배쓰밤 위에 솔솔 뿌려주세요.',
-  wrap:    '포장 테이블이 왔어요! 배쓰밤을 포장지 위에 올려요.',
-  wrapCover: '노란 손잡이를 잡고 포장지를 덮어주세요.',
-  letter:  '이름 모를 산타에게 편지를 써볼까요? 다 쓰면 보내기!',
-  basin:   '받은 선물을 수반 위에 놓아보세요.'
+  base:    'First, tip the fairy sugar and star dust bottles into the mortar.',
+  naturals:'Great! Now let’s gather the natural ingredients from the recipe book, one by one.',
+  pound:   'All gathered! Pound them five times with the pestle.',
+  pour:    'It’s a fine powder now. Tip the mortar and pour it into the mold.',
+  press:   'Press the lid down firmly with both hands!',
+  open:    'Now let’s lift the lid. How exciting!',
+  decorPlace: 'Pick up the decoration and place it on the bath bomb.',
+  decorSprinkle: 'Tilt the shaker and sprinkle it over the bath bomb.',
+  wrap:    'Here comes the wrapping table! Put the bath bomb on the wrapping paper.',
+  wrapCover: 'Grab the yellow handle and fold the paper over.',
+  letter:  'Shall we write a letter to an unknown Santa? Press Send when you’re done!',
+  basin:   'Place the gift you received over the basin.'
 };
 const LID_UP = 0.09;           // how high the mold lid hovers before the hands press it down
 // hand-motion guide board: fixed on the far edge of the making desk (x = far edge, z = across the desk), leaning back `tilt` degrees
@@ -1840,7 +1840,7 @@ export class Flow {
     this.setHint('10 니콜라스에게 전달', '니콜라스가 오고 있어요.');
     const ready = () => {
       this.santa?.pose('offer');
-      this.santaSay('포장한 선물과 편지는 내가 전해줄게요. 이리 주세요!', 5);
+      this.santaSay('I’ll deliver your wrapped gift and letter. Hand them over!', 5);
       this.setHint('10 니콜라스에게 전달', '선물과 편지를 하나씩 잡아 니콜라스가 내민 손 위에서 놓아주세요. (PC: 클릭한 채 니콜라스의 손 위로 끌어가 놓기)');
       this.setMarkers([this.gift, this.env, { obj: this.santa.anchors.hands, off: V(0, 0, 0) }]);
     };
@@ -1869,7 +1869,7 @@ export class Flow {
     const S = this.santa;
     const others = Object.keys(RECIPES).filter(k => k !== this.s.recipeId);
     this.recvId = others[Math.floor(Math.random() * others.length)];
-    this.santaSay('고마워요! 그럼… 이건 다른 산타가 당신에게 보낸 선물이에요.', 5);
+    this.santaSay('Thank you! And… this is a gift another Santa sent to you.', 5);
     this.setHint('다른 산타의 선물', '니콜라스가 뒷주머니에서 무언가를 꺼내요.');
     S.pose('pocket');
     this.later(0.9, () => {
@@ -1974,7 +1974,7 @@ export class Flow {
   }
 
   // ================================================================ ending: Nicolas says goodbye and leaves through the door, fade out,
-  // then a 'Play Again' button in the LUSH font in the middle of the black screen (PC: on the page, VR: in front of the eyes)
+  // then back to the title screen (logo + START). showRestart() below is the old 'Play Again' button, no longer used.
   farewell() {
     if (this.s.step !== 'end') return;
     this.s.step = 'farewell';
@@ -1982,7 +1982,7 @@ export class Flow {
     if (!S) return this.fadeOut();
     S.turnTo(this.headPos(), 0.5);
     S.wave(true);
-    this.santaSay('잘 있어요! 이제 선물을 나눠주러 가야 해요. 메리 크리스마스!', 5);
+    this.santaSay('Goodbye! I have gifts to deliver now. Merry Christmas!', 5);
     const P = this.santaPath;
     this.later(1.6, () => {
       S.wave(false);
@@ -1997,7 +1997,7 @@ export class Flow {
         .then(() => { S.object.visible = false; this.santaWalking = false; this.closeDoor(); this.later(1.4, () => this.fadeOut()); });
     });
   }
-  // fade to black (PC: a full-screen layer; VR: a black shell around the head), then the restart button
+  // fade to black (PC: a full-screen layer; VR: a black shell around the head), then back to the title screen
   fadeOut(dur = 3) {
     this.s.step = 'fin';
     this.setHint('', ''); this.setMarkers([]);
@@ -2008,7 +2008,16 @@ export class Flow {
     shell.renderOrder = 9999; this.camera.add(shell);
     this.tween(dur, k => shell.material.opacity = k);
     this.later(dur, () => { if (this.bgm) this.tween(1.5, k => this.bgm.volume = 0.5 * (1 - k)); try { window.jukebox?.stop?.(); } catch (e) {} });
-    this.later(dur + 0.4, () => this.showRestart());
+    this.later(dur + 1.2, () => this.backToTitle());
+  }
+  // after the fade: leave VR (if in it) and reload, which lands on the very first screen
+  // (Dear Stranger logo on black while the room loads, then the START button)
+  backToTitle() {
+    const go = () => location.reload();
+    const sess = this.renderer.xr?.getSession?.();
+    if (sess) { let done = false; const once = () => { if (!done) { done = true; go(); } };
+      sess.addEventListener('end', once); sess.end().catch(once); setTimeout(once, 1500); }
+    else go();
   }
   async showRestart() {
     const FONT = '"Parkway Lush"', LABEL = RESTART_LABEL;
