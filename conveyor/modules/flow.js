@@ -1769,7 +1769,8 @@ export class Flow {
     const keep = new Set([this.bomb, this.hint?.mesh]);
     const onT1 = (o) => { const p = wp(o); return p.x > LANE.x0 - 0.12 && p.x < LANE.x1 + 0.06 && p.z > -0.95 && p.z < 0.9 && p.y > 0.6 && p.y < 1.6; };
     const flowObjs = this.group.children.filter(o => !keep.has(o) && o.visible !== false && onT1(o));
-    const room = ['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer']   // herb tray + mug stay on the side desk.map(n => this.root.getObjectByName(n));
+    // the herb tray and the mug stay on the side desk (beside the lane): not in this list
+    const room = ['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n));
     const loose = (this.garden?.items || []).map(it => it.mesh || it.obj).filter(o => o && o.parent && onT1(o));   // picked herbs left lying on the desk
     this.unfollow(this.book);
     return [...room, this.book, ...flowObjs, ...loose];
