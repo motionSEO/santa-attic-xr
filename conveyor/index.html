@@ -122,6 +122,9 @@
 <script src="modules/kitchen.js"></script>
 <script src="modules/santa.js"></script>
 <!-- room: room.glb.js = room.glb with KTX2 textures (rebuild with "room.glb 변경후_실행.bat"); room.glb is the Blender source -->
+<!-- object positions from the developer editor (?edit, F2): layout-overrides.js = the saved values, modules/layout.js applies them -->
+<script src="layout-overrides.js"></script>
+<script src="modules/layout.js"></script>
 <script src="../room.glb.js" onerror="this.remove()"></script>
 <script src="../trees.glb.js" onerror="this.remove()"></script>
 <script type="module">
@@ -393,6 +396,7 @@ function inputVector() {             // x = strafe, y = forward, from keys or th
 }
 function moveStep(dt) {
   if (renderer.xr.isPresenting) return;
+  if (window.__editorCam) return;                      // the ?edit editor flies the camera itself
   if (STAND) { P.eye = P.eyeStand; placeCamera(); return; }   // fixed spot: mouse look only
   const crouch = keys.has('KeyC') || keys.has('ControlLeft');
   // duck automatically under rafters and the sloping roof (attic!), C = crouch on purpose
@@ -607,6 +611,16 @@ const SPACE_LAYOUT = (() => {
   return { bottles: { fairySugar: shelf(-0.13, 1.120), starDust: shelf(0, 1.120), turmeric: shelf(0.13, 1.120), coconutOil: shelf(-0.07, 0.919), benzoin: shelf(0.07, 0.919) } };
 })();
 const fireLevel = { k: 1 };
+// developer editor: only with ?edit in the address (players never get it). Its unsaved edits live in this browser (localStorage).
+const EDIT = /[?&]edit\b/.test(location.search);
+let layoutEdits = null;
+if (EDIT) try { layoutEdits = JSON.parse(localStorage.getItem('santa.layoutEdits') || 'null'); } catch (e) {}
+// stations whose spot flow.js also uses for other things (fruits come back into the basket): give it the edited spot too
+const LAYOUT_L = { 'Flow/Asset_basket': 'basket', 'Flow/Asset_mortar': 'mortar', 'Flow/Asset_pestle': 'pestle', 'Flow/Asset_board': 'board', 'Flow/Asset_knife': 'knife', 'Flow/RecipeBook': 'book' };
+function layoutToStations(layout) {
+  const all = Object.assign({}, window.LAYOUT_OVERRIDES || {}, layoutEdits || {});
+  for (const [k, id] of Object.entries(LAYOUT_L)) if (all[k]?.p) layout[id] = new THREE.Vector3().fromArray(all[k].p);
+}
 function onRoom(gltf) {
   const root = gltf.scene;
   scene.add(root);
@@ -1120,6 +1134,7 @@ function onRoom(gltf) {
     const cab = root.getObjectByName('MaterialDrawer');
     if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 4 - THREE.MathUtils.degToRad(10), 0.40, 0.43, 0.906 - b.min.y); }   // 45° + 10° clockwise (seen from above): drawers face the player
   } catch (e) { console.error(e); showErr('drawers: ' + e.message); }
+  try { window.applyLayoutOverrides?.(scene, layoutEdits); } catch (e) { console.error(e); }   // room objects placed in the editor (?edit)
   // these move at run time: keep them out of the static freeze below
   garden?.plants.forEach(p => { p.mesh.userData.dynamic = true; });
   root.getObjectByName('MugCup')?.traverse(o => { o.userData.dynamic = true; });
@@ -1214,10 +1229,21 @@ function onRoom(gltf) {
   document.getElementById('loading').classList.add('done');
   // the experience: Nicolas comes in through the door and greets you -> recipe book -> make a bath bomb -> wrap -> letter -> send
   import('./modules/flow.js').then(({ startFlow }) => {
+    layoutToStations(SPACE_LAYOUT);
     flow = startFlow({ colliders, scene, root, camera, renderer, rig, garden, canvas: renderer.domElement, toast, P, cast, drawerSet, layout: SPACE_LAYOUT,
       door: root.getObjectByName('DoorLeaf'), view: { get: () => [yaw, pitch], set: (y, p) => { yaw = y; pitch = p; }, home: [STAND.yaw, STAND.pitch] },
       hintEl: document.getElementById('hint'), fire: { setLevel: (k) => fireFx.setLevel?.(k) } });
     window.__flow = flow;
+    try {                                                    // the flow's own objects placed in the editor; grabbed things go back there
+      const moved = window.applyLayoutOverrides?.(scene, layoutEdits) || [];
+      for (const o of moved) {
+        if (o.userData.home) { o.userData.home.pos = o.getWorldPosition(new THREE.Vector3()); o.userData.home.quat = o.getWorldQuaternion(new THREE.Quaternion()); }
+        if (o === flow.book && flow.bookHome) flow.bookHome = { pos: o.position.clone(), quat: o.quaternion.clone(), scale: o.scale.clone() };
+      }
+    } catch (e) { console.error(e); }
+    if (EDIT) import('./modules/editor.js').then(({ startEditor }) => {
+      window.__editor = startEditor({ THREE, scene, root, camera, renderer, flow, view: { get: () => [yaw, pitch], set: (y, p) => { yaw = y; pitch = p; } } });
+    }).catch(e => { console.error(e); showErr('editor: ' + e.message); });
   }).catch(e => { console.error(e); showErr('flow: ' + e.message); });
 }
 const onRoomErr = (e) => { showErr('GLB 로드 실패: ' + (e?.message || e) + '\n→ room.glb.js (또는 room.glb) 파일이 index.html 옆에 있어야 해요.');
