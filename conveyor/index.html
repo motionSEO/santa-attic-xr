@@ -109,7 +109,8 @@
 <script src="modules/herbs.js"></script>
 <!-- hand-painted mug (Substance Painter) from the space package: switched OFF there too. To use it, add <script src="modules/mug.painted.js"></script> before modules/mug.js -->
 <script src="modules/mug.js"></script>
-<script src="modules/drawers.painted.js"></script>
+<!-- drawer chest (drawer.zip): replaces the room's small cabinet. The old hand-painted cabinet (modules/drawers.painted.js) is no longer loaded -->
+<script src="modules/drawer-chest.data.js"></script>
 <script src="modules/drawers.js"></script>
 <script src="modules/turntable.glb.js"></script>
 <script src="modules/turntable.js"></script>
@@ -1111,10 +1112,10 @@ function onRoom(gltf) {
   } catch (e) { garden = null; console.error(e); showErr('herbs: ' + e.message); }
   try {   // drawers.js moves front + knob + name tag; the flow decides when a drawer opens (click / point / touch), so it gets its own hub
     if (DrawerSet) { drawerSet = new DrawerSet(root, scene, { extras: [], ray: new THREE.Raycaster() }); window.__drawers = drawerSet; }
-    paperTags(root);
-    // CONVEYOR: the cabinet stands on the back-left of the making desk, its drawers facing the player (+x)
+    // CONVEYOR: the drawer chest stands on the back-left of the making desk, its drawers facing the player (+x)
+    // (the chest has its own paper name tags; paperTags() below was for the old cabinet's plates)
     const cab = root.getObjectByName('MaterialDrawer');
-    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 2, 0.29, 0.47, 0.906 - b.min.y); }
+    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 2, 0.27, 0.42, 0.906 - b.min.y); }
   } catch (e) { console.error(e); showErr('drawers: ' + e.message); }
   // these move at run time: keep them out of the static freeze below
   garden?.plants.forEach(p => { p.mesh.userData.dynamic = true; });

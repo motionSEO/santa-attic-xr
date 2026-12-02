@@ -22,6 +22,19 @@ import { createHandLetter } from './hand-letter.js';
 import { createConveyor, LANE } from './conveyor.js';
 // sounds of handling things: glass + liquid for bottles, rustling for herbs, wooden knocks / snaps for twigs, squelch for fruit
 import { Foley, grabSound } from './foley.js';
+// LUSH bath bomb models (LUSH_BathBombs_module): the real bath bomb that comes out of the mold
+import { createBathBombs } from './bathbombs/BathBombs.js';
+const BOMB_OF_SHAPE = { tree: 'tree', santa: 'santa', gingerbread: 'ginger', snowflake: 'drift', round: 'silent', snowman: 'snowman' };
+let bathBombs = null;
+const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: the model for a recipe's mold shape
+  const id = BOMB_OF_SHAPE[shape]; if (!id) return Promise.resolve(null);
+  bathBombs ||= createBathBombs({ assetsUrl: new URL('./bathbombs/', import.meta.url).href });
+  return bathBombs.load(id).then(g => {
+    // the module's colours are matched to photos without tone mapping; the page uses AgX (which washes them out), so the bath bomb skips it
+    g.traverse(o => { if (o.isMesh) { o.material.toneMapped = false; o.userData.dynamic = true; } });
+    return g;
+  }).catch(e => { console.warn('bath bomb model', id, e); return null; });
+};
 const RESTART_LABEL = 'Play Again';   // the LUSH font (Parkway Lush) has Latin letters only
 const END_WAIT = 3;            // seconds after the bath bomb has melted before Nicolas says goodbye and leaves
 
@@ -45,20 +58,20 @@ export const ING = {
   lemon:      { name: '레몬', location: 'basket', action: 'cutSqueeze', color: '#f3d64a' },
   mint:       { name: '민트', location: 'pot', action: 'leaves', color: '#4f9a45' },
   lemongrass: { name: '레몬그라스', location: 'pot', action: 'leaves', color: '#8fb14a' },
-  fir:        { name: '전나무 잎', location: 'pot', action: 'leaves', color: '#2f6a3c' },
+  fir:        { name: '전나무 잎', location: 'drawer', action: 'tear', color: '#2f6a3c' },
   rose:       { name: '장미', location: 'pot', action: 'petals', color: '#d8475f' },
   lavender:   { name: '라벤더', location: 'pot', action: 'petals', color: '#8c74c8' },
   rosewood:   { name: '로즈우드', location: 'drawer', action: 'break', color: '#8a3f2c' },
   cedarwood:  { name: '시더우드', location: 'drawer', action: 'break', color: '#b98d5e' },
   cinnamon:   { name: '시나몬', location: 'drawer', action: 'break', color: '#7a4422' },
   vanilla:    { name: '바닐라', location: 'drawer', action: 'break', color: '#3b2516' },
-  eucalyptus: { name: '유칼립투스', location: 'drawer', action: 'tear', color: '#6fa59a' },
+  eucalyptus: { name: '유칼립투스', location: 'pot', action: 'leaves', color: '#6fa59a' },
   ginger:     { name: '진저', location: 'drawer', action: 'slice', color: '#d9b26e' },
   benzoin:    { name: '벤조인', location: 'shelf', action: 'pour', color: '#c98a3a' },
   turmeric:   { name: '강황', location: 'shelf', action: 'pour', color: '#e9a21f' },
   coconutOil: { name: '코코넛 오일', location: 'shelf', action: 'pour', color: '#f6f1e4' }
 };
-const LOC = { basket: '오른쪽 과일 바구니', pot: '오른쪽 화분', drawer: '왼쪽 책장 서랍', shelf: '오른쪽 병' };
+const LOC = { basket: '오른쪽 과일 바구니', pot: '오른쪽 화분', drawer: '왼쪽 서랍장', shelf: '오른쪽 병' };
 const ACT = { pour: '병을 기울여 쏟기', cutSqueeze: '칼로 자르고 즙 짜기', slice: '칼로 썰어 넣기', leaves: '꺾어서 잎 떼기',
   petals: '꺾어서 꽃잎 떼기', break: '양손으로 부러뜨리기', tear: '양손으로 찢기' };
 const BASE = ['fairySugar', 'starDust'];
@@ -123,8 +136,8 @@ const L = {
   mold:    new THREE.Vector3(0.70, DESK_Y, 0.24),
   basket:  new THREE.Vector3(0.64, DESK_Y, 0.52),
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
-  firPot:  new THREE.Vector3(0.47, DESK_Y, 0.60),
-  drawers: ['rosewood', 'cedarwood', 'cinnamon', 'vanilla', 'eucalyptus', 'ginger'],
+  firPot:  new THREE.Vector3(0.50, DESK_Y, 0.635),             // the eucalyptus pot (left front corner, clear of the drawer chest's drawers)
+  drawers: ['cedarwood', 'rosewood', 'ginger', 'cinnamon', 'vanilla', 'fir'],   // the chest's drawers, top row left to right, then the bottom row
   drawerOut: new THREE.Vector3(0.46, DESK_Y + 0.06, 0.33),    // drawer items fly over from the cabinet (back-left of the desk) and land here
   wrap:    new THREE.Vector3(0.62, DESK_Y, 0.02),
   letter:  new THREE.Vector3(0.58, DESK_Y, 0.06),
@@ -302,9 +315,12 @@ const PH = {
   },
   stick(id) {   // drawer items
     const g = new THREE.Group(); const c = ING[id].color;
-    if (id === 'eucalyptus') {
-      for (let i = 0; i < 4; i++) { const l = mesh(new THREE.CircleGeometry(0.018, 12), mat(c, { side: THREE.DoubleSide })); l.position.set(-0.03 + i * 0.02, 0.006, (i % 2) * 0.012); l.rotation.set(-Math.PI / 2 + 0.2, 0, i); g.add(l); }
-      const st = mesh(new THREE.CylinderGeometry(0.002, 0.002, 0.1, 5), mat(0x5d7a52)); st.rotation.z = Math.PI / 2; st.position.y = 0.004; g.add(st);
+    if (id === 'fir') {             // a fir sprig: a twig with rows of needles on both sides
+      const st = mesh(new THREE.CylinderGeometry(0.0018, 0.0026, 0.11, 5), mat(0x6b4a2e)); st.rotation.z = Math.PI / 2; st.position.y = 0.006; g.add(st);
+      const needle = new THREE.CylinderGeometry(0.0008, 0.0008, 0.018, 3), nm = mat(c);
+      for (let i = 0; i < 22; i++) for (const sd of [-1, 1]) {
+        const n = mesh(needle, nm); n.position.set(-0.05 + i * 0.0045, 0.006 + 0.002 * Math.sin(i), sd * 0.008); n.rotation.set(Math.PI / 2 - sd * 0.35, 0, sd * 0.5); g.add(n);
+      }
     } else if (id === 'ginger') {
       for (let i = 0; i < 4; i++) { const b = mesh(new THREE.SphereGeometry(0.018 - i * 0.002, 12, 10), mat(c, { roughness: 0.9 })); b.position.set(-0.03 + i * 0.02, 0.016, Math.sin(i * 2) * 0.01); b.scale.set(1.2, 0.8, 0.9); g.add(b); }
     } else {
@@ -316,18 +332,27 @@ const PH = {
   pieces(id) {
     const g = new THREE.Group(); const c = ING[id].color;
     for (let i = 0; i < 4; i++) {
-      const m = id === 'eucalyptus' ? mesh(new THREE.CircleGeometry(0.012, 8), mat(c, { side: THREE.DoubleSide }))
+      const m = id === 'fir' ? mesh(new THREE.CylinderGeometry(0.0012, 0.0012, 0.022, 3).rotateZ(Math.PI / 2), mat(c))
         : id === 'ginger' ? mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.004, 12), mat('#e9cf92'))
         : mesh(new THREE.BoxGeometry(0.03, 0.008, 0.008), mat(c));
       m.position.set((i - 1.5) * 0.018, 0.006, (i % 2) * 0.012); m.rotation.y = i; g.add(m);
     }
     return g;
   },
-  firPot() {
+  eucaPot() {   // eucalyptus (was the fir pot; fir needles now live in the drawer chest): a few stems of round silver-green leaves
     const g = new THREE.Group();
     const pot = mesh(new THREE.CylinderGeometry(0.04, 0.03, 0.06, 16), mat(0xb5603a)); pot.position.y = 0.03; g.add(pot);
-    const tree = mesh(new THREE.ConeGeometry(0.04, 0.13, 10), mat(0x2f6a3c, { flatShading: true }), 'Plant_Fir'); tree.position.y = 0.125; g.add(tree);
-    g.userData.plant = tree; return g;
+    const plant = new THREE.Group(); plant.name = 'Plant_Eucalyptus'; plant.position.y = 0.06; g.add(plant);
+    const leaf = new THREE.CircleGeometry(0.011, 12), lm = mat(ING.eucalyptus.color, { side: THREE.DoubleSide, roughness: 0.8 }), sm = mat(0x7d6a5a);
+    for (let k = 0; k < 4; k++) {
+      const a = k / 4 * Math.PI * 2 + 0.4, lean = 0.18, h = 0.12 + (k % 2) * 0.03;
+      const stem = new THREE.Group(); stem.rotation.set(Math.sin(a) * lean, 0, -Math.cos(a) * lean); plant.add(stem);
+      const st = mesh(new THREE.CylinderGeometry(0.0012, 0.0016, h, 4), sm); st.position.y = h / 2; stem.add(st);
+      for (let i = 0; i < 6; i++) for (const sd of [-1, 1]) {
+        const l = mesh(leaf, lm); l.position.set(sd * 0.009, 0.025 + i * (h - 0.03) / 6 + (sd > 0 ? 0.006 : 0), 0); l.rotation.set(0, a + sd * 0.3, sd * 0.4); l.scale.setScalar(1 - i * 0.07); stem.add(l);
+      }
+    }
+    g.userData.plant = plant; return g;
   },
   bathbomb(shape, color) {
     const g = new THREE.Group(); const m = mat(color, { roughness: 0.85 });
@@ -577,8 +602,8 @@ export class Flow {
     this.basket = this.make('basket', PH.basket); this.basket.position.copy(L.basket); G.add(this.basket);
     this.fruits = {};
     [['bergamot', -0.035], ['lemon', 0.035]].forEach(([id, dz]) => this.spawnFruit(id, dz, false));
-    const fir = this.make('firPot', PH.firPot); fir.position.copy(L.firPot); G.add(fir);
-    const firPlant = fir.userData.placeholder.userData.plant; if (firPlant && this.garden) this.garden.addPlant(firPlant, 'fir');
+    const euca = this.make('eucaPot', PH.eucaPot); euca.position.copy(L.firPot); G.add(euca);
+    const eucaPlant = euca.userData.placeholder.userData.plant; if (eucaPlant && this.garden) this.garden.addPlant(eucaPlant, 'eucalyptus');
     // drawers of the bookcase: each holds one ingredient
     this.drawers = [];
     const ds = this.drawerSet;            // the painted cabinet of the space package (drawers.js) moves front + knob + name tag together
@@ -1328,6 +1353,7 @@ export class Flow {
   chooseEmotion(id) {
     const e = EMOTIONS.find(x => x.id === id);
     this.s.emotion = e; this.s.recipeId = e.recipe; this.s.recipe = RECIPES[e.recipe]; this.s.step = 'recipe';
+    this.bombModel = bathBomb(this.s.recipe.shape);                          // starts downloading now; used when the mold opens
     this.pages.set({ selected: id });
     this.fx.emit(wp(this.book), { color: e.color, count: 30, speed: 0.35, life: 0.8 });
     if (this.rb) {                                                           // the book shows the recipe itself; then it goes back to the desk
@@ -1531,14 +1557,11 @@ export class Flow {
     it.userData.ing = id; d.item = it;
     if (ING[id].action === 'break' || ING[id].action === 'tear') it.userData.breakable = true;
     if (d.ds) {
-      const ds = this.drawerSet, front = d.obj; front.updateWorldMatrix(true, true);
-      const fb = new THREE.Box3().setFromObject(front), dir = ds.worldDir();
-      const sz = fb.getSize(V()), depth = Math.abs(sz.x * dir.x) + Math.abs(sz.y * dir.y) + Math.abs(sz.z * dir.z);
-      const p = fb.getCenter(V()).addScaledVector(dir, depth / 2 - 0.055); p.y = fb.max.y + 0.003;   // on the part that slides out (the drawer model is a solid block, so it lies on top of it)
-      this.group.add(it); it.position.copy(this.group.worldToLocal(p.clone()));
-      it.rotation.y = Math.atan2(-dir.z, dir.x) + Math.PI / 2;               // lies across the drawer
-      it.scale.setScalar(0.8); it.updateWorldMatrix(true, true);
-      d.ds.slot.attach(it); this.conv?.clip(it);
+      // the chest's drawers are open boxes: it lies on the floor inside, along the drawer, and rides with it. Reach in and take it.
+      const ds = this.drawerSet, slot = d.ds.slot, p = ds.floorPoint(d.ds);
+      slot.add(it); it.position.set(0, 0.002, 0); it.rotation.set(0, Math.PI / 2, 0);
+      slot.updateWorldMatrix(true, false); it.scale.setScalar(0.8 / slot.getWorldScale(V()).x);
+      it.updateWorldMatrix(true, true); this.conv?.clip(it);
       this.grab(it, { modes: ['pinch', 'fist'], reach: 0.05 });
       it.userData.home = { pos: p.clone(), quat: it.getWorldQuaternion(new THREE.Quaternion()) };
       it.userData.inDrawer = d;
@@ -1670,6 +1693,11 @@ export class Flow {
     const r = this.s.recipe;
     this.bomb = this.make('bathbomb_' + r.shape, () => PH.bathbomb(r.shape, r.powder));
     this.bomb.position.copy(this.group.worldToLocal(wp(this.mold, V(0, 0.004, 0)))); this.bomb.scale.setScalar(0.01); this.group.add(this.bomb);
+    const holder = this.bomb;                                                // the LUSH model replaces the placeholder as soon as it is loaded
+    (this.bombModel ||= bathBomb(r.shape)).then(m => {
+      if (!m) return; const ph = holder.userData.placeholder; if (ph) ph.removeFromParent();
+      m.rotation.y = Math.PI / 2; holder.add(m); holder.userData.swapped = true;   // its face (+z) towards the player (+x)
+    });
     this.tween(0.7, k => this.bomb.scale.setScalar(Math.max(0.01, ease.back(k))));
     this.fx.emit(wp(this.mold, V(0, 0.05, 0)), { color: '#fff3b0', count: 60, speed: 0.5, life: 1.0 });
     this.s.revealed = true; this.pages.redraw();
@@ -2241,8 +2269,8 @@ export class Flow {
     for (const x of [...this.tweens]) { x.t += dt; const k = Math.min(1, x.t / x.dur); x.upd(k); if (k >= 1) { this.tweens.splice(this.tweens.indexOf(x), 1); x.done?.(); } }
     this.conv?.update(dt);
     for (const d of this.drawers) {
-      if (d.ds && d.ds.t > 0.55 && !(d.item && d.item.parent)) this.spawnDrawerItem(d);   // an open drawer holds its ingredient
-      if (d.item?.userData.inDrawer) d.item.visible = d.ds.t > 0.45;                    // tucked away while the drawer is shut
+      if (d.ds && d.ds.t > 0.12 && !(d.item && d.item.parent)) this.spawnDrawerItem(d);   // an open drawer holds its ingredient
+      if (d.item?.userData.inDrawer) d.item.visible = d.ds.t > 0.1;                     // tucked away while the drawer is shut
     }
     this.updateSanta(dt);
     this.updateBubble(dt);
