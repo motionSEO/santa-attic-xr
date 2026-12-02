@@ -18,7 +18,8 @@ window.herbsReady = Promise.all([
     lemongrass: { label: '레몬그라스', kind: 'blade', color: 0x8fb14a },
     rose:       { label: '장미',       kind: 'petal', color: 0xd8475f },
     lavender:   { label: '라벤더',     kind: 'sprig', color: 0x8c74c8 },
-    fir:        { label: '전나무 잎',  kind: 'blade', color: 0x2f6a3c }
+    fir:        { label: '전나무 잎',  kind: 'blade', color: 0x2f6a3c },
+    eucalyptus: { label: '유칼립투스', kind: 'leaf',  color: 0x6fa59a }
   };
   const PLANT_OF = (name) => {
     const m = /^Plant_(Mint|Lemongrass|Rose|Lavender|Fir)/.exec(name);
