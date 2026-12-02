@@ -131,8 +131,8 @@ const L = {
   book:    new THREE.Vector3(0.42, DESK_Y, 0.13),
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
   pestle:  new THREE.Vector3(0.72, DESK_Y + 0.012, 0.13),
-  board:   new THREE.Vector3(0.55, DESK_Y, -0.20),
-  knife:   new THREE.Vector3(0.40, DESK_Y + 0.006, -0.21),
+  board:   new THREE.Vector3(0.47, DESK_Y, -0.19),             // board 1.5x (about 33 x 20 cm): moved back, clear of the herb tray and the mortar; the knife lies on it
+  knife:   new THREE.Vector3(0.42, DESK_Y + 0.025, -0.19),     // on the back half of the board
   mold:    new THREE.Vector3(0.70, DESK_Y, 0.24),
   basket:  new THREE.Vector3(0.64, DESK_Y, 0.52),
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
@@ -271,7 +271,7 @@ const PH = {
     const tip = mesh(new THREE.SphereGeometry(0.02, 14, 10), mat(0xb6aea2, { roughness: 0.9 })); tip.position.y = 0; g.add(tip);
     return g;
   },
-  board() { const m = mesh(new THREE.BoxGeometry(0.22, 0.016, 0.15), mat(0xb88552)); m.position.y = 0.008; const g = new THREE.Group(); g.add(m); return g; },
+  board() { const m = mesh(new THREE.BoxGeometry(0.33, 0.024, 0.225), mat(0xb88552)); m.position.y = 0.012; const g = new THREE.Group(); g.add(m); return g; },
   knife() {
     const g = new THREE.Group();
     const blade = mesh(new THREE.BoxGeometry(0.11, 0.002, 0.024), mat(0xd9dde2, { metalness: 0.8, roughness: 0.25 })); blade.position.x = -0.06; g.add(blade);
@@ -582,11 +582,11 @@ export class Flow {
     this.zones.mortar = { obj: this.mortar, off: V(0, 0.07, 0), r: 0.11, hover: 0.14 };
     this.pestle = this.make('pestle', PH.pestle); this.pestle.position.copy(L.pestle); this.pestle.rotation.z = Math.PI / 2; G.add(this.pestle);
     this.board = this.make('board', PH.board); this.board.position.copy(L.board); this.board.rotation.y = Math.PI / 2; G.add(this.board);
-    this.zones.board = { obj: this.board, off: V(0, 0.02, 0), r: 0.13, hover: 0.07 };
+    this.zones.board = { obj: this.board, off: V(0, 0.02, 0), r: 0.19, hover: 0.07 };
     this.knife = this.make('knife', PH.knife); this.knife.position.copy(L.knife); this.knife.rotation.y = Math.PI / 2; G.add(this.knife);
     // real models for the cutting board and the knife (assets/models); the placeholders stay until they have loaded
     this.swapModel(this.board, 'assets/models/doma.glb', (m) => {              // board: long side on x, lying on y = 0; scaled down to the placeholder's footprint
-      m.scale.setScalar(Math.min(0.22 / 0.464, 0.15 / 0.268, 0.016 / 0.034));
+      m.scale.setScalar(1.5 * Math.min(0.22 / 0.464, 0.15 / 0.268, 0.016 / 0.034));   // 1.5x the old placeholder size
     });
     this.swapModel(this.knife, 'assets/models/knife.glb', (m) => {             // modelled blade +x, edge -y, on its edge: lay it flat as the
       m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(-1, 0, 0), V(0, 0, 1), V(0, 1, 0)));   // code expects (blade -x, edge -z)
@@ -2142,7 +2142,7 @@ export class Flow {
         if (!this.needed().includes(id)) { this.warnWrong(id); return this.homeOrFloat(o); }
         if (this.board.userData.item && this.board.userData.item !== o) { this.toast('도마 위에 이미 재료가 있어요'); return this.homeOrFloat(o); }
         this.board.userData.item = o; o.userData.onBoard = true;
-        this.tweenTo(o, wp(this.board, V(0, 0.016, 0)), new THREE.Quaternion(), 0.3);
+        this.tweenTo(o, wp(this.board, V(0, 0.024, 0)), new THREE.Quaternion(), 0.3);
         this.setHint('04 손질 · 자르기', `칼을 집어 ${ING[id].name} 위로 한 번 내려주세요. (PC: 칼을 클릭한 채 Space)`);
         this.setMarkers([this.knife]);
         return;
