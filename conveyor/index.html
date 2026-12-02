@@ -600,7 +600,7 @@ const swayT = { value: 0 };
 let garden = null, flow = null, turntable = null, jukebox = null, drawerSet = null;
 // where the flow's stations go in the new space (world metres). The desk top is now y 0.905 (LIFT 0.2 in the room setup).
 // Bottles stand on the small 2-tier shelf on the desk (node HerbTray002, turned 63.4 deg): [x, z, floorY, yaw].
-const RACK_DX = -0.14;          // CONVEYOR: the bottle rack sits 14 cm further back on the desk (the herb tray took its front)
+const RACK_DX = -0.165;         // CONVEYOR: the bottle rack sits 16.5 cm further back on the desk (the cutting board stands in front of it)
 const SPACE_LAYOUT = (() => {
   const TH = 1.1065, C = [0.526 + RACK_DX, -0.567], at = (a, b) => [C[0] + 0.448 * a + 0.894 * b, C[1] - 0.894 * a + 0.448 * b];
   const shelf = (a, fy) => [...at(a, 0), fy + 0.001, TH];
