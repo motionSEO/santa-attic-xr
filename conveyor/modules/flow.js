@@ -603,6 +603,10 @@ export class Flow {
     this.fruits = {};
     [['bergamot', -0.035], ['lemon', 0.035]].forEach(([id, dz]) => this.spawnFruit(id, dz, false));
     const euca = this.make('eucaPot', PH.eucaPot); euca.position.copy(L.firPot); G.add(euca);
+    if (this.drawerSet?.drawers?.length) {                                   // on the drawer chest's top, above its left-hand (Cedarwood) drawer
+      const ds = this.drawerSet, top = ds.box.max.y, p = ds.drawers[0].group.getWorldPosition(V());
+      euca.position.set(p.x, top, p.z);
+    }
     const eucaPlant = euca.userData.placeholder.userData.plant; if (eucaPlant && this.garden) this.garden.addPlant(eucaPlant, 'eucalyptus');
     // drawers of the bookcase: each holds one ingredient
     this.drawers = [];

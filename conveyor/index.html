@@ -1118,7 +1118,7 @@ function onRoom(gltf) {
     // CONVEYOR: the drawer chest stands on the back-left of the making desk, its drawers facing the player (+x)
     // (the chest has its own paper name tags; paperTags() below was for the old cabinet's plates)
     const cab = root.getObjectByName('MaterialDrawer');
-    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 4, 0.40, 0.43, 0.906 - b.min.y); }
+    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 4 - THREE.MathUtils.degToRad(10), 0.40, 0.43, 0.906 - b.min.y); }   // 45° + 10° clockwise (seen from above): drawers face the player
   } catch (e) { console.error(e); showErr('drawers: ' + e.message); }
   // these move at run time: keep them out of the static freeze below
   garden?.plants.forEach(p => { p.mesh.userData.dynamic = true; });
