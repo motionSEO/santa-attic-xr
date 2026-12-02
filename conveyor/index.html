@@ -1108,7 +1108,7 @@ function onRoom(gltf) {
   // herb pots (tray) and the cocoa mug go on the side desk to the player's right (Cube002, x 0.82..1.75, z -0.76..-0.36, top 0.90):
   // pots from the making-desk end, the mug at the far right end. That desk stands beside the conveyor lane, so they stay put.
   // The cutting board + knife take the tray's old spot on the making desk (modules/flow.js L.board).
-  placeW(trayN, 0, 1.12, -0.56);
+  placeW(trayN, 0, 1.17, -0.56);
   moveW(root.getObjectByName('HerbTray002'), RACK_DX, 0, 0);
   placeW(root.getObjectByName('MugCup'), 0, 1.55, -0.56);
   ['Cube009', 'Cube026'].forEach(n => {               // the desk's left legs were short (hidden by the shelf): full height, under the top
@@ -1132,7 +1132,7 @@ function onRoom(gltf) {
     // CONVEYOR: the drawer chest stands on the back-left of the making desk, its drawers facing the player (+x)
     // (the chest has its own paper name tags; paperTags() below was for the old cabinet's plates)
     const cab = root.getObjectByName('MaterialDrawer');
-    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 4 - THREE.MathUtils.degToRad(10), 0.40, 0.43, 0.906 - b.min.y); }   // 45° + 10° clockwise (seen from above): drawers face the player
+    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 4 - THREE.MathUtils.degToRad(10), 0.40, 0.40, 0.906 - b.min.y); }   // 45° + 10° clockwise (seen from above): drawers face the player
   } catch (e) { console.error(e); showErr('drawers: ' + e.message); }
   try { window.applyLayoutOverrides?.(scene, layoutEdits); } catch (e) { console.error(e); }   // room objects placed in the editor (?edit)
   // these move at run time: keep them out of the static freeze below

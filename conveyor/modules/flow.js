@@ -131,10 +131,10 @@ const L = {
   book:    new THREE.Vector3(0.42, DESK_Y, 0.07),             // 6 cm right: room for the drawer chest turned 45° to the player
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
   pestle:  new THREE.Vector3(0.72, DESK_Y + 0.012, 0.13),
-  board:   new THREE.Vector3(0.70, DESK_Y, -0.45),             // board 1.5x (about 33 x 20 cm) where the herb tray stood (front-right corner); the knife lies on it
-  knife:   new THREE.Vector3(0.65, DESK_Y + 0.025, -0.45),     // on the back half of the board
+  board:   new THREE.Vector3(0.645, DESK_Y, -0.215),             // board 1.5x (about 33 x 20 cm), front-right of the desk, fully on it (front edge x ~0.76); the knife lies on it
+  knife:   new THREE.Vector3(0.595, DESK_Y + 0.025, -0.26),     // on the back half of the board
   mold:    new THREE.Vector3(0.70, DESK_Y, 0.24),
-  basket:  new THREE.Vector3(0.72, DESK_Y, 0.56),             // in front of the drawer chest, at the desk's left edge (clear of the drawers as they open)
+  basket:  new THREE.Vector3(0.66, DESK_Y, 0.54),             // in front of the drawer chest, at the desk's left edge (clear of the drawers as they open)
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
   firPot:  new THREE.Vector3(0.40, DESK_Y + 0.241, 0.43),       // the eucalyptus pot, on top of the drawer chest (chest top = desk + 0.241)
   drawers: ['cedarwood', 'rosewood', 'ginger', 'cinnamon', 'vanilla', 'fir'],   // the chest's drawers, top row left to right, then the bottom row
