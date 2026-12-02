@@ -128,15 +128,15 @@ const L = {
   // arm's reach on the lifted desk (x 0.16..0.82, z -0.81..0.68, top y 0.905): left (+z) basket + fir, book, mold; centre mortar;
   // right (-z) board, knife, mug and the 2-tier bottle shelf; herb tray on the side desk to the right; drawer cabinet behind-left
   stand:   new THREE.Vector3(1.07, 0, 0),
-  book:    new THREE.Vector3(0.42, DESK_Y, 0.13),
+  book:    new THREE.Vector3(0.42, DESK_Y, 0.07),             // 6 cm right: room for the drawer chest turned 45° to the player
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
   pestle:  new THREE.Vector3(0.72, DESK_Y + 0.012, 0.13),
-  board:   new THREE.Vector3(0.47, DESK_Y, -0.19),             // board 1.5x (about 33 x 20 cm): moved back, clear of the herb tray and the mortar; the knife lies on it
-  knife:   new THREE.Vector3(0.42, DESK_Y + 0.025, -0.19),     // on the back half of the board
+  board:   new THREE.Vector3(0.70, DESK_Y, -0.45),             // board 1.5x (about 33 x 20 cm) where the herb tray stood (front-right corner); the knife lies on it
+  knife:   new THREE.Vector3(0.65, DESK_Y + 0.025, -0.45),     // on the back half of the board
   mold:    new THREE.Vector3(0.70, DESK_Y, 0.24),
-  basket:  new THREE.Vector3(0.64, DESK_Y, 0.52),
+  basket:  new THREE.Vector3(0.48, DESK_Y, -0.21),            // right of the mortar (the cutting board's old spot): the turned drawer chest needs the left corner
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
-  firPot:  new THREE.Vector3(0.50, DESK_Y, 0.635),             // the eucalyptus pot (left front corner, clear of the drawer chest's drawers)
+  firPot:  new THREE.Vector3(0.27, DESK_Y, -0.13),              // the eucalyptus pot, at the back where the mug stood
   drawers: ['cedarwood', 'rosewood', 'ginger', 'cinnamon', 'vanilla', 'fir'],   // the chest's drawers, top row left to right, then the bottom row
   drawerOut: new THREE.Vector3(0.46, DESK_Y + 0.06, 0.33),    // drawer items fly over from the cabinet (back-left of the desk) and land here
   wrap:    new THREE.Vector3(0.62, DESK_Y, 0.02),
@@ -1765,7 +1765,7 @@ export class Flow {
     const keep = new Set([this.bomb, this.hint?.mesh]);
     const onT1 = (o) => { const p = wp(o); return p.x > LANE.x0 - 0.12 && p.x < LANE.x1 + 0.06 && p.z > -0.95 && p.z < 0.9 && p.y > 0.6 && p.y < 1.6; };
     const flowObjs = this.group.children.filter(o => !keep.has(o) && o.visible !== false && onT1(o));
-    const room = ['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray', 'HerbTray002', 'MugCup', 'MaterialDrawer'].map(n => this.root.getObjectByName(n));
+    const room = ['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer']   // herb tray + mug stay on the side desk.map(n => this.root.getObjectByName(n));
     const loose = (this.garden?.items || []).map(it => it.mesh || it.obj).filter(o => o && o.parent && onT1(o));   // picked herbs left lying on the desk
     this.unfollow(this.book);
     return [...room, this.book, ...flowObjs, ...loose];
