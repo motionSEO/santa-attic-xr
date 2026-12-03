@@ -208,7 +208,14 @@ window.herbsReady = Promise.all([
     // ------------------------------------------------------------- XR hands + controllers
     attachHands(renderer, rig) {
       this.renderer = renderer;
-      const handFactory = new XRHandModelFactory(), ctrlFactory = new XRControllerModelFactory();
+      // the tracked hand mesh (generic-hand GLB): its flat grey default material looked blotchy and broken in the dim, warm
+      // attic, and wherever the skin folds (or a pose turns a face away) the single-sided surface showed holes into the
+      // inside of the hand. Give it a plain skin material lit from both sides, and no shadows (VR has none anyway).
+      const handSkin = new THREE.MeshStandardMaterial({ name: 'PlayerHandSkin', color: 0xe9c2a6, roughness: 0.78, metalness: 0,
+        emissive: 0x3a2418, side: THREE.DoubleSide });
+      const fixHand = (obj) => obj.traverse(m => { if (!m.isMesh) return;
+        m.material = handSkin; m.castShadow = m.receiveShadow = false; m.frustumCulled = false; });
+      const handFactory = new XRHandModelFactory(null, fixHand), ctrlFactory = new XRControllerModelFactory();
       for (let i = 0; i < 2; i++) {
         const hand = renderer.xr.getHand(i);
         hand.add(handFactory.createHandModel(hand, 'mesh'));

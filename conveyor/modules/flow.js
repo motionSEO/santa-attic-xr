@@ -108,6 +108,7 @@ export const STAGE_LINES = {
   basin:   'Place the gift you received over the basin.'
 };
 // gift-wrap papers (PaperRollRack_Share/web/textures): tile = metres one image covers, as in its paper-config.json
+let _paperWhite = null; const PAPER_WHITE = () => _paperWhite || (_paperWhite = Object.assign(new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), { needsUpdate: true }));
 const WRAPS = {
   trees:       { file: 'assets/wrap/T_GiftWrap_Trees.jpg', tile: 0.1257 },
   gingerbread: { file: 'assets/wrap/T_GiftWrap_Gingerbread.jpg', tile: 0.2513 },
@@ -128,19 +129,20 @@ const L = {
   // arm's reach on the lifted desk (x 0.16..0.82, z -0.81..0.68, top y 0.905): left (+z) basket + fir, book, mold; centre mortar;
   // right (-z) board, knife, mug and the 2-tier bottle shelf; herb tray on the side desk to the right; drawer cabinet behind-left
   stand:   new THREE.Vector3(1.07, 0, 0),
-  book:    new THREE.Vector3(0.42, DESK_Y, 0.13),
+  book:    new THREE.Vector3(0.354, DESK_Y, -0.081),           // where 정서 marked it (behind the mortar, right of the drawer chest)
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
   pestle:  new THREE.Vector3(0.72, DESK_Y + 0.012, 0.13),
-  board:   new THREE.Vector3(0.55, DESK_Y, -0.20),
-  knife:   new THREE.Vector3(0.40, DESK_Y + 0.006, -0.21),
-  mold:    new THREE.Vector3(0.70, DESK_Y, 0.24),
-  basket:  new THREE.Vector3(0.64, DESK_Y, 0.52),
+  board:   new THREE.Vector3(0.647, DESK_Y, -0.512),           // board 1.5x (about 33 x 20 cm), in front of the bottle rack where 정서 marked it; the knife lies on it
+  knife:   new THREE.Vector3(0.597, DESK_Y + 0.025, -0.557),   // on the back half of the board
+  mold:    new THREE.Vector3(0.66, DESK_Y, -0.20),             // between the mortar and the cutting board (the fruit basket took its old spot)
+  basket:  new THREE.Vector3(0.682, DESK_Y, 0.384),            // where 정서 marked it (between the drawer chest and the pestle)
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
-  firPot:  new THREE.Vector3(0.50, DESK_Y, 0.635),             // the eucalyptus pot (left front corner, clear of the drawer chest's drawers)
+  firPot:  new THREE.Vector3(0.40, DESK_Y + 0.241, 0.43),       // the eucalyptus pot, on top of the drawer chest (chest top = desk + 0.241)
   drawers: ['cedarwood', 'rosewood', 'ginger', 'cinnamon', 'vanilla', 'fir'],   // the chest's drawers, top row left to right, then the bottom row
   drawerOut: new THREE.Vector3(0.46, DESK_Y + 0.06, 0.33),    // drawer items fly over from the cabinet (back-left of the desk) and land here
   wrap:    new THREE.Vector3(0.62, DESK_Y, 0.02),
-  letter:  new THREE.Vector3(0.58, DESK_Y, 0.06),
+  letter:  new THREE.Vector3(0.58, DESK_Y, 0.02),              // centre of the letter + paint pots + buttons, flat on the wrapping table
+  letterGift: new THREE.Vector3(0.55, DESK_Y, 0.52),          // the wrapped gift waits at the table's left end while you write
   santa:   new THREE.Vector3(-0.45, 0, -0.55),               // where Nicolas stops to greet you (across the desk, left of the door)
   santaAside: new THREE.Vector3(-0.72, 0, -1.25),            // where he stands and watches once the recipe book is open
   // CONVEYOR: the bath bomb / received gift float here while the tables change (above the passing tables, in front of the player)
@@ -271,7 +273,7 @@ const PH = {
     const tip = mesh(new THREE.SphereGeometry(0.02, 14, 10), mat(0xb6aea2, { roughness: 0.9 })); tip.position.y = 0; g.add(tip);
     return g;
   },
-  board() { const m = mesh(new THREE.BoxGeometry(0.22, 0.016, 0.15), mat(0xb88552)); m.position.y = 0.008; const g = new THREE.Group(); g.add(m); return g; },
+  board() { const m = mesh(new THREE.BoxGeometry(0.33, 0.024, 0.225), mat(0xb88552)); m.position.y = 0.012; const g = new THREE.Group(); g.add(m); return g; },
   knife() {
     const g = new THREE.Group();
     const blade = mesh(new THREE.BoxGeometry(0.11, 0.002, 0.024), mat(0xd9dde2, { metalness: 0.8, roughness: 0.25 })); blade.position.x = -0.06; g.add(blade);
@@ -457,10 +459,56 @@ function useSpaceModels(K) {
   const KEY = { fairySugar: 'fairy', starDust: 'stardust', benzoin: 'benzoin', turmeric: 'turmeric', coconutOil: 'coconut' };
   const bottle = PH.bottle, fruit = PH.fruit, half = PH.fruitHalf;
   const onFloor = (o, y) => { o.position.y = y; const g = new THREE.Group(); g.add(o); return g; };   // flow models stand on y = 0
-  PH.bottle = (id) => KEY[id] ? (b => onFloor(b, b.userData.base))(K.makeBottle(KEY[id])) : bottle(id);
+  PH.bottle = (id) => KEY[id] ? (b => onFloor(bottleFx(b, KEY[id]), b.userData.base))(K.makeBottle(KEY[id])) : bottle(id);
   PH.knife = () => onFloor(K.makeKnife(), 0.002);
   PH.fruit = (id) => id === 'lemon' ? onFloor(K.makeLemon(), K.LEMON_R()) : fruit(id);
   PH.fruitHalf = (id) => id === 'lemon' ? onFloor(K.lemonHalf(1), K.LEMON_LEN / 2) : half(id);
+}
+
+// Bottle looks on top of the space package's bottles (kitchen.js keeps its colours, grain texture and labels):
+// a soft highlight streak on the glass of every bottle, and twinkling glitter inside the fairy sugar and star dust jars.
+const GLITTER = { fairy: '#ffffff', stardust: '#fff3b0' };
+let _streakTex = null, _dotTex = null;
+function bottleFx(b, key) {
+  const kind = b.userData.kind, S = kind === 'powder' ? 0.05 : 0.056;
+  const top = kind === 'powder' ? 0.3 : 0.5, bot = kind === 'powder' ? -0.74 : -1.18, r = 0.885 * S;
+  if (!_streakTex) {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 8; const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 64, 0);
+    gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.55)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.8)');
+    gr.addColorStop(0.65, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 8);
+    _streakTex = new THREE.CanvasTexture(c); _streakTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  // highlight: a narrow strip of the glass wall, front-left of the label, glowing softly (as if it caught the fire light)
+  const streak = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.01, r * 1.01, (top - bot) * S * 0.92, 10, 1, true, -1.42, 0.36),
+    new THREE.MeshBasicMaterial({ map: _streakTex, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  streak.position.y = (top + bot) / 2 * S; streak.name = 'GlassStreak'; streak.raycast = () => {}; b.add(streak);
+  const col = GLITTER[key]; if (!col) return b;
+  // glitter: points spread through the powder, each twinkling on its own beat
+  const N = 70, pos = new Float32Array(N * 3), clr = new Float32Array(N * 3), ph = new Float32Array(N), sp = new Float32Array(N);
+  const fillBot = -0.72 * S, fr = 0.84 * S;
+  for (let i = 0; i < N; i++) {
+    // on the powder's surface (the powder itself is opaque): its side against the glass, and its top under the lid
+    const a = Math.random() * Math.PI * 2, side = i < N * 0.7, rr = side ? fr * 1.03 : 0.7 * S * Math.sqrt(Math.random());
+    const y = side ? fillBot + Math.random() * (0.08 * S - fillBot) : (0.22 - 0.06 * rr / (0.7 * S)) * S + 0.0015;   // the dome top
+    pos.set([Math.cos(a) * rr, y, Math.sin(a) * rr], i * 3);
+    ph[i] = Math.random() * 6.283; sp[i] = 1.5 + Math.random() * 3.5;
+  }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(clr, 3));
+  if (!_dotTex) {
+    const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'), gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
+    _dotTex = new THREE.CanvasTexture(c);
+  }
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: _dotTex, size: 0.008, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  pts.name = 'Glitter'; pts.frustumCulled = false; pts.raycast = () => {}; b.add(pts);   // never picked (Points pick within 1 m)
+  const base = new THREE.Color(col);
+  pts.onBeforeRender = () => {
+    const t = performance.now() / 1000, C = geo.attributes.color;
+    if (pts.userData.t === t) return; pts.userData.t = t;
+    for (let i = 0; i < N; i++) { const k = Math.pow(Math.max(0, Math.sin(t * sp[i] + ph[i])), 6) * 1.6 + 0.08; C.setXYZ(i, base.r * k, base.g * k, base.b * k); }
+    C.needsUpdate = true;
+  };
+  return b;
 }
 
 // which hand motion the guide board shows. Only these moments get one: pouring a bottle into the mortar (pour),
@@ -582,11 +630,11 @@ export class Flow {
     this.zones.mortar = { obj: this.mortar, off: V(0, 0.07, 0), r: 0.11, hover: 0.14 };
     this.pestle = this.make('pestle', PH.pestle); this.pestle.position.copy(L.pestle); this.pestle.rotation.z = Math.PI / 2; G.add(this.pestle);
     this.board = this.make('board', PH.board); this.board.position.copy(L.board); this.board.rotation.y = Math.PI / 2; G.add(this.board);
-    this.zones.board = { obj: this.board, off: V(0, 0.02, 0), r: 0.13, hover: 0.07 };
+    this.zones.board = { obj: this.board, off: V(0, 0.02, 0), r: 0.19, hover: 0.07 };
     this.knife = this.make('knife', PH.knife); this.knife.position.copy(L.knife); this.knife.rotation.y = Math.PI / 2; G.add(this.knife);
     // real models for the cutting board and the knife (assets/models); the placeholders stay until they have loaded
     this.swapModel(this.board, 'assets/models/doma.glb', (m) => {              // board: long side on x, lying on y = 0; scaled down to the placeholder's footprint
-      m.scale.setScalar(Math.min(0.22 / 0.464, 0.15 / 0.268, 0.016 / 0.034));
+      m.scale.setScalar(1.5 * Math.min(0.22 / 0.464, 0.15 / 0.268, 0.016 / 0.034));   // 1.5x the old placeholder size
     });
     this.swapModel(this.knife, 'assets/models/knife.glb', (m) => {             // modelled blade +x, edge -y, on its edge: lay it flat as the
       m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(-1, 0, 0), V(0, 0, 1), V(0, 1, 0)));   // code expects (blade -x, edge -z)
@@ -603,6 +651,10 @@ export class Flow {
     this.fruits = {};
     [['bergamot', -0.035], ['lemon', 0.035]].forEach(([id, dz]) => this.spawnFruit(id, dz, false));
     const euca = this.make('eucaPot', PH.eucaPot); euca.position.copy(L.firPot); G.add(euca);
+    if (this.drawerSet?.drawers?.length) {                                   // on the drawer chest's top, above its left-hand (Cedarwood) drawer
+      const ds = this.drawerSet, top = ds.box.max.y, p = ds.drawers[0].group.getWorldPosition(V());
+      euca.position.set(p.x, top, p.z);
+    }
     const eucaPlant = euca.userData.placeholder.userData.plant; if (eucaPlant && this.garden) this.garden.addPlant(eucaPlant, 'eucalyptus');
     // drawers of the bookcase: each holds one ingredient
     this.drawers = [];
@@ -641,6 +693,7 @@ export class Flow {
       piv.position.set(L.rolls.x, DESK_Y + 0.002, L.rolls.z + this.table2.position.z);   // the table waits behind the wall
       piv.updateMatrixWorld(true); this.table2.attach(rolls); piv.removeFromParent();
       this.conv.live(rolls); this.conv.clip(rolls);
+      this.rollPatterns(rolls);
     }
     this.table3 = this.conv.deskCopy('Table3_Basin');
     this.basin = this.make('basin', PH.basinBowl); this.basin.position.copy(L.basin); this.table3.add(this.basin); this.conv.clip(this.basin);
@@ -677,6 +730,58 @@ export class Flow {
     f.userData.ing = id; this.fruits[id] = f;
     if (grab) { this.grab(f, { modes: ['pinch', 'fist'], reach: 0.04 }); const s0 = f.scale.clone(); f.scale.setScalar(0.01); this.tween(0.5, k => f.scale.copy(s0).multiplyScalar(Math.max(0.01, ease.back(k)))); }
     return f;
+  }
+
+  // The paper on the three rolls of the rack: room.glb only has the baked light on plain paper (the PaperRollRack pack puts
+  // its patterns on at run time). Wrap each roll's paper in its pattern from the pack (Trees / Gingerbread / Stripes, same
+  // tile sizes as its paper-config.json), around the roll's axis, on top of the baked shading.
+  rollPatterns(rack) {
+    const CFG = [['Roll_01', 'trees'], ['Roll_02', 'gingerbread'], ['Roll_03', 'stripes']];
+    rack.updateMatrixWorld(true);
+    for (const [name, key] of CFG) {
+      const ctrl = rack.getObjectByName(name), paper = rack.getObjectByName(name + '_Paper'); if (!ctrl || !paper) continue;
+      const w2c = new THREE.Matrix4().copy(ctrl.matrixWorld).invert();
+      // the roll axis = the longest side of the paper in the roll's own space; radius = distance from that axis
+      const meshes = []; paper.traverse(m => { if (m.isMesh) meshes.push(m); });
+      const bb = new THREE.Box3(), v = V();
+      for (const m of meshes) { const P = m.geometry.attributes.position; for (let i = 0; i < P.count; i++) bb.expandByPoint(v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld).applyMatrix4(w2c)); }
+      const sz = bb.getSize(V()), c = bb.getCenter(V()), ax = sz.x >= sz.y && sz.x >= sz.z ? 0 : sz.y >= sz.z ? 1 : 2;
+      const R = Math.max(...[0, 1, 2].filter(i => i !== ax).map(i => sz.getComponent(i))) / 2;
+      const uni = { uPat: { value: PAPER_WHITE() }, uW2C: { value: new THREE.Matrix4() }, uC: { value: c }, uR: { value: R }, uTu: { value: WRAPS[key].tile }, uTv: { value: WRAPS[key].tile }, uAx: { value: ax } };
+      new THREE.TextureLoader().load(WRAPS[key].file, t => {
+        t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+        uni.uPat.value = t; uni.uTv.value = WRAPS[key].tile * t.image.height / t.image.width;
+        for (const m of meshes) { [].concat(m.material).forEach(mt => { if (mt) mt.needsUpdate = true; }); }
+      });
+      for (const m of meshes) {
+        m.material = [].concat(m.material).map(mt => {
+          const n = mt.clone(); n.name = (mt.name || '') + '_Pattern';
+          n.customProgramCacheKey = () => 'rollpattern';
+          n.onBeforeCompile = sh => {
+            Object.assign(sh.uniforms, uni);
+            const decl = 'uniform sampler2D uPat; uniform mat4 uW2C; uniform vec3 uC; uniform float uR, uTu, uTv; uniform int uAx; varying vec3 vRP;';
+            sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + decl)
+              .replace('#include <begin_vertex>', '#include <begin_vertex>\n vRP = (uW2C * modelMatrix * vec4(transformed, 1.0)).xyz - uC;');
+            sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + decl)
+              .replace('#include <map_fragment>', `#include <map_fragment>
+                {
+                  float along = uAx == 0 ? vRP.x : uAx == 1 ? vRP.y : vRP.z;
+                  vec2 q = uAx == 0 ? vRP.yz : uAx == 1 ? vRP.zx : vRP.xy;
+                  float a = atan(q.x, q.y), a2 = a < 0.0 ? a + 6.28318530718 : a;
+                  vec2 uv = vec2(along / uTu, a * uR / uTv), uv2 = vec2(uv.x, a2 * uR / uTv);
+                  vec2 dx = dFdx(uv), dy = dFdy(uv), dx2 = dFdx(uv2), dy2 = dFdy(uv2);
+                  if (dot(dx2, dx2) + dot(dy2, dy2) < dot(dx, dx) + dot(dy, dy)) { dx = dx2; dy = dy2; }
+                  vec4 pat = textureGrad(uPat, uv, dx, dy);
+                  float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+                  diffuseColor.rgb = pat.rgb * clamp(lum * 1.35, 0.0, 1.25);   // the pattern, lit by the baked paper shading
+                }`);
+          };
+          return n;
+        });
+        if (m.material.length === 1) m.material = m.material[0];
+        m.onBeforeRender = () => { uni.uW2C.value.copy(ctrl.matrixWorld).invert(); };
+      }
+    }
   }
 
   // ---------------------------------------------------------------- grabbing (XR hands/controllers + mouse)
@@ -851,7 +956,11 @@ export class Flow {
       if (e.button === 0) this.pressHold = null;
     });
     c.addEventListener('wheel', (e) => { if (this.mouseObj) this.mouseDepth = THREE.MathUtils.clamp(this.mouseDepth - e.deltaY * 0.0006, 0.25, 1.0); }, { passive: true });
-    this.renderer.xr.addEventListener('sessionstart', () => { if (this.s.step === 'dark') setTimeout(() => this.begin(), 600); });
+    // VR: the Dear Stranger logo stays in front of the eyes for 2 s on black, fades out, then the experience begins
+    this.renderer.xr.addEventListener('sessionstart', () => { if (this.s.step === 'dark') this.vrLogo(() => this.begin()); });
+    // the hand letter puts itself in front of the eyes when VR starts / ends: lay it back on the table
+    this.renderer.xr.addEventListener('sessionstart', () => setTimeout(() => this.layLetter(), 450));
+    this.renderer.xr.addEventListener('sessionend', () => setTimeout(() => this.layLetter(true), 50));
     // VR: trigger (controller) or pinch (hand) anywhere = Nicolas's next line
     for (let i = 0; i < 2; i++) this.renderer.xr.getController(i).addEventListener('select', () => { if (this.s.step === 'intro') this.advanceTalk(); });
   }
@@ -1156,6 +1265,23 @@ export class Flow {
       rig.position.set(L.stand.x - off.x, rig.position.y, L.stand.z - off.z);
     } else this.view?.set(home[0], home[1]);
   }
+  // head-locked title card for VR: a black shell around the head + the logo 1.2 m ahead (children of the camera)
+  vrLogo(done) {
+    if (this.vrLogoOn) return; this.vrLogoOn = true;
+    const g = new THREE.Group(); g.name = 'VRLogo'; g.renderOrder = 20000;
+    const bg = new THREE.Mesh(new THREE.SphereGeometry(2.0, 24, 16), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 1, depthTest: false, depthWrite: false, toneMapped: false }));
+    bg.renderOrder = 20000; bg.frustumCulled = false; g.add(bg);
+    const tex = new THREE.TextureLoader().load('assets/ui/dear-stranger-logo.png', t => { const a = t.image.width / t.image.height; logo.scale.set(a, 1, 1); });
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const logo = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 1, depthTest: false, depthWrite: false, toneMapped: false }));
+    logo.position.set(0, 0.03, -1.2); logo.renderOrder = 20001; logo.frustumCulled = false; g.add(logo);
+    this.camera.add(g);
+    const HOLD = 2.0, OUT = 0.7;      // same logo as the title screen, so it is simply still there when the headset view opens
+    this.later(HOLD, () => this.tween(OUT, k => { const o = 1 - ease.inOut(k); logo.material.opacity = o; bg.material.opacity = o; }, () => {
+      this.camera.remove(g); bg.geometry.dispose(); bg.material.dispose(); logo.geometry.dispose(); logo.material.dispose(); tex.dispose();
+      this.vrLogoOn = false; done?.();
+    }));
+  }
   begin() {
     if (this.s.step !== 'dark') return;
     this.recenter();
@@ -1287,7 +1413,9 @@ export class Flow {
       rb.object.scale.setScalar(RB_SCALE);
       if (this.garden) this.garden.blockers = this.garden.blockers.filter(b => b !== this.pages.mesh);
       this.book.add(rb.object);
-      rb.on('change', (st) => this.onBookChange(st));
+      this.bookVrFix(rb);
+      rb.on('change', (st) => { this.bookClosedDepth(st.state === 'closed'); this.onBookChange(st); });
+      this.bookClosedDepth(rb.snapshot?.state !== 'open' && rb.snapshot?.state !== 'opening');
       if (['emotion', 'recipe'].includes(this.s.step)) rb.openInstant();     // loaded late: catch up
       else { this.seatBook(); this.book.position.copy(this.bookHome.pos); }   // lying on the desk: its low edge on the top
     } catch (e) {                                                            // never the placeholder book: try again
@@ -1296,6 +1424,32 @@ export class Flow {
       if (this.rbTries < 5) setTimeout(() => this.loadRecipeBook(), 2000);
       else { this.rbFailed = true; this.warn('레시피북을 불러오지 못했어요', '인터넷 연결을 확인하고 페이지를 새로고침해주세요.'); }
     }
+  }
+  // VR (Quest) fixes for the closed book, where the cover texture broke up in the headset:
+  // (1) the cover model stores its UVs as 16-bit integers stretched by a KHR_texture_transform (x38 / x16). Bake that
+  //     transform into plain float UVs once, so the headset GPU samples 0..1 coordinates with no per-pixel stretch.
+  // (2) the sticky notes / tabs on the page block are pulled forward in depth (polygonOffset) so they win over the pages
+  //     when open. The headset depth buffer is much coarser, so with the book shut they poked through the cover: while
+  //     closed that pull is switched off.
+  bookVrFix(rb) {
+    const todo = new Map(), texs = new Set();               // geometry -> transform (collected first: textures may be shared)
+    rb.object.traverse(m => {
+      if (!m.isMesh || !m.geometry?.attributes?.uv) return;
+      const mats = [].concat(m.material), t = mats.map(x => x?.map).find(x => x && (x.repeat.x !== 1 || x.repeat.y !== 1 || x.offset.x || x.offset.y || x.rotation));
+      if (!t) return; t.updateMatrix(); if (!todo.has(m.geometry)) todo.set(m.geometry, t.matrix.clone());
+      for (const mt of mats) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) if (mt?.[k]) texs.add(mt[k]);
+    });
+    for (const [geo, M] of todo) {
+      const A = geo.attributes.uv, out = new Float32Array(A.count * 2), v = new THREE.Vector2();
+      for (let i = 0; i < A.count; i++) { v.fromBufferAttribute(A, i).applyMatrix3(M); out[i * 2] = v.x; out[i * 2 + 1] = v.y; }
+      geo.setAttribute('uv', new THREE.BufferAttribute(out, 2));
+    }
+    for (const tx of texs) { tx.repeat.set(1, 1); tx.offset.set(0, 0); tx.rotation = 0; tx.updateMatrix(); }
+    this.bookPulled = [];
+    rb.object.traverse(m => { if (m.isMesh && /Scrap|Tabs|LeafB/.test(m.name)) [].concat(m.material).forEach(mt => mt?.polygonOffset && this.bookPulled.push(mt)); });
+  }
+  bookClosedDepth(closed) {
+    for (const mt of this.bookPulled || []) if (mt.polygonOffset === closed) { mt.polygonOffset = !closed; mt.needsUpdate = true; }
   }
   // the tilted book on the desk: lift its home so the lowest edge of what it shows now (closed or open) rests on the desk top
   seatBook() {
@@ -1765,7 +1919,8 @@ export class Flow {
     const keep = new Set([this.bomb, this.hint?.mesh]);
     const onT1 = (o) => { const p = wp(o); return p.x > LANE.x0 - 0.12 && p.x < LANE.x1 + 0.06 && p.z > -0.95 && p.z < 0.9 && p.y > 0.6 && p.y < 1.6; };
     const flowObjs = this.group.children.filter(o => !keep.has(o) && o.visible !== false && onT1(o));
-    const room = ['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray', 'HerbTray002', 'MugCup', 'MaterialDrawer'].map(n => this.root.getObjectByName(n));
+    // the herb tray and the mug stay on the side desk (beside the lane): not in this list
+    const room = ['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n));
     const loose = (this.garden?.items || []).map(it => it.mesh || it.obj).filter(o => o && o.parent && onT1(o));   // picked herbs left lying on the desk
     this.unfollow(this.book);
     return [...room, this.book, ...flowObjs, ...loose];
@@ -1844,7 +1999,8 @@ export class Flow {
   // PC: hold the left button and drag on the paper.
   toLetter() {
     this.s.step = 'letter';
-    const gp = wp(this.gift).add(V(0.06, 0, 0.3)); this.tweenTo(this.gift, gp, null, 0.8, () => this.restBelow(this.gift));
+    // the gift moves out of the way, to the table's left end (the letter takes the middle of the table)
+    const gp = V(L.letterGift.x, wp(this.gift).y, L.letterGift.z); this.tweenTo(this.gift, gp, null, 0.8, () => this.restBelow(this.gift));
     if (!this.handLetter) {
       const hl = this.handLetter = createHandLetter({
         renderer: this.renderer, scene: this.scene, camera: this.camera,
@@ -1861,9 +2017,29 @@ export class Flow {
       hl.onColor = () => Foley.press?.(wp(hl.letter.paper));   // a soft tap when a paint pot is picked
     }
     this.letterImage = null;
-    this.handLetter.show(); this.stageSay('letter', 7);
+    this.handLetter.show(); this.layLetter(true); this.stageSay('letter', 7);
     this.setHint('09 손편지', '깃펜을 집어(꼬집거나 쥐어서) 이름 모를 산타에게 그림편지를 그려보세요. 왼쪽 물감 통에 펜 끝을 담그면 색이 바뀌어요. 다 그리면 오른쪽 맨 아래 [보내기]를 잠시 누르고 있어요. (PC: 종이 위에서 왼쪽 버튼을 누른 채 끌어서 그리기)');
     this.setMarkers([]);
+  }
+  // The letter lies flat and level on the wrapping table, the whole sheet with its paint pots (left) and buttons (right)
+  // on the table top, its top edge away from the player. (The module would float it in front of the eyes, tilted, and on
+  // PC pull it up toward the camera, which let it hang over the table edge with the buttons cut off.) Re-done after the
+  // module's own placement when VR starts or ends. PC: the view turns down onto the letter.
+  layLetter(aimView = false) {
+    const hl = this.handLetter; if (!hl || this.s.step !== 'letter') return;
+    const lt = hl.letter, an = hl.anchor;
+    lt.setViewTilt(Math.PI / 2);                                             // flat (the module's own default pose)
+    an.rotation.set(0, Math.PI / 2, 0); an.position.set(L.letter.x, DESK_Y, L.letter.z); an.updateMatrixWorld(true);
+    lt.group.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(lt.group), c = bb.getCenter(V());
+    an.position.x += L.letter.x - c.x; an.position.z += L.letter.z - c.z; an.position.y += DESK_Y + 0.003 - bb.min.y;
+    an.updateMatrixWorld(true);
+    lt.place(true);                                                          // the quill back beside the sheet
+    if (aimView && !this.renderer.xr.isPresenting && this.view) {
+      const e = wp(this.camera), d = V(L.letter.x, DESK_Y, L.letter.z).sub(e);
+      this.tween(0.8, ((y0, p0, y1, p1) => k => { const a = ease.inOut(k); this.view.set(y0 + (y1 - y0) * a, p0 + (p1 - p0) * a); })(
+        ...this.view.get(), Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z))));
+    }
   }
   finishLetter() {
     if (this.s.step !== 'letter') return;
@@ -2142,7 +2318,7 @@ export class Flow {
         if (!this.needed().includes(id)) { this.warnWrong(id); return this.homeOrFloat(o); }
         if (this.board.userData.item && this.board.userData.item !== o) { this.toast('도마 위에 이미 재료가 있어요'); return this.homeOrFloat(o); }
         this.board.userData.item = o; o.userData.onBoard = true;
-        this.tweenTo(o, wp(this.board, V(0, 0.016, 0)), new THREE.Quaternion(), 0.3);
+        this.tweenTo(o, wp(this.board, V(0, 0.024, 0)), new THREE.Quaternion(), 0.3);
         this.setHint('04 손질 · 자르기', `칼을 집어 ${ING[id].name} 위로 한 번 내려주세요. (PC: 칼을 클릭한 채 Space)`);
         this.setMarkers([this.knife]);
         return;
@@ -2154,6 +2330,7 @@ export class Flow {
     if (o.userData.squeeze || (ING[id]?.action === 'pour') || o.userData.breakable) {
       if (o.userData.breakable && !o.userData.broken) { if (this.over(o, this.zones.mortar) && !this.needed().includes(id)) { this.warnWrong(id); return this.homeOrFloat(o); } if (this.over(o, this.zones.mortar)) this.toast(ING[id].action === 'tear' ? '양손으로 찢어서 넣어주세요 (PC: Space)' : '양손으로 부러뜨려서 넣어주세요 (PC: Space)'); return this.homeOrFloat(o); }
       if (o.userData.squeeze && this.over(o, this.zones.mortar)) { if (this.addToMortar(o, id)) { this.cleanupPair(o); return; } }
+      if (this.bottles[id] === o && o.userData.home) return this.goHome(o, 0.45);   // a bottle snaps back to its own spot on the shelf
       return this.homeOrFloat(o);
     }
     if (o === this.decorObj && st === 'decor' && this.s.recipe.decor.mode === 'place' && this.over(o, this.zones.bomb)) {
@@ -2351,6 +2528,8 @@ export class Flow {
       if (this.tilted(b) && this.over(b, this.zones.mortar)) {
         b.userData.pourT = (b.userData.pourT || 0) + dt; (id === 'coconutOil' ? Foley.gurgle : Foley.sand)(wp(b, V(0, 0.11, 0)));   // oil gurgles, powders hiss
         if (Math.random() < 0.7) this.fx.emit(wp(b, V(0, 0.11, 0)), { color: ING[id].color, count: 2, speed: 0.15, gravity: 1.5, life: 0.5, dir: V(0, -1, 0), spread: 0.4 });
+        if ((id === 'fairySugar' || id === 'starDust') && Math.random() < 0.5)   // magic powders sparkle on the way down
+          this.fx.emit(wp(b, V(0, 0.11, 0)), { color: id === 'starDust' ? '#fff3b0' : '#ffffff', count: 1, speed: 0.12, gravity: 0.9, life: 0.8, dir: V(0, -1, 0), spread: 0.6 });
         if (b.userData.pourT > 1.0) { b.userData.pourT = 0; if (this.addToMortar(null, id)) { /* bottle stays in hand */ } }
       } else b.userData.pourT = 0;
     }

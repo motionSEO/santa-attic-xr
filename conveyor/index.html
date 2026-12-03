@@ -600,7 +600,7 @@ const swayT = { value: 0 };
 let garden = null, flow = null, turntable = null, jukebox = null, drawerSet = null;
 // where the flow's stations go in the new space (world metres). The desk top is now y 0.905 (LIFT 0.2 in the room setup).
 // Bottles stand on the small 2-tier shelf on the desk (node HerbTray002, turned 63.4 deg): [x, z, floorY, yaw].
-const RACK_DX = -0.14;          // CONVEYOR: the bottle rack sits 14 cm further back on the desk (the herb tray took its front)
+const RACK_DX = -0.165;         // CONVEYOR: the bottle rack sits 16.5 cm further back on the desk (the cutting board stands in front of it)
 const SPACE_LAYOUT = (() => {
   const TH = 1.1065, C = [0.526 + RACK_DX, -0.567], at = (a, b) => [C[0] + 0.448 * a + 0.894 * b, C[1] - 0.894 * a + 0.448 * b];
   const shelf = (a, fy) => [...at(a, 0), fy + 0.001, TH];
@@ -1091,9 +1091,12 @@ function onRoom(gltf) {
     scene.add(piv); piv.position.set(c.x, 0, c.z); piv.updateMatrixWorld(true); piv.attach(o);
     piv.rotation.y = yaw; piv.position.set(x, dy, z); piv.updateMatrixWorld(true); par.attach(o); piv.removeFromParent();
   };
-  placeW(trayN, Math.PI / 2, 0.695, -0.555);
+  // herb pots (tray) and the cocoa mug go on the side desk to the player's right (Cube002, x 0.82..1.75, z -0.76..-0.36, top 0.90):
+  // pots from the making-desk end, the mug at the far right end. That desk stands beside the conveyor lane, so they stay put.
+  // The cutting board + knife take the tray's old spot on the making desk (modules/flow.js L.board).
+  placeW(trayN, 0, 1.17, -0.56);
   moveW(root.getObjectByName('HerbTray002'), RACK_DX, 0, 0);
-  placeW(root.getObjectByName('MugCup'), 0, 0.26, -0.12);
+  placeW(root.getObjectByName('MugCup'), 0, 1.55, -0.56);
   ['Cube009', 'Cube026'].forEach(n => {               // the desk's left legs were short (hidden by the shelf): full height, under the top
     const o = root.getObjectByName(n); if (!o || !o.isMesh) return;
     o.updateWorldMatrix(true, false); const inv = o.matrixWorld.clone().invert(), P = o.geometry.attributes.position, V = new THREE.Vector3();
@@ -1115,7 +1118,7 @@ function onRoom(gltf) {
     // CONVEYOR: the drawer chest stands on the back-left of the making desk, its drawers facing the player (+x)
     // (the chest has its own paper name tags; paperTags() below was for the old cabinet's plates)
     const cab = root.getObjectByName('MaterialDrawer');
-    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 2, 0.27, 0.42, 0.906 - b.min.y); }
+    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 4 - THREE.MathUtils.degToRad(10), 0.40, 0.40, 0.906 - b.min.y); }   // 45° + 10° clockwise (seen from above): drawers face the player
   } catch (e) { console.error(e); showErr('drawers: ' + e.message); }
   // these move at run time: keep them out of the static freeze below
   garden?.plants.forEach(p => { p.mesh.userData.dynamic = true; });
