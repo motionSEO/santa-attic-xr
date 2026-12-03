@@ -2117,6 +2117,7 @@ export class Flow {
     const S = this.santa;
     const others = Object.keys(RECIPES).filter(k => k !== this.s.recipeId);
     this.recvId = others[Math.floor(Math.random() * others.length)];
+    this.recvModel = bathBomb(RECIPES[this.recvId].shape);                   // the LUSH model of that recipe, downloading while Nicolas hands it over
     this.santaSay('Thank you! And… this is a gift another Santa sent to you.', 5);
     this.setHint('다른 산타의 선물', '니콜라스가 뒷주머니에서 무언가를 꺼내요.');
     S.pose('pocket');
@@ -2187,6 +2188,10 @@ export class Flow {
     const r = RECIPES[this.recvId];
     const bomb = this.recvBomb = this.make('bathbomb_' + r.shape, () => PH.bathbomb(r.shape, r.powder));
     bomb.position.copy(this.group.worldToLocal(c.clone())); bomb.scale.setScalar(1.3); this.group.add(bomb);
+    (this.recvModel ||= bathBomb(r.shape)).then(m => {                       // the LUSH model replaces the placeholder (it is real size: no extra scale)
+      if (!m) return; const ph = bomb.userData.placeholder; if (ph) ph.removeFromParent();
+      m.rotation.y = Math.PI / 2; m.scale.setScalar(1 / 1.3); bomb.add(m); bomb.userData.swapped = true;
+    });
     const surf = wc.clone().add(V(0, -0.012, 0));
     this.tween(0.5, k => bomb.position.copy(this.group.worldToLocal(c.clone().lerp(surf, k * k))), () => { this.sfx('splash'); this.tone(300, 0.3, 'sine', 0.08, 0.5);
       this.fx.emit(wc, { color: '#d8f3ff', count: 40, speed: 0.35, gravity: 1.2, life: 0.7, dir: V(0, 1, 0) }); this.dissolve(bomb, wc, r); });
