@@ -132,8 +132,10 @@ const L = {
   book:    new THREE.Vector3(0.354, DESK_Y, -0.081),           // where 정서 marked it (behind the mortar, right of the drawer chest)
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
   pestle:  new THREE.Vector3(0.72, DESK_Y + 0.012, 0.13),
-  board:   new THREE.Vector3(0.647, DESK_Y, -0.512),           // board 1.5x (about 33 x 20 cm), in front of the bottle rack where 정서 marked it; the knife lies on it
-  knife:   new THREE.Vector3(0.597, DESK_Y + 0.025, -0.557),   // on the back half of the board
+  board:   new THREE.Vector3(0.647, DESK_Y, -0.512),           // board 1.5x (about 33 x 20 cm), in front of the bottle rack where 정서 marked it; the knife block stands right of it
+  // knife block (assets/models/knife_block.glb) right of the cutting board, between it and the desk's right edge: its thin side
+  // across the desk (z), the slot running toward the player so the knife's handle leans out toward you. The knife lives in it.
+  knifeBlock: { pos: new THREE.Vector3(0.645, DESK_Y, -0.742), yaw: Math.PI },
   mold:    new THREE.Vector3(0.66, DESK_Y, -0.20),             // between the mortar and the cutting board (the fruit basket took its old spot)
   basket:  new THREE.Vector3(0.682, DESK_Y, 0.384),            // where 정서 marked it (between the drawer chest and the pestle)
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
@@ -631,7 +633,8 @@ export class Flow {
     this.pestle = this.make('pestle', PH.pestle); this.pestle.position.copy(L.pestle); this.pestle.rotation.z = Math.PI / 2; G.add(this.pestle);
     this.board = this.make('board', PH.board); this.board.position.copy(L.board); this.board.rotation.y = Math.PI / 2; G.add(this.board);
     this.zones.board = { obj: this.board, off: V(0, 0.02, 0), r: 0.19, hover: 0.07 };
-    this.knife = this.make('knife', PH.knife); this.knife.position.copy(L.knife); this.knife.rotation.y = Math.PI / 2; G.add(this.knife);
+    this.knife = this.make('knife', PH.knife); G.add(this.knife);
+    this.buildKnifeBlock();                                                  // the knife starts in its block (pose set there)
     // real models for the cutting board and the knife (assets/models); the placeholders stay until they have loaded
     this.swapModel(this.board, 'assets/models/doma.glb', (m) => {              // board: long side on x, lying on y = 0; scaled down to the placeholder's footprint
       m.scale.setScalar(1.5 * Math.min(0.22 / 0.464, 0.15 / 0.268, 0.016 / 0.034));   // 1.5x the old placeholder size
@@ -793,9 +796,11 @@ export class Flow {
     const g = this.garden?.addGrabbable({
       object: obj, modes, reach, enabled,
       distance: (p) => new THREE.Box3().setFromObject(obj).distanceToPoint(p),
-      onGrab: (anchor, slot) => { this.stopTween(obj); this.unfloat(obj); obj.userData.holder = slot; anchor.attach(obj); this.snapGrip(obj, slot); this.onGrabbed(obj); },
+      onGrab: (anchor, slot) => { this.stopTween(obj); this.unfloat(obj); obj.userData.holder = slot;
+        if (obj === this.knife && this.knifeDocked) { this.startDraw(anchor, slot); return this.onGrabbed(obj); }   // pulled out of its block first
+        anchor.attach(obj); this.snapGrip(obj, slot); this.onGrabbed(obj); },
       onRelease: () => { this.scene.attach(obj); this.group.attach(obj); const h = obj.userData.holder; obj.userData.holder = null; this.onReleased(obj, h); },
-      onMouseDown: () => { this.stopTween(obj); this.unfloat(obj); this.group.attach(obj); obj.userData.holder = 'mouse'; this.mouseObj = obj; this.tiltAmt = 0; this.onGrabbed(obj); },
+      onMouseDown: () => { this.stopTween(obj); this.unfloat(obj); if (obj === this.knife) this.knifeOut(); this.group.attach(obj); obj.userData.holder = 'mouse'; this.mouseObj = obj; this.tiltAmt = 0; this.onGrabbed(obj); },
       onMouseUp: () => { if (this.mouseObj === obj) this.mouseObj = null; obj.userData.holder = null; this.onReleased(obj, 'mouse'); }
     });
     obj.userData.g = g; this.grabs.push(obj);
@@ -897,6 +902,61 @@ export class Flow {
       const anchor = h.pinch ? h.pinchAnchor : h.fistAnchor; anchor.attach(to);
       to.userData.holder = h; to.userData.g.held = h; h.held = { type: 'ext', g: to.userData.g };
     }
+  }
+  // ---------------------------------------------------------------- knife block
+  // The knife stands in its block, blade down the slot. In VR the hand that takes the handle first draws it out ALONG the slot
+  // (the knife only slides on the slot's line, following the hand), and once the blade is clear it jumps into the cutting grip.
+  // Let go of it anywhere (or before it is out) and it flies back over the block and slides home. PC: a click takes it straight out.
+  buildKnifeBlock() {
+    const B = L.knifeBlock, blk = new THREE.Group(); blk.name = 'KnifeBlock';
+    blk.position.copy(B.pos); blk.rotation.y = B.yaw; this.group.add(blk); this.knifeBlock = blk;
+    (this.modelLoader ||= new GLTFLoader()).load('assets/models/knife_block.glb', (g) => {
+      g.scene.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
+      blk.add(g.scene);
+    }, undefined, (e) => console.warn('model knife_block', e));
+    // the slot in the block's own space (measured from knife_block.glb): its mouth on the slanted top and the way in (down, back)
+    const d = V(0.356, -0.934, 0).normalize(), e = V(-d.y, d.x, 0), mouth = V(-0.0395, 0.218, 0);
+    // the knife holder's axes (flow code: blade on local -x, edge on local -z; the model sits 4 mm up its local y): blade down
+    // the slot, edge toward the low side of the block, spine on the high side, the bolster just above the mouth
+    const X = d.clone().negate(), Z = e.clone(), Y = Z.clone().cross(X);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+    const pos = mouth.clone().addScaledVector(e, 0.0185).addScaledVector(d, -0.004).addScaledVector(Y, -0.004);
+    blk.updateMatrix();
+    new THREE.Matrix4().compose(pos, q, V(1, 1, 1)).premultiply(blk.matrix).decompose(this.knife.position, this.knife.quaternion, V());
+    this.knifeOutDir = X.clone().applyQuaternion(blk.quaternion);           // out of the slot (group space = world here)
+    this.knifeDocked = true;
+  }
+  knifeOut(ring = true) {
+    if (!this.knifeDocked) return;
+    this.knifeDocked = false; this.draw = null;
+    if (ring) Foley.sheath(wp(this.knife), true);
+  }
+  startDraw(anchor, slot) {
+    this.group.attach(this.knife);                                           // stays in the slot until the hand pulls it out
+    this.draw = { anchor, slot, h0: wp(anchor) };
+    Foley.sheath(wp(this.knife), true);
+  }
+  updateDraw() {
+    const D = this.draw, k = this.knife, hm = k.userData.home;
+    if (k.userData.holder !== D.slot) { this.draw = null; return; }          // let go (onReleased slides it home)
+    const dh = wp(D.anchor).sub(D.h0), along = dh.dot(this.knifeOutDir), side = dh.addScaledVector(this.knifeOutDir, -along).length();
+    const OUT = 0.17;                                                         // the blade is 19 cm long; the last bit flicks out
+    const t = THREE.MathUtils.clamp(along, 0, OUT);
+    k.position.copy(this.group.worldToLocal(hm.pos.clone().addScaledVector(this.knifeOutDir, t)));
+    if (along >= OUT || side > 0.14 || (side > 0.06 && along > 0.08)) {    // clear of the slot (or yanked out sideways): into the hand
+      this.knifeOut(false);
+      const anchor = D.anchor; anchor.attach(k); this.snapGrip(k, D.slot);
+    }
+  }
+  sheathKnife() {
+    this.draw = null; this.knifeDocked = false;
+    const hm = this.knife.userData.home; if (!hm) return;
+    this.group.attach(this.knife);
+    const above = hm.pos.clone().addScaledVector(this.knifeOutDir, 0.2);
+    this.tweenTo(this.knife, above, hm.quat, 0.4, () => {
+      Foley.sheath(hm.pos, false);
+      this.tweenTo(this.knife, hm.pos, hm.quat, 0.22, () => { this.knifeDocked = true; });
+    });
   }
   goHome(obj, dur = 0.6) {
     const hm = obj.userData.home; if (!hm) return;
@@ -2312,6 +2372,7 @@ export class Flow {
   }
   onReleased(o, holder) {
     const st = this.s.step, id = o.userData.ing;
+    if (o === this.knife) return this.sheathKnife();                         // let go anywhere: the knife slides back into its block
     // ingredients that go to the board first
     if ((ING[id]?.action === 'cutSqueeze' && (o === this.fruits[id])) || (id === 'ginger' && !o.userData.squeeze)) {
       if (this.over(o, this.zones.board)) {
@@ -2319,7 +2380,7 @@ export class Flow {
         if (this.board.userData.item && this.board.userData.item !== o) { this.toast('도마 위에 이미 재료가 있어요'); return this.homeOrFloat(o); }
         this.board.userData.item = o; o.userData.onBoard = true;
         this.tweenTo(o, wp(this.board, V(0, 0.024, 0)), new THREE.Quaternion(), 0.3);
-        this.setHint('04 손질 · 자르기', `칼을 집어 ${ING[id].name} 위로 한 번 내려주세요. (PC: 칼을 클릭한 채 Space)`);
+        this.setHint('04 손질 · 자르기', `칼꽂이에서 칼을 뽑아 ${ING[id].name} 위로 한 번 내려주세요. (PC: 칼을 클릭한 채 Space)`);
         this.setMarkers([this.knife]);
         return;
       }
@@ -2533,6 +2594,7 @@ export class Flow {
         if (b.userData.pourT > 1.0) { b.userData.pourT = 0; if (this.addToMortar(null, id)) { /* bottle stays in hand */ } }
       } else b.userData.pourT = 0;
     }
+    if (this.draw) this.updateDraw();                                        // a hand drawing the knife out of its block
     // knife touching what lies on the board (XR)
     if (this.held(this.knife) && this.knife.userData.holder !== 'mouse' && this.board.userData.item) {
       if (this.bladeTouches(this.board.userData.item)) this.tryCut();         // only the blade cuts, not the hand holding the knife
