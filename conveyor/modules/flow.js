@@ -71,7 +71,7 @@ export const ING = {
   turmeric:   { name: '강황', location: 'shelf', action: 'pour', color: '#e9a21f' },
   coconutOil: { name: '코코넛 오일', location: 'shelf', action: 'pour', color: '#f6f1e4' }
 };
-const LOC = { basket: '오른쪽 과일 바구니', pot: '오른쪽 화분', drawer: '왼쪽 서랍장', shelf: '오른쪽 병' };
+const LOC = { basket: '오른쪽 과일 바구니', pot: '왼쪽 선반 화분', drawer: '왼쪽 서랍장', shelf: '오른쪽 병' };
 const ACT = { pour: '병을 기울여 쏟기', cutSqueeze: '칼로 자르고 즙 짜기', slice: '칼로 썰어 넣기', leaves: '꺾어서 잎 떼기',
   petals: '꺾어서 꽃잎 떼기', break: '양손으로 부러뜨리기', tear: '양손으로 찢기' };
 const BASE = ['fairySugar', 'starDust'];
@@ -127,7 +127,7 @@ const DESK_Y = 0.905;          // desk top in the new space (room setup lifts th
 const L = {
   // the player stands still at STAND (index.html uses the same spot: x 1.07, z 0, facing -x) and everything is laid out within
   // arm's reach on the lifted desk (x 0.16..0.82, z -0.81..0.68, top y 0.905): left (+z) basket + fir, book, mold; centre mortar;
-  // right (-z) board, knife, mug and the 2-tier bottle shelf; herb tray on the side desk to the right; drawer cabinet behind-left
+  // right (-z) board, knife, mug and the 2-tier bottle shelf; herb tray on the bookshelf to the left; drawer cabinet behind-left
   stand:   new THREE.Vector3(1.07, 0, 0),
   book:    new THREE.Vector3(0.354, DESK_Y, -0.081),           // where 정서 marked it (behind the mortar, right of the drawer chest)
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
@@ -512,7 +512,7 @@ function bottleFx(b, key) {
 }
 
 // which hand motion the guide board shows. Only these moments get one: pouring a bottle into the mortar (pour),
-// pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the right (pinch, naturalsHint), stirring in the mortar (pound = the kit's circular 'Grind' loop) and pressing
+// pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the shelf to the left (pinch, naturalsHint), stirring in the mortar (pound = the kit's circular 'Grind' loop) and pressing
 // the filled mold (press). Every other step hides the board.
 function guideFor(title = '') {
   if (title.startsWith('03 재료 수집')) return 'pour';
@@ -1636,7 +1636,7 @@ export class Flow {
     this.setHint('03~04 자연재료 수집 · 손질', `레시피북을 보며 ${lines}${josa(lines, '을', '를')} 모아 손질한 뒤 절구에 넣어주세요.${left.some(id => ING[id].location === 'drawer') ? ' 서랍은 손잡이를 쥐고 앞으로 당기면 열려요 (PC: 클릭).' : ''}`);
     const next = this.nextNeeded();
     this.setMarkers([next && this.locationTarget(next)]);                     // only the next ingredient of the recipe
-    // motion guide for that ingredient: a drawer one -> pull the drawer (grab), a bottle one -> pour, a herb in the pots on the right -> pinch
+    // motion guide for that ingredient: a drawer one -> pull the drawer (grab), a bottle one -> pour, a herb in the pots on the left shelf -> pinch
     const loc = ING[next]?.location;
     this.setGuide(loc === 'drawer' ? 'grab' : loc === 'shelf' ? 'pour' : loc === 'pot' ? 'pinch' : null);
     this.pages.redraw();
