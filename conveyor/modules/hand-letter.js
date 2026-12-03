@@ -950,7 +950,15 @@ export class HandLetter {
     const tex = new THREE.CanvasTexture(cv);
     tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
     const front = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.04, toneMapped: false });
-    const back = new THREE.MeshBasicMaterial({ map: this.tex, color: '#d8c6a2', alphaTest: 0.04, side: THREE.BackSide, toneMapped: false });
+    // 뒷면: 글씨·머리말 없는 빈 양피지 (가장자리 모양은 앞면과 같게)
+    const bcv = document.createElement('canvas');
+    bcv.width = 512; bcv.height = Math.round(512 * CH / CW);
+    const bg = bcv.getContext('2d');
+    if (this.paperImg) bg.drawImage(this.paperImg, 0, 0, bcv.width, bcv.height);
+    else { bg.fillStyle = '#efe3c6'; bg.fillRect(0, 0, bcv.width, bcv.height); }
+    const backTex = new THREE.CanvasTexture(bcv);
+    backTex.colorSpace = THREE.SRGBColorSpace;
+    const back = new THREE.MeshBasicMaterial({ map: backTex, color: '#e2d2b0', alphaTest: 0.04, side: THREE.BackSide, toneMapped: false });
     const E = 0.0004;                                  // 접힌 장 사이 간격
     const quad = (x0, x1, y0, y1, z = 0) => {
       const geo = new THREE.PlaneGeometry(x1 - x0, y1 - y0);
@@ -1003,11 +1011,11 @@ export class HandLetter {
     env.add(base, pocket, crease, flap);
     // 밀랍 봉인: 날개 끝에 (처음엔 없음 → 방울 → 도장에 눌려 납작한 무늬)
     const wax = new THREE.Group();
-    wax.position.set(0, EH / 2 - FD + 0.016, 0.0052);
+    wax.position.set(0, EH / 2 - FD + 0.02, 0.0052);
     const waxM = new THREE.MeshStandardMaterial({ color: '#9e1f1b', roughness: 0.38, metalness: 0.05 });
-    const waxBody = new THREE.Mesh(new THREE.CylinderGeometry(0.0165, 0.018, 0.003, 32).rotateX(Math.PI / 2).translate(0, 0, 0.0015), waxM);
+    const waxBody = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.023, 0.003, 32).rotateX(Math.PI / 2).translate(0, 0, 0.0015), waxM);
     const sealTex = makeSealTexture();
-    const waxTop = new THREE.Mesh(new THREE.CircleGeometry(0.0158, 32),
+    const waxTop = new THREE.Mesh(new THREE.CircleGeometry(0.0202, 32),
       new THREE.MeshStandardMaterial({ map: sealTex, bumpMap: sealTex, bumpScale: 2, roughness: 0.35, transparent: true, opacity: 0 }));
     waxTop.position.z = 0.0031;
     wax.add(waxBody, waxTop);
@@ -1021,10 +1029,10 @@ export class HandLetter {
     st.rotation.x = Math.PI / 2;                       // 원통(y 축) → 위(z 축)
     const brass = new THREE.MeshStandardMaterial({ color: '#b8893a', metalness: 0.8, roughness: 0.3, transparent: true, opacity: 0 });
     const wood = new THREE.MeshStandardMaterial({ color: '#5b3a22', roughness: 0.6, transparent: true, opacity: 0 });
-    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.0145, 0.0145, 0.01, 28), brass); head.position.y = 0.005;
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.011, 0.012, 20), brass); neck.position.y = 0.016;
-    const prof = [[0.006, 0], [0.008, 0.01], [0.006, 0.03], [0.007, 0.045], [0.011, 0.06], [0.012, 0.07], [0.008, 0.078], [0, 0.08]].map(([r, y]) => new THREE.Vector2(r, y));
-    const handle = new THREE.Mesh(new THREE.LatheGeometry(prof, 20), wood); handle.position.y = 0.021;
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.012, 28), brass); head.position.y = 0.006;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.014, 0.014, 20), brass); neck.position.y = 0.019;
+    const prof = [[0.007, 0], [0.009, 0.012], [0.007, 0.035], [0.008, 0.05], [0.013, 0.07], [0.014, 0.082], [0.009, 0.09], [0, 0.092]].map(([r, y]) => new THREE.Vector2(r, y));
+    const handle = new THREE.Mesh(new THREE.LatheGeometry(prof, 20), wood); handle.position.y = 0.026;
     st.add(head, neck, handle);
     stamp.add(st);
     stamp.position.copy(wax.position).add(env.position);
@@ -1033,7 +1041,7 @@ export class HandLetter {
 
     this.seal = { S, fold, top, hingeB, hingeT, env, flap, wax, waxTop, stamp, tex, front, back,
       fadeMats: [baseM, pocketM, innerM, flap.children[1].material, lineM], stampMats: [brass, wood],
-      EW, EH, FD, E, envAt: new THREE.Vector3(0.04, -0.09, 0) };
+      EW, EH, FD, E, envAt: new THREE.Vector3(-0.06, -0.08, 0) };
     env.position.copy(this.seal.envAt).add(new THREE.Vector3(0.42, 0, 0));
   }
 
@@ -1129,7 +1137,7 @@ export class HandLetter {
   disposeSeal() {
     const Z = this.seal; if (!Z) return;
     Z.S.removeFromParent();
-    Z.tex.dispose();
+    Z.tex.dispose(); Z.back.map?.dispose();
     this.seal = null;
   }
 }

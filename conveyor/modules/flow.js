@@ -2012,7 +2012,16 @@ export class Flow {
       });
       // the room renders with AgX tone mapping: keep the parchment, paint pots and buttons at the colours of the design
       hl.anchor.traverse((m) => { if (m.isMesh && m.material.isMeshBasicMaterial) m.material.toneMapped = false; });
-      hl.onBeforeSend = (img) => { this.letterImage = img; this.setHint('09 손편지', '편지를 접어 봉투에 넣고 봉인하고 있어요.'); };
+      hl.onBeforeSend = (img) => {
+        this.letterImage = img; this.setHint('09 손편지', '편지를 접어 봉투에 넣고 봉인하고 있어요.');
+        // the mortar and pestle step aside to the right half of the sheet (where the buttons were), so the envelope has room
+        const pp = hl.letter.paper; pp.updateMatrixWorld(true);
+        for (const [o, x, y, lift] of [[this.mortar, 0.19, 0.09, 0], [this.pestle, 0.21, -0.13, 0.012]]) {
+          if (!o) continue;
+          const to = pp.localToWorld(V(x, y, 0)); to.y = DESK_Y + lift;
+          this.tweenTo(o, to, null, 0.6);
+        }
+      };
       hl.onSend = () => this.sfx('letter');
       hl.onDone = () => this.finishLetter();
       hl.onFold = () => Foley.rustle?.(wp(hl.letter.paper));        // paper folding / sliding into the envelope
