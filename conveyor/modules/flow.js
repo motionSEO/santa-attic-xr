@@ -540,7 +540,9 @@ function guideFor(title = '') {
 // ================================================================== the flow
 export class Flow {
   constructor(ctx) {
-    Object.assign(this, ctx);        // scene, root, camera, renderer, rig, garden, canvas, fire, toast, hintEl, P, cast
+    Object.assign(this, ctx);        // scene, root, camera, renderer, rig, garden, canvas, fire, toast, hintEl, P, cast, onRestart
+    // every listener of this flow is removable, so the game can restart in place (dispose(), then a new Flow) without a reload
+    this.ac = new AbortController(); this.xrL = [];
     this.toast = () => {};
     if (this.garden) { const h = this.garden.onHarvest; this.garden.onHarvest = (...a) => { h?.(...a); Foley.pluck(a[2]?.mesh ? wp(a[2].mesh) : null); }; }   // plucking leaves / petals (푝푝)           // no plain text notices ("…넣기 완료" etc.); only the red wrong-ingredient card is kept
     this.group = new THREE.Group(); this.group.name = 'Flow'; this.scene.add(this.group);
@@ -563,9 +565,11 @@ export class Flow {
     this.prewarmWhenReady();
     // the headset draws with other settings (no shadows, straight to the display): warm up again under the VR logo
     const rewarm = () => { this.warmDone = null; setTimeout(() => this.prewarm(), 300); };
-    this.renderer.xr.addEventListener('sessionstart', rewarm);
-    this.renderer.xr.addEventListener('sessionend', rewarm);
+    this.xrOn(this.renderer.xr, 'sessionstart', rewarm);
+    this.xrOn(this.renderer.xr, 'sessionend', rewarm);
   }
+  // a listener on a three.js event target (renderer.xr, controllers), taken off again in dispose()
+  xrOn(target, type, fn) { target.addEventListener(type, fn); this.xrL.push([target, type, fn]); }
 
   // ---------------------------------------------------------------- asset overrides (assets/manifest.json)
   async loadManifest() {
@@ -1007,14 +1011,14 @@ export class Flow {
 
   // ---------------------------------------------------------------- input: keys, clicks, fingertips
   bindInput() {
-    const c = this.canvas;
+    const c = this.canvas, signal = this.ac.signal;
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.repeat) return;
       if (e.code === 'Space') { e.preventDefault(); this.action(); }
       if (e.code === 'KeyR') this.tiltKey = true;
       if (e.code === 'Enter' && this.s.step === 'intro') this.advanceTalk();   // the game itself starts only from the title screen's button
-    });
-    addEventListener('keyup', (e) => { if (e.code === 'KeyR') this.tiltKey = false; });
+    }, { signal });
+    addEventListener('keyup', (e) => { if (e.code === 'KeyR') this.tiltKey = false; }, { signal });
     c.addEventListener('pointerdown', (e) => {
       if (this.renderer.xr.isPresenting) return;
       if (this.s.step === 'dark') return;                                // waiting on the title screen
@@ -1023,18 +1027,19 @@ export class Flow {
       const r = c.getBoundingClientRect(), ndc = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
       const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, this.camera); ray.far = 3.5;
       this.onClick(ray);
-    });
+    }, { signal });
     addEventListener('pointerup', (e) => {
       if (e.button === 0) { this.pressHold = null; this.releasePull('mouse'); }
-    });
-    c.addEventListener('wheel', (e) => { if (this.mouseObj) this.mouseDepth = THREE.MathUtils.clamp(this.mouseDepth - e.deltaY * 0.0006, 0.25, 1.0); }, { passive: true });
+    }, { signal });
+    c.addEventListener('wheel', (e) => { if (this.mouseObj) this.mouseDepth = THREE.MathUtils.clamp(this.mouseDepth - e.deltaY * 0.0006, 0.25, 1.0); }, { passive: true, signal });
     // VR: the Dear Stranger logo stays in front of the eyes for 2 s on black, fades out, then the experience begins
-    this.renderer.xr.addEventListener('sessionstart', () => { if (this.s.step === 'dark') this.vrLogo(() => this.begin()); });
+    this.xrOn(this.renderer.xr, 'sessionstart', () => { if (this.s.step === 'dark') { this.hideVrTitle(); this.vrLogo(() => this.begin()); } });
+    this.xrOn(this.renderer.xr, 'sessionend', () => this.hideVrTitle());   // left VR on the in-VR title: the page's title screen takes over
     // the hand letter puts itself in front of the eyes when VR starts / ends: lay it back on the table
-    this.renderer.xr.addEventListener('sessionstart', () => setTimeout(() => this.layLetter(), 450));
-    this.renderer.xr.addEventListener('sessionend', () => setTimeout(() => this.layLetter(true), 50));
+    this.xrOn(this.renderer.xr, 'sessionstart', () => setTimeout(() => this.layLetter(), 450));
+    this.xrOn(this.renderer.xr, 'sessionend', () => setTimeout(() => this.layLetter(true), 50));
     // VR: trigger (controller) or pinch (hand) anywhere = Nicolas's next line
-    for (let i = 0; i < 2; i++) this.renderer.xr.getController(i).addEventListener('select', () => { if (this.s.step === 'intro') this.advanceTalk(); });
+    for (let i = 0; i < 2; i++) this.xrOn(this.renderer.xr.getController(i), 'select', () => { if (this.s.step === 'intro') this.advanceTalk(); });
   }
   clickables() {
     const list = [];
@@ -1616,7 +1621,8 @@ export class Flow {
       if (id === 'back' && this.s.step === 'recipe') { this.s.step = 'emotion'; this.pages.set({ view: 'choose', selected: null }); this.setHint('01 마음 고르기', '전하고 싶은 마음을 다시 골라주세요.'); }
     }
     if (panel === this.talk?.panel && id === 'next') return this.advanceTalk();
-    if (panel && panel === this.restartPanel && id === 'restart') location.reload();
+    if (panel && panel === this.restartPanel && id === 'restart') this.backToTitle();
+    if (panel && panel === this.titlePanel && id === 'start') this.startFromVrTitle();
   }
   chooseEmotion(id) {
     const e = EMOTIONS.find(x => x.id === id);
@@ -2098,6 +2104,7 @@ export class Flow {
   }
   // everything of the coming steps; once on the title screen, again (for the headset's settings) when VR starts / ends
   prewarm() {
+    if (this.dead) return;
     try {
       const hl = this.ensureHandLetter();
       this.warmX ||= this.warmExtras();
@@ -2116,7 +2123,8 @@ export class Flow {
     const t0 = performance.now();
     const go = () => {
       const ready = Object.keys(WRAPS).every(k => this.wrapBase[k]) && (this.rack || this.rackFailed) && (this.rb || this.rbFailed);
-      if (ready || performance.now() - t0 > 20000) this.prewarm(); else setTimeout(go, 300);
+      if (this.dead) return;
+      if (ready || performance.now() - t0 > 20000) { this.prewarm(); this.warmed = true; } else setTimeout(go, 300);
     };
     go();
   }
@@ -2383,7 +2391,7 @@ export class Flow {
   // PC pull it up toward the camera, which let it hang over the table edge with the buttons cut off.) Re-done after the
   // module's own placement when VR starts or ends. PC: the view turns down onto the letter.
   layLetter(aimView = false) {
-    const hl = this.handLetter; if (!hl || this.s.step !== 'letter') return;
+    const hl = this.handLetter; if (!hl || this.dead || this.s.step !== 'letter') return;
     const lt = hl.letter, an = hl.anchor;
     lt.setViewTilt(Math.PI / 2);                                             // flat (the module's own default pose)
     an.rotation.set(0, Math.PI / 2, 0); an.position.set(L.letter.x, DESK_Y, L.letter.z); an.updateMatrixWorld(true);
@@ -2617,7 +2625,7 @@ export class Flow {
   fadeOut(dur = 3) {
     this.s.step = 'fin';
     this.setHint('', ''); this.setMarkers([]);
-    const el = document.createElement('div');
+    const el = this.fadeEl = document.createElement('div');
     el.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:9998;transition:opacity ' + dur + 's ease';
     document.body.appendChild(el); requestAnimationFrame(() => requestAnimationFrame(() => el.style.opacity = '1'));
     const shell = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 12), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
@@ -2626,9 +2634,11 @@ export class Flow {
     this.later(dur, () => { if (this.bgm) this.tween(1.5, k => this.bgm.volume = 0.5 * (1 - k)); try { window.jukebox?.stop?.(); } catch (e) {} });
     this.later(dur + 1.2, () => this.backToTitle());
   }
-  // after the fade: leave VR (if in it) and reload, which lands on the very first screen
-  // (Dear Stranger logo on black while the room loads, then the START button)
+  // after the fade: back to the very first screen WITHOUT leaving VR. index.html (onRestart) throws this flow away, puts the
+  // room back as it was before the game and makes a new flow; in the headset the title (logo + START) then shows in VR.
+  // Only if that fails: the old way (leave VR and reload the page).
   backToTitle() {
+    if (this.onRestart) { try { this.onRestart(); return; } catch (e) { console.error('restart in place failed, reloading', e); } }
     const go = () => location.reload();
     const sess = this.renderer.xr?.getSession?.();
     if (sess) { let done = false; const once = () => { if (!done) { done = true; go(); } };
@@ -2643,7 +2653,7 @@ export class Flow {
     b.style.cssText = `position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9999;font-family:${FONT},system-ui,sans-serif;font-size:clamp(34px,6vw,56px);` +
       'padding:14px 48px;color:#fff;background:transparent;border:2px solid rgba(255,255,255,.85);border-radius:999px;cursor:pointer;letter-spacing:.02em;opacity:0;transition:opacity 1s ease';
     b.onmouseenter = () => b.style.background = 'rgba(255,255,255,.12)'; b.onmouseleave = () => b.style.background = 'transparent';
-    b.onclick = () => location.reload();
+    b.onclick = () => { b.remove(); this.backToTitle(); };
     document.body.appendChild(b); requestAnimationFrame(() => requestAnimationFrame(() => b.style.opacity = '1'));
     // VR: the same button floating in front of the eyes, drawn over the black shell; press it with a finger or point and pinch
     const pnl = this.restartPanel = new Panel({ w: 0.36, h: 0.12, px: 900, name: 'RestartPanel', draw: (g, P) => {
@@ -2657,6 +2667,84 @@ export class Flow {
     this.follow(m, { dist: 0.7, yOff: 0, speed: 3 });
     this.panels.push(pnl); this.garden?.blockers.push(m);
     for (const s of this.garden?.hands || []) for (const r of [s.rayLine, s.rayDot]) if (r) { r.renderOrder = 10001; [].concat(r.material).forEach(x => { x.depthTest = false; }); }
+  }
+
+  // ---------------------------------------------------------------- title screen inside VR (after the ending, the headset stays on)
+  // The room dims behind a black shell around the head (like the page's title screen), the Dear Stranger logo floats ahead and the
+  // START button below it, within reach: press it with a fingertip, or point at it and pinch / pull the trigger.
+  showVrTitle() {
+    if (this.vrTitle || this.dead) return;
+    const T = this.vrTitle = { rays: [] };
+    T.shell = new THREE.Mesh(new THREE.SphereGeometry(1.6, 24, 16), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 1, depthTest: false, depthWrite: false, toneMapped: false }));
+    T.shell.renderOrder = 9000; T.shell.frustumCulled = false; this.camera.add(T.shell);
+    const ui = (m, order) => { m.material.depthTest = false; m.material.depthWrite = false; m.renderOrder = order; m.frustumCulled = false; return m; };
+    T.tex = new THREE.TextureLoader().load('assets/ui/dear-stranger-logo.png', t => { T.logo.scale.set(t.image.width / t.image.height, 1, 1); });
+    T.tex.colorSpace = THREE.SRGBColorSpace;
+    T.logo = ui(new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), new THREE.MeshBasicMaterial({ map: T.tex, transparent: true, opacity: 0, toneMapped: false })), 9001);
+    T.logo.name = 'VRTitleLogo';
+    const img = new Image();
+    const pnl = this.titlePanel = new Panel({ w: 0.2, h: 0.2 * 150 / 420, px: 840, name: 'VRTitleStart', draw: (g, P) => {
+      if (img.complete && img.naturalWidth) {                                 // the page's START button picture, fitted in the middle
+        const k = Math.min(P.W / img.naturalWidth, P.H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+        g.drawImage(img, (P.W - w) / 2, (P.H - h) / 2, w, h);
+      } else { g.font = '700 120px system-ui, sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('START', P.W / 2, P.H / 2); }
+      P.buttons.push({ id: 'start', x: 0, y: 0, w: P.W, h: P.H });
+    } });
+    img.onload = () => { const a = img.naturalWidth / img.naturalHeight; pnl.mesh.scale.set(1, (pnl.w / a) / pnl.h, 1); pnl.redraw(); };
+    img.src = 'assets/ui/start-button.png';
+    const btn = ui(pnl.mesh, 9002); btn.material.opacity = 0; btn.visible = false;
+    for (const [m, dist, yOff] of [[T.logo, 1.0, 0.12], [btn, 0.5, -0.12]]) {
+      m.position.copy(this.viewFront(dist, yOff)); m.quaternion.copy(this.viewFrame().q); this.scene.add(m);
+      this.follow(m, { dist, yOff, speed: 1.5 });
+    }
+    this.garden?.blockers.push(btn);
+    // the hand rays are drawn over the dimmed room too
+    for (const h of this.garden?.hands || []) for (const r of [h.rayLine, h.rayDot]) if (r) {
+      T.rays.push([r, r.renderOrder, [].concat(r.material).map(x => x.depthTest)]);
+      r.renderOrder = 9003; [].concat(r.material).forEach(x => { x.depthTest = false; });
+    }
+    // black -> the room dimly behind, the logo in; START once the new room is warmed up (as on the page)
+    this.tween(1.4, k => { const e = ease.inOut(k); T.shell.material.opacity = 1 - 0.45 * e; T.logo.material.opacity = e; }, null, T);
+    const showBtn = () => { if (this.vrTitle !== T) return; if (!this.warmed) return this.later(0.3, showBtn);
+      btn.visible = true; this.panels.push(pnl); this.tween(0.8, k => { btn.material.opacity = k; }, null, T); };
+    this.later(1.2, showBtn);
+  }
+  startFromVrTitle() {
+    const T = this.vrTitle; if (!T || T.leaving || this.s.step !== 'dark') return;
+    T.leaving = true;
+    this.panels = this.panels.filter(p => p !== this.titlePanel);              // pressed once
+    const o0 = T.shell.material.opacity;
+    this.tween(0.9, k => { const e = 1 - ease.inOut(k); T.logo.material.opacity = e; this.titlePanel.mesh.material.opacity = e; T.shell.material.opacity = o0 * e; }, () => {
+      this.hideVrTitle(); this.begin();
+    }, T);
+  }
+  hideVrTitle() {
+    const T = this.vrTitle; if (!T) return; this.vrTitle = null;
+    this.stopTween(T);
+    for (const [r, order, dts] of T.rays) { r.renderOrder = order; [].concat(r.material).forEach((x, i) => { x.depthTest = dts[i]; }); }
+    const btn = this.titlePanel?.mesh;
+    for (const m of [T.shell, T.logo, btn]) { if (!m) continue; this.unfollow(m); m.removeFromParent(); }
+    if (btn && this.garden) this.garden.blockers = this.garden.blockers.filter(b => b !== btn);
+    this.panels = this.panels.filter(p => p !== this.titlePanel); this.titlePanel = null;
+    T.shell.geometry.dispose(); T.shell.material.dispose(); T.logo.geometry.dispose(); T.logo.material.dispose(); T.tex.dispose();
+  }
+
+  // ---------------------------------------------------------------- restart in place: throw this flow away (index.html then
+  // puts the room back as it was before the game and makes a new Flow). Stops its timers, sounds and listeners and takes
+  // every object it made out of the scene, wherever it ended up (a hand, a drawer, a table).
+  dispose() {
+    if (this.dead) return; this.dead = true;
+    this.hideVrTitle();
+    this.ac.abort();
+    for (const [t, type, fn] of this.xrL) t.removeEventListener(type, fn); this.xrL = [];
+    this.timers = []; this.tweens = []; this.follows = []; this.floaters = []; this.markers = [];
+    for (const a of [this.bgm, this.talk?.voice]) try { a?.pause(); } catch (e) {}
+    this.fadeEl?.remove(); document.getElementById('restartBtn')?.remove();
+    try { this.handLetter?.dispose(); } catch (e) { console.warn('letter dispose', e); } this.handLetter = null;
+    for (const o of [...this.grabs, ...(this.made || [])]) { if (o.userData.g) this.garden?.removeGrabbable(o.userData.g); o.userData.g = null; o.removeFromParent(); }
+    this.santa?.object.removeFromParent();
+    this.group.removeFromParent(); this.hint?.mesh.removeFromParent(); this.book?.removeFromParent();
+    for (const p of Panel.all) p.mesh.removeFromParent(); Panel.all.length = 0;
   }
 
   // ---------------------------------------------------------------- grab / release rules
