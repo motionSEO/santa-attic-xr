@@ -13,7 +13,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // chalkboard UI kit (rush-xr-ui): Santa's dialogue board, the ingredient marker (ring + arrow) and the hand-motion guide
-import { DialoguePanel, GuidePanel, Marker, boardTexture } from './rush-xr-ui.js';
+import { DialoguePanel, GuidePanel, Marker, boardTexture, GESTURES } from './rush-xr-ui.js';
 // the LUSH recipe book module (modules/recipe-book, used as it came): opening animation, emotion page, recipe page + quests
 import { createRecipeBook } from './recipe-book/src/RecipeBook.js';
 const RB_SCALE = 0.7;
@@ -189,6 +189,27 @@ const mesh = (geo, m, name) => { const x = new THREE.Mesh(geo, m); x.castShadow 
 // ------------------------------------------------------------------ canvas panels (book pages, letters, hints, buttons)
 const INK = { paper: '#fbf3e4', ink: '#3d2a1e', sub: '#8a7360', red: '#b8322c', green: '#2f7a4a', line: '#e3d3bb' };
 const IMAGES = {};          // assets/manifest.json "images": panel name -> background picture
+const INTRO_ROW_Y0 = 240, INTRO_ROW_DY = 205;
+// v2: two motions the motion-guide kit has no clip for, made from its own hand poses (curl: thumb..pinky, rot in degrees)
+const OPEN = { curl: [0.05, 0, 0, 0, 0], opp: 0.1, spread: 0.35 }, POINT = { curl: [0.7, 0, 0.95, 0.95, 0.95], opp: 0.5, spread: 0.05 };
+const PINCHED = { curl: [0.55, 0.62, 0.95, 0.95, 0.95], opp: 0.75, spread: 0.05 };
+GESTURES.palmMenu = { title: '메뉴', en: 'Menu', hint: '', duration: 2.6, view: { yaw: 0, pitch: 10, x: 0 }, keys: [
+  { t: 0, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.12, -0.08, 0.04], rot: [0, 90, 0], alpha: 0 } },
+  { t: 0.15, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.11, -0.08, 0.04], rot: [0, 90, 0], alpha: 1 } },
+  { t: 0.5, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.075, -0.08, 0.04], rot: [0, 90, 0] } },
+  { t: 0.6, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.062, -0.082, 0.04], rot: [0, 90, 0] } },
+  { t: 0.72, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.075, -0.08, 0.04], rot: [0, 90, 0] } },
+  { t: 0.9, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.11, -0.08, 0.04], rot: [0, 90, 0], alpha: 1 } },
+  { t: 1, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.12, -0.08, 0.04], rot: [0, 90, 0], alpha: 0 } },
+] };
+GESTURES.pointPull = { title: '멀리 잡기', en: 'Reach', hint: '', duration: 2.6, view: { yaw: 70, pitch: 10, x: 0.02 }, keys: [
+  { t: 0, R: { ...POINT, pos: [0.02, 0, 0.02], rot: [0, 0, 0] } },
+  { t: 0.35, R: { ...POINT, pos: [0.02, 0, -0.03], rot: [0, 0, 0] } },
+  { t: 0.5, R: { ...PINCHED, pos: [0.02, 0, -0.03], rot: [0, 0, 0] } },
+  { t: 0.85, R: { ...PINCHED, pos: [0.04, 0.01, 0.06], rot: [10, 0, 0] } },
+  { t: 1, R: { ...POINT, pos: [0.02, 0, 0.02], rot: [0, 0, 0], alpha: 0.6 } },
+] };
+
 class Panel {
   constructor({ w, h, px = 1024, draw, transparent = true, name = 'Panel' }) {
     Panel.all.push(this);
@@ -3112,6 +3133,16 @@ export class Flow {
     const ip = this.menuIntro = new Panel({ w: 0.5, h: 0.56, px: 1000, name: 'GameMenuIntro', draw: (g, P) => this.drawIntroGuide(g, P) });
     const im = ip.mesh; im.material.depthTest = false; im.renderOrder = 10000; im.visible = false; this.scene.add(im);
     this.panels.push(ip); this.garden?.blockers.push(im);
+    this.introHands = ['palmMenu', 'pinch', 'pointPull'].map((name, i) => {
+      const g = new GuidePanel();
+      for (const c of [...g.children]) if (c !== g.stage) g.remove(c);           // just the hands: no board, title, bar or lights
+      g.play(name);
+      g.userData.fix = () => g.traverse(o => { if (o.material) { o.renderOrder = 10001; for (const m of [o.material].flat()) if (!m.transparent) { m.transparent = true; m.needsUpdate = true; } } });   // drawn after the (transparent) board
+      const ypx = INTRO_ROW_Y0 + 70 + i * INTRO_ROW_DY;
+      g.position.set((175 / 1000 - 0.5) * ip.w + 0.012, (0.5 - ypx / ip.H) * ip.h + 0.012, 0.0);
+      g.scale.setScalar(i === 0 ? 0.36 : 0.45); if (i === 0) g.position.y -= 0.004; if (i === 2) g.position.x += 0.024;
+      im.add(g); return g;
+    });
     // the wrist gear (hand tracking)
     const gear = this.menuGear = new Panel({ w: 0.045, h: 0.045, px: 200, name: 'MenuGear', draw: (g, P) => {
       g.beginPath(); g.arc(100, 100, 92, 0, Math.PI * 2); g.fillStyle = 'rgba(30,22,16,.82)'; g.fill(); g.lineWidth = 8; g.strokeStyle = '#ffd9a8'; g.stroke();
@@ -3169,39 +3200,15 @@ export class Flow {
     const W = P.W, H = P.H, white = '#f4f1ea', soft = 'rgba(244,241,234,.72)';
     const bt = this._introBoard ||= boardTexture(W, H / W);
     g.drawImage(bt.image, 0, 0, W, H);
-    P.text('시작하기 전에', W / 2, 80, { size: 62, weight: 700, color: white, align: 'center' });
-    const icon = (kind, cx, cy) => {
-      g.save(); g.translate(cx, cy); g.strokeStyle = white; g.fillStyle = white; g.lineWidth = 5; g.lineCap = g.lineJoin = 'round';
-      if (kind === 'pinch') {                     // thumb and index tip meeting
-        g.beginPath(); g.moveTo(-34, 30); g.quadraticCurveTo(-30, -18, 4, -30); g.stroke();       // index
-        g.beginPath(); g.moveTo(-34, 30); g.quadraticCurveTo(-6, 28, 14, 2); g.stroke();          // thumb
-        g.beginPath(); g.arc(10, -10, 9, 0, Math.PI * 2); g.stroke();
-        for (const a of [-0.6, 0, 0.6]) { g.beginPath(); g.moveTo(10 + Math.cos(a) * 18, -10 + Math.sin(a) * 18); g.lineTo(10 + Math.cos(a) * 28, -10 + Math.sin(a) * 28); g.stroke(); }
-      } else if (kind === 'point') {              // pointing hand with a ray
-        g.beginPath(); g.moveTo(-38, 22); g.lineTo(-4, 4); g.stroke();
-        g.setLineDash([6, 10]); g.beginPath(); g.moveTo(4, 0); g.lineTo(40, -18); g.stroke(); g.setLineDash([]);
-        g.beginPath(); g.arc(-40, 26, 12, 0, Math.PI * 2); g.stroke();
-        g.beginPath(); g.arc(42, -19, 6, 0, Math.PI * 2); g.fill();
-      } else {                                     // open palm turned to you + a gear by the wrist
-        g.beginPath(); g.ellipse(-8, 10, 20, 24, 0, 0, Math.PI * 2); g.stroke();
-        for (let i = 0; i < 4; i++) { const x = -22 + i * 9.5; g.beginPath(); g.moveTo(x, -10); g.lineTo(x - 2 + i, -36 + Math.abs(i - 1.5) * 5); g.stroke(); }
-        g.beginPath(); g.moveTo(12, 6); g.lineTo(26, -10); g.stroke();
-        g.save(); g.translate(26, 34); g.lineWidth = 4; g.beginPath(); g.arc(0, 0, 10, 0, Math.PI * 2); g.stroke();
-        for (let i = 0; i < 8; i++) { g.rotate(Math.PI / 4); g.beginPath(); g.moveTo(0, -12); g.lineTo(0, -17); g.stroke(); } g.restore();
-      }
-      g.restore();
-    };
-    const rows = [
-      ['menu', '메뉴', '왼손 손바닥 보기 → 톱니 터치'],
-      ['pinch', '잡기', '엄지 + 검지로 집기'],
-      ['point', '멀리 잡기', '가리킨 채 집기'],
-    ];
-    let y = 220;
-    for (const [k, t, d] of rows) {
-      g.save(); g.translate(165, y + 70); g.scale(1.5, 1.5); icon(k, 0, 0); g.restore();
-      P.text(t, 290, y + 10, { size: 54, weight: 700, color: white });
-      P.text(d, 290, y + 82, { size: 38, color: soft });
-      y += 205;
+    P.text('시작하기 전에', W / 2, 70, { size: 62, weight: 700, color: white, align: 'center' });
+    P.text('컨트롤러 없이 맨손으로 해요', W / 2, 150, { size: 34, color: soft, align: 'center' });
+    // the left of each row is left empty: the 3D chalk hands of the motion-guide panel loop the motion there (introHands)
+    const rows = [['메뉴', '왼손 손바닥 보기 → 톱니 터치'], ['잡기', '엄지 + 검지로 집기'], ['멀리 잡기', '가리킨 채 집기']];
+    let y = INTRO_ROW_Y0;
+    for (const [t, d] of rows) {
+      P.text(t, 330, y + 10, { size: 54, weight: 700, color: white });
+      P.text(d, 330, y + 82, { size: 36, color: soft });
+      y += INTRO_ROW_DY;
     }
     // the start button: a chalk outline on the board
     const bx = 230, bw = W - 460, by = H - 210, bh = 112;
@@ -3234,6 +3241,7 @@ export class Flow {
   updateMenu(dt) {
     if (!this.menu && this.s.step === 'dark') return;
     this.initMenu();
+    if (this.menuOpen && this.menuView === 'intro') for (const g of this.introHands || []) { g.update(dt); g.userData.fix(); }
     const sess = this.renderer.xr.isPresenting && this.renderer.xr.getSession();
     if (sess) for (const src of sess.inputSources) {
       const b = src.gamepad?.buttons, k = 'menuBtn_' + src.handedness; if (!b || src.hand) continue;
