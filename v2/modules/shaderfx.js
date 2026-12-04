@@ -23,6 +23,7 @@ float sfxHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.
 float sfxHash3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 float sfxNoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(sfxHash(i), sfxHash(i + vec2(1.0, 0.0)), f.x), mix(sfxHash(i + vec2(0.0, 1.0)), sfxHash(i + vec2(1.0, 1.0)), f.x), f.y); }
+float sfxFbm(vec2 p) { return sfxNoise(p) * 0.55 + sfxNoise(p * 2.03 + 1.7) * 0.3 + sfxNoise(p * 4.01 + 3.1) * 0.15; }
 float sfxNoise3(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(sfxHash3(i), sfxHash3(i + vec3(1,0,0)), f.x), mix(sfxHash3(i + vec3(0,1,0)), sfxHash3(i + vec3(1,1,0)), f.x), f.y),
              mix(mix(sfxHash3(i + vec3(0,0,1)), sfxHash3(i + vec3(1,0,1)), f.x), mix(sfxHash3(i + vec3(0,1,1)), sfxHash3(i + vec3(1,1,1)), f.x), f.y), f.z); }
@@ -328,7 +329,7 @@ uniform float uTime;
 uniform vec3 uHalf;                 // half size x, half size z, corner radius (metres)
 uniform vec3 uShallow, uDeep, uWarm, uLightPos, uLightCol;
 uniform vec4 uRip[8];               // x, z, start time, strength
-uniform vec4 uDye; uniform vec3 uDyeCol;     // x, z, radius, amount
+uniform vec4 uDye; uniform vec3 uDyeCol, uDyeCol2; uniform float uDye2;     // x, z, radius, amount · second ribbon colour + its amount
 uniform vec4 uFoam; uniform vec3 uFoamCol;   // x, z, radius, amount
 uniform vec4 uBomb;                 // x, z, radius, fizz
 uniform float uGlitter, uOpacity;
@@ -370,15 +371,28 @@ void main() {
   float ca = sfxNoise(cp + vec2(t * 0.35, t * 0.2)), cb = sfxNoise(cp * 1.3 - vec2(t * 0.25, -t * 0.3) + 4.0);
   float caus = pow(1.0 - abs(ca - cb), 10.0);
   body += uLightCol * caus * 0.18 * (0.4 + 0.6 * depth);
-  // ---- the bath bomb's colour: spreads from where it fell with a ragged, swirling edge; milkier near the bomb
+  // ---- the bath bomb's colour: marbled ribbons (domain-warped noise) that spread from where it fell, curl around it like a slow
+  // vortex and keep drifting after the bomb is gone. Main powder colour, a deeper shade in the folds, milky white veins and a
+  // second colour (uDyeCol2) threaded through
   vec2 dd = p - uDye.xy; float rd = length(dd);
+  float dyeR = rd / max(uDye.z, 1e-3);
+  float spin = (1.2 / (1.0 + rd * 14.0)) * (1.0 + t * 0.06) + t * 0.03;          // tighter curl near the middle
+  float cs = cos(spin), sn = sin(spin);
+  vec2 q = mat2(cs, -sn, sn, cs) * dd * 9.0 + g * 1.0;
+  float tt = t * 0.12;
+  vec2 w1 = vec2(sfxFbm(q + vec2(0.0, tt)), sfxFbm(q + vec2(5.2, 1.3) - tt));
+  vec2 w2 = vec2(sfxFbm(q + 3.2 * w1 + vec2(1.7, 9.2) + tt * 0.7), sfxFbm(q + 3.2 * w1 + vec2(8.3, 2.8)));
+  float mb = sfxFbm(q + 3.6 * w2);
   float ang = atan(dd.y, dd.x);
-  float wob = sfxNoise(vec2(ang * 2.0 + rd * 18.0 - t * 0.5, rd * 25.0 - t * 0.3));
-  float dyeM = (1.0 - smoothstep(0.65, 1.0, rd / max(uDye.z, 1e-3) + (wob - 0.5) * 0.55)) * uDye.w;
-  float swirl = 0.5 + 0.5 * sin(ang * 3.0 + rd * 55.0 - t * 1.2 + wob * 4.0);
-  vec3 dyeS = mix(vec3(dot(uDyeCol, vec3(0.2126, 0.7152, 0.0722))), uDyeCol, 1.35);        // a touch richer than the powder
-  vec3 dyeC = mix(dyeS, dyeS * 1.2 + 0.1, swirl * 0.6);
-  body = mix(body, dyeC, dyeM * (0.7 + 0.2 * swirl));
+  float dyeM = (1.0 - smoothstep(0.55, 1.0, dyeR + (mb - 0.5) * 0.9)) * uDye.w;
+  float vein = pow(1.0 - abs(sin(mb * 11.0 + w2.x * 6.0)), 10.0);                 // thin bright marble veins
+  float band = smoothstep(0.35, 0.75, w2.y + 0.25 * sin(ang * 2.0 + mb * 5.0));   // where the second colour ribbons run
+  vec3 dyeS = mix(vec3(dot(uDyeCol, vec3(0.2126, 0.7152, 0.0722))), uDyeCol, 1.7);
+  vec3 dyeC = mix(dyeS * 0.45, dyeS * 1.15 + 0.05, smoothstep(0.2, 0.8, mb));     // deep folds .. bright crests
+  dyeC = mix(dyeC, uDyeCol2, band * uDye2);
+  dyeC = mix(dyeC, vec3(1.0, 0.98, 0.95), vein * 0.6);                          // milky white veins
+  float dens = mix(0.8, 1.0, smoothstep(0.25, 0.75, mb)) * mix(1.0, 0.85, smoothstep(0.4, 1.0, dyeR));
+  body = mix(body, dyeC, dyeM * dens);
   // ---- reflection of the warm room (no reflection render: a tinted sky from the reflected direction) + a glint of the lamp
   vec3 Rv = reflect(-V, N);
   vec3 refl = mix(uWarm * 0.25, uWarm, smoothstep(-0.1, 0.7, Rv.y));
@@ -410,7 +424,7 @@ void main() {
   float gh = sfxHash(gc);
   float tw = pow(max(0.0, sin(t * (2.0 + gh * 5.0) + gh * 60.0)), 24.0) * step(0.88, gh) * (1.0 - smoothstep(0.1, 0.4, length(fract(gp) - 0.5)));
   col += (uDyeCol * 0.5 + 0.7) * tw * uGlitter * dyeM * 2.0;
-  float a = mix(uOpacity, 1.0, max(fres, dyeM * 0.35));
+  float a = mix(uOpacity, 1.0, max(fres, dyeM * 0.6));
   a = max(a, foamM * 0.8);
   a *= smoothstep(0.0, 0.003, edge);
   gl_FragColor = vec4(col, a);
@@ -424,7 +438,7 @@ export function waterMaterial({ half = [0.2, 0.2, 0.2], ls = 1 } = {}) {
       uShallow: { value: new THREE.Color('#7fc9c4') }, uDeep: { value: new THREE.Color('#1f6f86') },
       uWarm: { value: new THREE.Color('#e8b884') }, uLightPos: { value: new THREE.Vector3(0.9, 2.2, 0.4) }, uLightCol: { value: new THREE.Color('#fff1d6') },
       uRip: { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, -99, 0)) },
-      uDye: { value: new THREE.Vector4(0, 0, 0, 0) }, uDyeCol: { value: new THREE.Color('#ffffff') },
+      uDye: { value: new THREE.Vector4(0, 0, 0, 0) }, uDyeCol: { value: new THREE.Color('#ffffff') }, uDyeCol2: { value: new THREE.Color('#ffffff') }, uDye2: { value: 0 },
       uFoam: { value: new THREE.Vector4(0, 0, 0, 0) }, uFoamCol: { value: new THREE.Color('#ffffff') },
       uBomb: { value: new THREE.Vector4(0, 0, 0.03, 0) }, uGlitter: { value: 0 }, uOpacity: { value: 0.72 }
     },

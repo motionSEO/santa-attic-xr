@@ -44,6 +44,7 @@ const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: th
   }).catch(e => { console.warn('bath bomb model', id, e); return null; });
 };
 const RESTART_LABEL = 'Play Again';   // the LUSH font (Parkway Lush) has Latin letters only
+const MELT_SECS = 20;          // how long the bath bomb takes to melt in the basin (the marbled colour stays in the water after)
 const END_WAIT = 3;            // seconds after the bath bomb has melted before Nicolas says goodbye and leaves
 
 // ------------------------------------------------------------------ data (from the original game)
@@ -92,12 +93,12 @@ export const EMOTIONS = [
   { id: 'cozy', label: '포근함 · 휴식', sub: '푹 쉬어가길 바라요', recipe: 'snowmanDreaming', color: '#c9a98c' }
 ];
 export const RECIPES = {
-  christmasTree:   { name: '크리스마스 트리', emotion: '상쾌함 · 활력', naturals: ['bergamot', 'fir', 'mint'], powder: '#5fc27a', powderDesc: '초록빛의 청량한 마법 가루', shape: 'tree', moldName: '트리 모양 틀', decor: { mode: 'place', label: '금빛 별 장식', color: '#ffd34d' } },
-  magicalSanta:    { name: '매지컬 산타', emotion: '설렘 · 즐거움', naturals: ['turmeric', 'rosewood', 'lemon'], powder: '#f59aa8', powderDesc: '분홍·노란빛이 도는 마법 가루', shape: 'santa', moldName: '산타 모양 틀', decor: { mode: 'place', label: '산타의 흰 수염', color: '#ffffff' } },
-  gingerbread:     { name: '진저브레드 스파클', emotion: '따뜻함 · 응원', naturals: ['ginger', 'cinnamon', 'benzoin'], powder: '#d98a3d', powderDesc: '주황·금빛 마법 가루', shape: 'gingerbread', moldName: '진저브레드 틀', decor: { mode: 'sprinkle', label: '황금빛 장식 가루', color: '#ffd34d' } },
-  snowdrift:       { name: '스노우드리프트', emotion: '시원함 · 새로운 시작', naturals: ['eucalyptus', 'lemongrass', 'mint'], powder: '#e8f4ff', powderDesc: '하얀 눈가루와 파란빛 반짝임', shape: 'snowflake', moldName: '눈꽃 모양 틀', decor: { mode: 'sprinkle', label: '눈 결정 장식', color: '#bfe6ff' } },
-  silentNight:     { name: '사일런트 나이트', emotion: '평온 · 위로', naturals: ['rose', 'vanilla', 'benzoin'], powder: '#6f6fd6', powderDesc: '보라·푸른빛 가루와 잔잔한 마법 연기', shape: 'round', moldName: '둥근 틀', decor: { mode: 'sprinkle', label: '장미 꽃잎 장식', color: '#f07a9a' } },
-  snowmanDreaming: { name: '스노우맨 드리밍', emotion: '포근함 · 휴식', naturals: ['lavender', 'cedarwood', 'coconutOil'], powder: '#f7f1e6', powderDesc: '우윳빛 마법 가루', shape: 'snowman', moldName: '눈사람 모양 틀', decor: { mode: 'sprinkle', label: '흰색 눈송이 장식', color: '#ffffff' } }
+  christmasTree:   { name: '크리스마스 트리', emotion: '상쾌함 · 활력', naturals: ['bergamot', 'fir', 'mint'], powder: '#5fc27a', powder2: '#e9ff9a', powderDesc: '초록빛의 청량한 마법 가루', shape: 'tree', moldName: '트리 모양 틀', decor: { mode: 'place', label: '금빛 별 장식', color: '#ffd34d' } },
+  magicalSanta:    { name: '매지컬 산타', emotion: '설렘 · 즐거움', naturals: ['turmeric', 'rosewood', 'lemon'], powder: '#f59aa8', powder2: '#ffd86a', powderDesc: '분홍·노란빛이 도는 마법 가루', shape: 'santa', moldName: '산타 모양 틀', decor: { mode: 'place', label: '산타의 흰 수염', color: '#ffffff' } },
+  gingerbread:     { name: '진저브레드 스파클', emotion: '따뜻함 · 응원', naturals: ['ginger', 'cinnamon', 'benzoin'], powder: '#d98a3d', powder2: '#ffcf4a', powderDesc: '주황·금빛 마법 가루', shape: 'gingerbread', moldName: '진저브레드 틀', decor: { mode: 'sprinkle', label: '황금빛 장식 가루', color: '#ffd34d' } },
+  snowdrift:       { name: '스노우드리프트', emotion: '시원함 · 새로운 시작', naturals: ['eucalyptus', 'lemongrass', 'mint'], powder: '#e8f4ff', powder2: '#7cc4ff', powderDesc: '하얀 눈가루와 파란빛 반짝임', shape: 'snowflake', moldName: '눈꽃 모양 틀', decor: { mode: 'sprinkle', label: '눈 결정 장식', color: '#bfe6ff' } },
+  silentNight:     { name: '사일런트 나이트', emotion: '평온 · 위로', naturals: ['rose', 'vanilla', 'benzoin'], powder: '#6f6fd6', powder2: '#4aa3ff', powderDesc: '보라·푸른빛 가루와 잔잔한 마법 연기', shape: 'round', moldName: '둥근 틀', decor: { mode: 'sprinkle', label: '장미 꽃잎 장식', color: '#f07a9a' } },
+  snowmanDreaming: { name: '스노우맨 드리밍', emotion: '포근함 · 휴식', naturals: ['lavender', 'cedarwood', 'coconutOil'], powder: '#f7f1e6', powder2: '#ffd9b0', powderDesc: '우윳빛 마법 가루', shape: 'snowman', moldName: '눈사람 모양 틀', decor: { mode: 'sprinkle', label: '흰색 눈송이 장식', color: '#ffffff' } }
 };
 const POUNDS = 5;
 // Nicolas tells you what to do at each stage (his chalkboard bubble). Short lines, edit freely.
@@ -2693,14 +2694,31 @@ export class Flow {
       if (!m) return; const ph = bomb.userData.placeholder; if (ph) ph.removeFromParent();
       m.rotation.y = Math.PI / 2; m.scale.setScalar(1 / 1.3); bomb.add(m); bomb.userData.swapped = true; bomb.userData.melt = m.userData.melt; bomb.userData.meltRoot = m;
     });
-    const surf = wc.clone().add(V(0, -0.012, 0));
-    this.tween(0.5, k => bomb.position.copy(this.group.worldToLocal(c.clone().lerp(surf, k * k))), () => { this.sfx('splash'); this.tone(300, 0.3, 'sine', 0.08, 0.5);
+    // it rises out of the torn paper and floats in front of you: pick it up and look at it, then put it in the basin yourself
+    this.tweenTo(bomb, L.hold.clone(), new THREE.Quaternion(), 1.1, () => {
+      this.float(bomb, L.hold); this.s.step = 'observe';
+      this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.06 }); bomb.userData.home = { pos: L.hold.clone(), quat: new THREE.Quaternion() };
+      this.setHint(`${r.name}`, '배쓰밤을 손에 들고 이리저리 살펴보세요. 다 봤으면 수반 위에서 놓아 물에 넣어주세요.');
+      this.setMarkers([bomb, { obj: this.basinAnchor, off: V(0, 0.035, 0) }]);
+    });
+    this.fx.emit(wp(bomb), { color: r.powder, count: 30, speed: 0.3, life: 1.2, kind: 'spark', size: 1.1 });
+    this.setHint(`${r.name}`, '');
+  }
+  // 12b the player lets go of the bath bomb over the basin: it drops onto the water, splashes and starts to melt
+  dropInBasin(bomb) {
+    const r = RECIPES[this.recvId];
+    this.s.step = 'melting';
+    this.forceRelease(bomb); this.ungrab(bomb); this.unfloat(bomb); this.setMarkers([]);
+    const wc = wp(this.basinWater()), b0 = wp(bomb);
+    const start = V(THREE.MathUtils.clamp(b0.x, wc.x - 0.12, wc.x + 0.12), Math.max(b0.y, wc.y + 0.06), THREE.MathUtils.clamp(b0.z, wc.z - 0.25, wc.z + 0.25));
+    const surf = V(start.x, wc.y - 0.012, start.z);
+    this.tween(0.45, k => bomb.position.copy(this.group.worldToLocal(b0.clone().lerp(start, k).lerp(surf, k * k))), () => { this.sfx('splash'); this.tone(300, 0.3, 'sine', 0.08, 0.5);
       const bp = wp(bomb).setY(wc.y + 0.004), bl = this.waterLocal(bp), wm = this.basinWater().material;
       waterRipple(wm, bl.x, bl.y, 2.2); this.later(0.18, () => waterRipple(wm, bl.x, bl.y, 1.2));
       this.fx.emit(bp, { color: '#d8f3ff', count: 34, speed: 0.55, gravity: 2.0, life: 0.8, dir: V(0, 1, 0), spread: 1.3, kind: 'drop', size: 0.8 });
       this.fx.emit(bp, { color: '#ffffff', count: 14, speed: 0.15, life: 0.9, dir: V(0, 0.3, 0), spread: 2, kind: 'bubble', size: 0.7 });
       this.dissolve(bomb, wc, r); });
-    this.setHint(`${r.name}`, '배쓰밤이 거품을 내며 물에 녹고 있어요…');
+    this.setHint(`${r.name}`, '배쓰밤이 거품을 내며 천천히 녹고 있어요…');
   }
   // the bath bomb melts on the water (all GLSL, shaderfx.js): the model is eaten away from the water line up with a glowing,
   // fizzing edge; around it the water fizzes in rings, its colour spreads out in swirls with a ragged edge, bubbly foam grows
@@ -2709,9 +2727,9 @@ export class Flow {
     const wm = this.basinWater().material, U = wm.uniforms, tint = new THREE.Color(r.powder);
     const H = U.uHalf.value, reach = Math.hypot(H.x, H.y) * 1.15;            // the dye reaches the far corners
     const b0 = this.waterLocal(wp(bomb));
-    U.uDyeCol.value.copy(tint); U.uFoamCol.value.set('#ffffff').lerp(tint, 0.18);
+    U.uDyeCol.value.copy(tint); U.uDyeCol2.value.set(r.powder2 || r.powder); U.uDye2.value = 0.85; U.uFoamCol.value.set('#ffffff').lerp(tint, 0.18);
     U.uDye.value.set(b0.x, b0.y, 0, 0); U.uFoam.value.set(b0.x, b0.y, 0, 0); U.uBomb.value.set(b0.x, b0.y, 0.035, 0); U.uGlitter.value = 0;
-    const s0 = bomb.scale.x, DUR = 9, p0 = bomb.position.clone();
+    const s0 = bomb.scale.x, DUR = MELT_SECS, p0 = bomb.position.clone();
     const melt = () => bomb.userData.melt;                                  // set once the LUSH model is in (prepMelt)
     let fizz = 0, ripT = 0;
     this.tween(DUR, k => {
@@ -2879,6 +2897,7 @@ export class Flow {
     if (o === this.bomb && st === 'wrap' && this.over(o, this.zones.wrap)) return this.wrapPlaced();
     if ((o === this.gift || o === this.env) && st === 'give' && this.zones.santa && this.over(o, this.zones.santa)) return this.giveToSanta(o);
     if (o === this.recvBox && st === 'basin' && this.over(o, this.zones.basin)) return this.unwrapInBasin(o);
+    if (o === this.recvBomb && st === 'observe') { if (this.over(o, this.zones.basin)) return this.dropInBasin(o); this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.recvBox && (st === 'basin' || st === 'toBasin')) { this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.lid && st === 'open') return this.openLid();
     return this.homeOrFloat(o);
