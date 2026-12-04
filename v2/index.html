@@ -861,6 +861,7 @@ function onRoom(gltf) {
   // player's right, and the herb tray sits on it. Move that desk as a whole to 0.36..0.76 m, trim its end where it would
   // run into the main desk (x < 0.82: it now butts against the main desk's side), and shrink the tray + pot spacing to
   // fit the player's width. glTF names lose the dot: "Cube.002" -> "Cube002".
+  const V2_NO_SIDE_DESK = true;            // v2: hide the unused side desk to the player's right (+ its mug)
   const DESK_SHIFT = 0.46;                    // metres towards the player (three +z)
   const sideDesk = root.getObjectByName('Cube002'), deskLeg = root.getObjectByName('Cube024');
   const trayN = root.getObjectByName('HerbTray');
@@ -1101,7 +1102,7 @@ function onRoom(gltf) {
     garden = new HerbGarden(root, scene, { colliders: [root], onHarvest: (label, k, it) => toast(`${label} ${it?.count || 1}개 채취 · 모두 ${picked += (it?.count || 1)}개`) });
     garden.attachHands(renderer, rig);
     garden.enableMouse(renderer.domElement, camera, 0);   // desktop: left button on a plant/mug; right-drag = look
-    if (MugModule) window.__mug = new MugModule(root, scene, garden, camera);   // mug.js: cocoa, steam, drink at the mouth
+    if (MugModule && !V2_NO_SIDE_DESK) window.__mug = new MugModule(root, scene, garden, camera);   // mug.js: cocoa, steam, drink at the mouth
     window.__garden = garden;
   } catch (e) { garden = null; console.error(e); showErr('herbs: ' + e.message); }
   try {   // drawers.js moves front + knob + name tag; the flow decides when a drawer opens (click / point / touch), so it gets its own hub
@@ -1114,6 +1115,8 @@ function onRoom(gltf) {
   // these move at run time: keep them out of the static freeze below
   garden?.plants.forEach(p => { p.mesh.userData.dynamic = true; });
   root.getObjectByName('MugCup')?.traverse(o => { o.userData.dynamic = true; });
+  // v2: the side desk on the player's right (and the cocoa mug on it) is taken out: it was not used by the game
+  if (V2_NO_SIDE_DESK) ['Cube002', 'Cube024', 'Cube024_b', 'MugCup'].forEach(n => { const o = root.getObjectByName(n); if (o) o.visible = false; });
   try { setupProps(); } catch (e) { console.error(e); showErr('props: ' + e.message); }
 
   // ---- performance passes
