@@ -153,7 +153,7 @@ const L = {
   firPot:  new THREE.Vector3(0.40, DESK_Y + 0.241, 0.43),       // the eucalyptus pot, on top of the drawer chest (chest top = desk + 0.241)
   drawers: ['cedarwood', 'rosewood', 'ginger', 'cinnamon', 'vanilla', 'fir'],   // the chest's drawers, top row left to right, then the bottom row
   drawerOut: new THREE.Vector3(0.46, DESK_Y + 0.06, 0.33),    // drawer items fly over from the cabinet (back-left of the desk) and land here
-  wrap:    new THREE.Vector3(0.67, DESK_Y, 0.02),               // the cut paper lands here, in front of the roll rack
+  wrap:    new THREE.Vector3(0.60, DESK_Y, 0.02),               // the cut paper lands here, in front of the roll rack (0.3 m square: x 0.45..0.75, well inside the table's near edge at 0.818)
   letter:  new THREE.Vector3(0.58, DESK_Y, 0.02),              // centre of the letter + paint pots + buttons, flat on the wrapping table
   letterGift: new THREE.Vector3(0.55, DESK_Y, 0.52),          // the wrapped gift waits at the table's left end while you write
   santa:   new THREE.Vector3(-0.45, 0, -0.55),               // where Nicolas stops to greet you (across the desk, left of the door)
@@ -161,7 +161,7 @@ const L = {
   // CONVEYOR: the bath bomb / received gift float here while the tables change (above the passing tables, in front of the player)
   hold:    new THREE.Vector3(0.64, 1.30, 0.02),
   holdWrap: new THREE.Vector3(0.62, 1.24, -0.40),             // while you pick a paper the bath bomb waits to your right, clear of the roll rack
-  rolls:   new THREE.Vector3(0.40, DESK_Y, 0.02),               // the paper roll rack on the wrapping table (middle, its front toward the player, in reach)
+  rolls:   new THREE.Vector3(0.27, DESK_Y, 0.02),               // the paper roll rack near the wrapping table's far edge (x 0.161), its front toward the player
   santaGive: new THREE.Vector3(1.22, 0, -1.15),               // Nicolas stands here (player's right, past the side desk) to take / give
   basin:   new THREE.Vector3(0.58, DESK_Y, -0.065),            // the basin in the middle of the basin table
   chimney: new THREE.Vector3(-0.42, 0.45, 0.50)              // index.html sets it from the fireplace logs
@@ -278,7 +278,7 @@ function labelPlane(text, w = 0.07, color = '#3d2a1e', bg = '#f6ead2') {
 const PH = {
   mortar() {
     const g = new THREE.Group();
-    const prof = [[0.03, 0], [0.068, 0.004], [0.075, 0.03], [0.072, 0.07], [0.062, 0.07], [0.06, 0.035], [0.035, 0.018], [0, 0.018]].map(([r, y]) => new THREE.Vector2(r, y));
+    const prof = [[0, 0], [0.03, 0], [0.068, 0.004], [0.075, 0.03], [0.072, 0.07], [0.062, 0.07], [0.06, 0.035], [0.035, 0.018], [0, 0.018]].map(([r, y]) => new THREE.Vector2(r, y));
     g.add(mesh(new THREE.LatheGeometry(prof, 28), mat(0x9a948c, { roughness: 0.95 }), 'MortarBody'));
     return g;
   },
@@ -2351,10 +2351,10 @@ export class Flow {
         this.letterImage = img; this.setHint('09 손편지', '편지를 접어 봉투에 넣고 봉인하고 있어요.');
         // the mortar and pestle step aside to the right half of the sheet (where the buttons were), so the envelope has room
         const pp = hl.letter.paper; pp.updateMatrixWorld(true);
-        for (const [o, x, y, lift] of [[this.mortar, 0.19, 0.09, 0], [this.pestle, 0.21, -0.13, 0.012]]) {
+        for (const [o, x, y, lift] of [[this.mortar, 0.135, 0.065, 0], [this.pestle, 0.15, -0.09, 0.02]]) {
           if (!o) continue;
           const to = pp.localToWorld(V(x, y, 0)); to.y = DESK_Y + lift;
-          this.tweenTo(o, to, null, 0.6);
+          this.tweenTo(o, to, o === this.pestle ? this.pestleLying() : null, 0.6);
         }
       };
       hl.onSend = () => this.sfx('letter');
@@ -2703,8 +2703,32 @@ export class Flow {
     return this.homeOrFloat(o);
   }
   homeOrFloat(o) {      // let go somewhere else: it drops onto the desk / shelf right below (only the floor sends it back)
+    if (o === this.pestle) return this.layPestle();
     if (this.restBelow(o)) return;
     if (o.userData.home) this.goHome(o);
+  }
+  // the pestle lies on its side on the table, as it did at the start (rotation.z = PI/2), keeping the way it was turned
+  pestleLying(yaw = null) {
+    if (yaw === null) { const d = V(0, 1, 0).applyQuaternion(this.pestle.getWorldQuaternion(new THREE.Quaternion())); d.y = 0;
+      yaw = d.lengthSq() > 1e-4 ? Math.atan2(d.z, -d.x) : new THREE.Euler().setFromQuaternion(this.pestle.userData.home?.quat || new THREE.Quaternion(), 'YXZ').y; }
+    return new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), yaw).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), Math.PI / 2));
+  }
+  // let go: it drops onto the table below and lies down (head = local origin, its 2 cm ball rests on the top). Over the mortar,
+  // off the table or on the floor it goes back to its own spot, lying as at the start.
+  layPestle() {
+    const o = this.pestle; this.unfloat(o); this.group.attach(o);
+    const p = wp(o), q = this.pestleLying();
+    const r = new THREE.Raycaster(p.clone().add(V(0, 0.3, 0)), V(0, -1, 0), 0, 4);
+    const own = (x) => { for (let k = x; k; k = k.parent) if (k === this.group) return true; return false; };
+    const hit = r.intersectObject(this.root, true).find(h => h.object.visible && !own(h.object) && h.face && h.face.normal.y > -0.2);
+    if (!hit || hit.point.y < 0.6 || this.over(o, this.zones.mortar)) return this.goHome(o, 0.5);
+    // the handle points along local +y: keep the whole pestle on the surface it lands on (pull the head back if the handle would stick out)
+    const along = V(0, 1, 0).applyQuaternion(q), end = hit.point.clone().addScaledVector(along, 0.17);
+    const r2 = new THREE.Raycaster(end.clone().add(V(0, 0.3, 0)), V(0, -1, 0), 0, 0.6);
+    const h2 = r2.intersectObject(this.root, true).find(h => h.object.visible && !own(h.object) && h.face && h.face.normal.y > -0.2);
+    const at = hit.point.clone(); if (!h2 || Math.abs(h2.point.y - hit.point.y) > 0.03) at.addScaledVector(along, -0.17);
+    o.userData.restAt = at.add(V(0, 0.02, 0));
+    this.tweenTo(o, o.userData.restAt, q, 0.35);
   }
   // put a thing down on the furniture surface under it, upright (keeps its turn), with a short drop
   restBelow(o, dur = 0.35) {

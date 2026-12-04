@@ -13,7 +13,7 @@
 //   편지는 저장·전송하지 않는다. 필요하면 getImage() 로 PNG 를 직접 받아 쓰면 된다.
 import * as THREE from 'three';
 
-const W = 0.54, H = 0.38;               // 편지지 크기(m) — 가로로 긴 그림편지 (paper.webp 비율)
+const W = 0.378, H = 0.266;             // 편지지 크기(m) — 가로로 긴 그림편지 (paper.webp 비율, 처음 0.54×0.38 의 0.7배)
 // 종이 캔버스: 가로 2048px (가까이서 봐도 획이 깨지지 않게)
 const S = 2;
 const CW = 2048, CH = Math.round(CW * H / W);
@@ -215,7 +215,7 @@ export class HandLetter {
     this.potGroup = new THREE.Group();
     this.paper.add(this.potGroup);
     this.pots = PAINTS.map((color, k) => {
-      const x = -W / 2 - 0.012 - POT_R, y = 0.12 - k * 0.06;
+      const x = -W / 2 - 0.012 - POT_R, y = 0.1 - k * 0.05;   // 5개가 편지지 높이(0.266m) 안에
       const jar = new THREE.Mesh(new THREE.CylinderGeometry(POT_R, POT_R * 0.92, POT_H, 24),
         new THREE.MeshStandardMaterial({ color: '#d8c8aa', roughness: 0.6 }));
       jar.rotation.x = Math.PI / 2;
