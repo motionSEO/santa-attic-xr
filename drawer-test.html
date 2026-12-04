@@ -28,6 +28,7 @@
 <script src="modules/herbs.js"></script>
 <script src="modules/drawers.js"></script>
 <script src="room.glb.js"></script>
+<script src="room-extras.glb.js"></script>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -51,7 +52,8 @@ const key = new THREE.DirectionalLight(0xffc890, 2.2); key.position.set(1, 2, 1.
 scene.add(new THREE.PointLight(0xff9a50, 1.5, 4, 2).translateY(1.2));
 
 const draco = new DRACOLoader().setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/draco/');
-new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(new KTX2Loader().setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/basis/').detectSupport(renderer)).parse(Uint8Array.from(atob(window.ROOM_GLB_B64), c => c.charCodeAt(0)).buffer, '', gltf => {
+const roomLoader = new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(new KTX2Loader().setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/basis/').detectSupport(renderer));
+roomLoader.parse(Uint8Array.from(atob(window.ROOM_GLB_B64), c => c.charCodeAt(0)).buffer, '', window.withRoomExtras(roomLoader, gltf => {
   const mugHolder = new THREE.Group();                 // only the drawer cabinet leaves the room
   mugHolder.attach(gltf.scene.getObjectByName('MaterialDrawer')); scene.add(mugHolder);
   mugHolder.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
@@ -76,7 +78,7 @@ new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(new KTX2Loader().setTransco
     if (!renderer.xr.isPresenting) controls.update();
     renderer.render(scene, camera);
   });
-}, e => { console.error(e); showErr('로드/초기화 실패: ' + (e.message || e) + '\n' + (e.stack || '').split('\n').slice(0, 3).join('\n')); });
+}), e => { console.error(e); showErr('로드/초기화 실패: ' + (e.message || e) + '\n' + (e.stack || '').split('\n').slice(0, 3).join('\n')); });
 
 const n = document.getElementById('n'), last = document.getElementById('last');
 const controls = new OrbitControls(camera, renderer.domElement);
