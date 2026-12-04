@@ -27,6 +27,10 @@ import { Foley, grabSound } from './foley.js';
 import { createBathBombs } from './bathbombs/BathBombs.js';
 // the paper roll rack from PaperRollRack_Share (web/src/wrapping-paper.js, used as it came): pull a roll, the paper comes off it
 import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
+// every effect drawn on the GPU (GLSL): particles, glitter, the basin water, the bath bomb melting, candle flicker
+import { GpuParticles, glitterPoints, waterMaterial, waterRipple, dissolveMaterial, dissolveUniforms, candleFlicker, tickShaderFX } from './shaderfx.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 const BOMB_OF_SHAPE = { tree: 'tree', santa: 'santa', gingerbread: 'ginger', snowflake: 'drift', round: 'silent', snowman: 'snowman' };
 let bathBombs = null;
 const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: the model for a recipe's mold shape
@@ -173,12 +177,6 @@ const wp = (o, off) => off ? o.localToWorld(off.clone()) : o.getWorldPosition(V(
 const ease = { inOut: t => t * t * (3 - 2 * t), out: t => 1 - Math.pow(1 - t, 3), back: t => { const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); } };
 const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.7, ...o });
 const mesh = (geo, m, name) => { const x = new THREE.Mesh(geo, m); x.castShadow = true; x.receiveShadow = true; if (name) x.name = name; return x; };
-function dotTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 32;
-  const g = c.getContext('2d'), r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-  r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 32, 32);
-  return new THREE.CanvasTexture(c);
-}
 
 // ------------------------------------------------------------------ canvas panels (book pages, letters, hints, buttons)
 const INK = { paper: '#fbf3e4', ink: '#3d2a1e', sub: '#8a7360', red: '#b8322c', green: '#2f7a4a', line: '#e3d3bb' };
@@ -218,57 +216,7 @@ class Panel {
 
 Panel.all = [];
 
-// bubbly foam for the basin (canvas: lots of small soft rings, white in the middle, thinner toward the edge)
-let _foamTex = null;
-function foamTexture() {
-  if (_foamTex) return _foamTex;
-  const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
-  for (let i = 0; i < 900; i++) {
-    const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 250, x = 256 + Math.cos(a) * r, y = 256 + Math.sin(a) * r, s = 3 + Math.random() * 12 * (1 - r / 300);
-    g.beginPath(); g.arc(x, y, s, 0, Math.PI * 2);
-    g.fillStyle = `rgba(255,255,255,${0.25 + 0.5 * (1 - r / 256)})`; g.fill();
-    g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,0.9)'; g.stroke();
-  }
-  const t = _foamTex = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-}
-
-// ------------------------------------------------------------------ particles
-class FX {
-  constructor(scene, n = 900) {
-    this.n = n; this.i = 0;
-    this.pos = new Float32Array(n * 3); this.col = new Float32Array(n * 3); this.vel = new Float32Array(n * 3);
-    this.life = new Float32Array(n); this.max = new Float32Array(n); this.grav = new Float32Array(n);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
-    this.geo = g;
-    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.014, map: dotTexture(), vertexColors: true, transparent: true,
-      depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-    this.points.frustumCulled = false; scene.add(this.points);
-    for (let k = 0; k < n; k++) this.pos[k * 3 + 1] = -99;
-  }
-  emit(p, { color = '#ffe28a', count = 20, speed = 0.3, gravity = 0, life = 0.8, dir = null, spread = 1 } = {}) {
-    const c = new THREE.Color(color);
-    for (let j = 0; j < count; j++) {
-      const k = this.i = (this.i + 1) % this.n;
-      this.pos.set([p.x, p.y, p.z], k * 3);
-      let vx = (Math.random() - 0.5) * 2, vy = (Math.random() - 0.5) * 2, vz = (Math.random() - 0.5) * 2;
-      if (dir) { vx = dir.x + vx * 0.3 * spread; vy = dir.y + vy * 0.3 * spread; vz = dir.z + vz * 0.3 * spread; }
-      const s = speed * (0.4 + Math.random() * 0.6);
-      this.vel.set([vx * s, vy * s, vz * s], k * 3); this.col.set([c.r, c.g, c.b], k * 3);
-      this.life[k] = this.max[k] = life * (0.6 + Math.random() * 0.5); this.grav[k] = gravity;
-    }
-  }
-  update(dt) {
-    for (let k = 0; k < this.n; k++) {
-      if (this.life[k] <= 0) continue;
-      this.life[k] -= dt;
-      if (this.life[k] <= 0) { this.pos[k * 3 + 1] = -99; continue; }
-      this.vel[k * 3 + 1] -= this.grav[k] * dt;
-      this.pos[k * 3] += this.vel[k * 3] * dt; this.pos[k * 3 + 1] += this.vel[k * 3 + 1] * dt; this.pos[k * 3 + 2] += this.vel[k * 3 + 2] * dt;
-    }
-    this.geo.attributes.position.needsUpdate = true; this.geo.attributes.color.needsUpdate = true;
-  }
-}
+// particles: GpuParticles (modules/shaderfx.js) — same emit() options as before, plus kind: 'glow' | 'spark' | 'bubble' | 'drop' | 'dust'
 
 // ------------------------------------------------------------------ placeholder builders (asset ids → see ASSETS.md)
 function labelPlane(text, w = 0.07, color = '#3d2a1e', bg = '#f6ead2') {
@@ -439,8 +387,7 @@ const PH = {
     const g = new THREE.Group();
     const prof = [[0, 0], [0.13, 0], [0.2, 0.04], [0.235, 0.12], [0.24, 0.15], [0.225, 0.15], [0.205, 0.105], [0.12, 0.05], [0, 0.05]].map(([r, y]) => new THREE.Vector2(r, y));
     g.add(mesh(new THREE.LatheGeometry(prof, 40), mat(0x8a8276, { roughness: 0.9 })));
-    const water = new THREE.Mesh(new THREE.CircleGeometry(0.212, 40).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x3fa7d6, emissive: 0x1a6aa0, emissiveIntensity: 0.9, roughness: 0.1, transparent: true, opacity: 0.9 }));
+    const water = new THREE.Mesh(new THREE.CircleGeometry(0.212, 40).rotateX(-Math.PI / 2), waterMaterial({ half: [0.212, 0.212, 0.212] }));   // GLSL water (shaderfx.js)
     water.position.y = 0.125; water.name = 'BasinWater'; g.add(water);
     g.userData.water = water; return g;
   },
@@ -484,7 +431,7 @@ function useSpaceModels(K) {
 // Bottle looks on top of the space package's bottles (kitchen.js keeps its colours, grain texture and labels):
 // a soft highlight streak on the glass of every bottle, and twinkling glitter inside the fairy sugar and star dust jars.
 const GLITTER = { fairy: '#ffffff', stardust: '#fff3b0' };
-let _streakTex = null, _dotTex = null;
+let _streakTex = null;
 function bottleFx(b, key) {
   const kind = b.userData.kind, S = kind === 'powder' ? 0.05 : 0.056;
   const top = kind === 'powder' ? 0.3 : 0.5, bot = kind === 'powder' ? -0.74 : -1.18, r = 0.885 * S;
@@ -500,30 +447,17 @@ function bottleFx(b, key) {
   streak.position.y = (top + bot) / 2 * S; streak.name = 'GlassStreak'; streak.raycast = () => {}; b.add(streak);
   const col = GLITTER[key]; if (!col) return b;
   // glitter: points spread through the powder, each twinkling on its own beat
-  const N = 70, pos = new Float32Array(N * 3), clr = new Float32Array(N * 3), ph = new Float32Array(N), sp = new Float32Array(N);
+  const N = 70, pos = new Float32Array(N * 3);
   const fillBot = -0.72 * S, fr = 0.84 * S;
   for (let i = 0; i < N; i++) {
     // on the powder's surface (the powder itself is opaque): its side against the glass, and its top under the lid
     const a = Math.random() * Math.PI * 2, side = i < N * 0.7, rr = side ? fr * 1.03 : 0.7 * S * Math.sqrt(Math.random());
     const y = side ? fillBot + Math.random() * (0.08 * S - fillBot) : (0.22 - 0.06 * rr / (0.7 * S)) * S + 0.0015;   // the dome top
     pos.set([Math.cos(a) * rr, y, Math.sin(a) * rr], i * 3);
-    ph[i] = Math.random() * 6.283; sp[i] = 1.5 + Math.random() * 3.5;
   }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(clr, 3));
-  if (!_dotTex) {
-    const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'), gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-    gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.7)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 32, 32);
-    _dotTex = new THREE.CanvasTexture(c);
-  }
-  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: _dotTex, size: 0.008, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  // the twinkle runs in the shader (modules/shaderfx.js): each point flashes into a little star on its own beat
+  const pts = glitterPoints(pos, col, 0.008);
   pts.name = 'Glitter'; pts.frustumCulled = false; pts.raycast = () => {}; b.add(pts);   // never picked (Points pick within 1 m)
-  const base = new THREE.Color(col);
-  pts.onBeforeRender = () => {
-    const t = performance.now() / 1000, C = geo.attributes.color;
-    if (pts.userData.t === t) return; pts.userData.t = t;
-    for (let i = 0; i < N; i++) { const k = Math.pow(Math.max(0, Math.sin(t * sp[i] + ph[i])), 6) * 1.6 + 0.08; C.setXYZ(i, base.r * k, base.g * k, base.b * k); }
-    C.needsUpdate = true;
-  };
   return b;
 }
 
@@ -544,7 +478,7 @@ export class Flow {
     this.toast = () => {};
     if (this.garden) { const h = this.garden.onHarvest; this.garden.onHarvest = (...a) => { h?.(...a); Foley.pluck(a[2]?.mesh ? wp(a[2].mesh) : null); }; }   // plucking leaves / petals (푝푝)           // no plain text notices ("…넣기 완료" etc.); only the red wrong-ingredient card is kept
     this.group = new THREE.Group(); this.group.name = 'Flow'; this.scene.add(this.group);
-    this.fx = new FX(this.scene);
+    this.fx = new GpuParticles(this.scene);
     this.tweens = []; this.timers = []; this.follows = []; this.floaters = []; this.markers = [];
     this.panels = []; this.grabs = []; this.zones = {};
     this.mouseObj = null; this.mouseDepth = 0.42; this.tiltKey = false; this.tiltAmt = 0;
@@ -711,7 +645,10 @@ export class Flow {
     this.loadPaperRack();
     this.table3 = this.conv.deskCopy('Table3_Basin');
     this.basin = this.make('basin', PH.basinBowl); this.basin.position.copy(L.basin); this.table3.add(this.basin); this.conv.clip(this.basin);
-    this.zones.basin = { obj: this.basin, off: V(0, 0.13, 0), r: 0.22, hover: 0.12 };
+    // the point in the middle of the water (markers, drop zone); moved onto the vanity's water once it has loaded
+    this.basinAnchor = new THREE.Object3D(); this.basinAnchor.position.copy(L.basin).add(V(0, 0.125, 0)); this.table3.add(this.basinAnchor);
+    this.zones.basin = { obj: this.basinAnchor, off: V(0, 0.01, 0), r: 0.22, hover: 0.12 };
+    this.loadVanity();
 
     // floating hint panel for VR (PC uses the DOM hint)
     this.hint = new Panel({ w: 0.5, h: 0.15, px: 1000, name: 'HintPanel', draw: (g, P) => {
@@ -749,6 +686,59 @@ export class Flow {
   // The paper roll rack (PaperRollRack_Share): its glb (textures shrunk to 512 px, the small parts' normal maps dropped) and
   // its WrappingPaperRack module, which makes the paper come off a roll as it is pulled and tears it off. Loaded in the
   // background while the player makes the bath bomb; it stands on the wrapping table, which waits behind the right wall.
+  // ---------------------------------------------------------------- the basin of table 3: the vanity from GiftBasin_Vanity
+  // (assets/models/Vanity.glb: wooden cabinet + tiled basin + Christmas decorations, KTX2 textures + meshopt, ~7.7万 triangles,
+  // 7 draw calls). It stands on the floor in place of the copied desk and rides the conveyor like the other tables. Its water
+  // gets the GLSL water (shaderfx.js). Loaded on the title screen and warmed up with everything else.
+  basinWater() { return this.vanityWater || this.basin.userData.placeholder.userData.water; }
+  // world point -> metres across the water surface (its own x / z), what the water shader works in
+  waterLocal(p) {
+    const w = this.basinWater(), l = w.worldToLocal(p.clone()), s = w.material.uniforms.uLS.value;
+    return new THREE.Vector2(l.x * s, l.z * s);
+  }
+  async loadVanity() {
+    const VAN = { model: 'assets/models/Vanity.glb?v=1' };
+    try {
+      const ktx2 = new KTX2Loader().setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/basis/').detectSupport(this.renderer);
+      const g = await new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder).loadAsync(VAN.model);
+      ktx2.dispose();                                                         // its worker pool is not needed any more
+      const v = g.scene; v.name = 'Vanity';
+      let water = null;
+      v.traverse(o => {
+        if (!o.isMesh) return;
+        const m = o.material; o.castShadow = o.receiveShadow = true;
+        if (m.name === 'M_Vanity_Web') {                       // cabinet + tiles: one baked atlas (colour with AO, normal, ORM)
+          m.side = THREE.FrontSide; if (m.map) m.map.anisotropy = 4;
+          if (m.aoMap) { m.roughnessMap = m.aoMap; m.roughness = 1; }        // ORM: green = roughness (the factor alone is 0 = mirror)
+        }
+        if (m.name === 'M_Web_Greens') { m.transparent = false; m.alphaTest = 0.45; m.depthWrite = true; m.side = THREE.DoubleSide; o.castShadow = false; }
+        if (m.name === 'M_Web_Flame') { o.material = candleFlicker(new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xffffff, toneMapped: false })); o.castShadow = false; }
+        if (m.name === 'M_Web_Glass') { m.transparent = true; m.opacity = 0.16; m.roughness = 0.04; m.depthWrite = false; m.side = THREE.FrontSide; o.renderOrder = 3; o.castShadow = false; }
+        if (o.name === 'Vanity_Water') water = o;
+      });
+      // its front (+z in the model) toward the player (+x), in the middle of the lane, on the floor
+      v.rotation.y = Math.PI / 2; v.position.set((LANE.x0 + LANE.x1) / 2, 0, LANE.stopZ);
+      const t3 = this.table3;
+      for (const c of [...t3.children]) if (/^Table3_Basin_/.test(c.name)) c.removeFromParent();   // the copied desk goes
+      t3.userData.surfaces = [];
+      this.basin.visible = false;
+      t3.add(v); this.conv.live(v); t3.updateMatrixWorld(true);
+      if (water) {
+        const box = new THREE.Box3().setFromObject(water), ls = water.getWorldScale(V()).x;
+        const ws = water.geometry.boundingBox || (water.geometry.computeBoundingBox(), water.geometry.boundingBox);
+        const hx = Math.max(Math.abs(ws.min.x), Math.abs(ws.max.x)) * ls, hz = Math.max(Math.abs(ws.min.z), Math.abs(ws.max.z)) * ls;
+        water.material = waterMaterial({ half: [hx, hz, water.userData.corner_r ?? 0.01], ls });
+        water.material.uniforms.uLightPos.value.set(L.stand.x + 0.4, 2.3, L.stand.z - 0.4);
+        water.renderOrder = 2; water.name = 'BasinWater';
+        this.vanityWater = water;
+        this.basinAnchor.position.copy(t3.worldToLocal(box.getCenter(V()).setY(box.max.y)));
+        this.vanityTop = box.max.y + 0.03;                    // the counter around the basin (torn paper lands there)
+      }
+      this.conv.clip(v);
+      this.vanity = v;
+    } catch (e) { console.warn('vanity', e); this.vanityFailed = true; }
+  }
+
   async loadPaperRack() {
     try {
       const rack = new WrappingPaperRack({
@@ -1052,7 +1042,7 @@ export class Flow {
   }
   onClick(ray) {
     if (this.basin && ['basin', 'melting', 'end', 'farewell'].includes(this.s.step)) {   // PC: a click on the basin water splashes
-      const h = ray.intersectObject(this.basin.userData.placeholder.userData.water, false)[0];
+      const h = ray.intersectObject(this.basinWater(), false)[0];
       if (h) { this.splashAt(h.point, 0.7); return true; }
     }
     if (this.rb && this.s.step === 'emotion' && this.rb.pickFromRay(ray)) { this.sfx('click'); return true; }
@@ -1373,7 +1363,7 @@ export class Flow {
     if (!this.bgm) this.bgm = this.sfx('bgm', { loop: true, volume: 0.5 });
     this.later(1.0, () => this.sfx('fire'));
     this.fire?.setLevel(0.12);
-    this.later(1.0, () => { this.tween(1.6, k => this.fire?.setLevel(0.12 + 0.88 * ease.out(k))); this.fx.emit(L.chimney, { color: '#ffb35a', count: 50, speed: 0.6, gravity: -0.4, life: 1.0 }); });
+    this.later(1.0, () => { this.tween(1.6, k => this.fire?.setLevel(0.12 + 0.88 * ease.out(k))); this.fx.emit(L.chimney, { color: '#ffb35a', count: 50, speed: 0.6, gravity: -0.4, life: 1.0, kind: 'glow' }); });
     const P = this.santaPath;
     if (!this.santa || !P) { this.later(1.0, () => this.showEmotionBook()); return; }      // no santa.js: straight to the book
     // no automatic camera here: the player turns to the door (and to Nicolas) themselves, on PC and in VR
@@ -1605,7 +1595,7 @@ export class Flow {
     const s0 = this.book.scale.x; this.tween(1.0, k => this.book.scale.setScalar(s0 + (1.0 - s0) * k));
     this.follow(this.book, { dist: 0.44, yOff: -0.11, speed: 6, tiltBook: true });
     this.rb?.open();                                                          // the book's own opening animation
-    this.fx.emit(wp(this.book), { color: '#ffe28a', count: 40, speed: 0.5, life: 1 });
+    this.fx.emit(wp(this.book), { color: '#ffe28a', count: 30, speed: 0.5, life: 1, kind: 'spark' }); this.fx.emit(wp(this.book), { color: '#ffd9a0', count: 16, speed: 0.25, life: 1.4, kind: 'glow', size: 1.2 });
     this.setHint('01 마음 고르기', '테이블의 레시피북이 떠올랐어요. 첫 장에서 전하고 싶은 마음을 손가락으로 눌러 골라주세요. (PC: 클릭)');
   }
   press(panel, id) {
@@ -1624,7 +1614,7 @@ export class Flow {
     this.bombModel = bathBomb(this.s.recipe.shape);                          // starts downloading now; used when the mold opens
     this.bombModel.then(m => m && this.warm([m]));                           // and its shaders / textures are ready before it appears
     this.pages.set({ selected: id });
-    this.fx.emit(wp(this.book), { color: e.color, count: 30, speed: 0.35, life: 0.8 });
+    this.fx.emit(wp(this.book), { color: e.color, count: 24, speed: 0.35, life: 0.9, kind: 'spark' }); this.fx.emit(wp(this.book), { color: e.color, count: 12, speed: 0.2, life: 1.2, kind: 'glow', size: 1.3 });
     if (this.rb) {                                                           // the book shows the recipe itself; then it goes back to the desk
       this.setHint('02 레시피 확인', `'${e.label}'${josa(e.label, '을', '를')} 담은 배쓰밤 레시피예요. 재료를 확인해주세요. 잠시 뒤 책이 작업대로 내려가고 재료 모으기가 시작돼요.`);
       this.later(4.5, () => { if (this.s.step === 'recipe') this.beginGather(); });
@@ -1717,7 +1707,7 @@ export class Flow {
     const c = this.zonePoint(this.zones.mortar);
     { const a = ING[id].action; (a === 'cutSqueeze' ? Foley.squish : ['leaves', 'petals', 'tear'].includes(a) ? Foley.rustle : Foley.powder)(c); }
     this.later(0.25, () => Foley.chime(c));                                  // 뾰로로옹: it is in
-    this.fx.emit(c, { color: ING[id].color, count: 30, speed: 0.25, gravity: 0.6, life: 0.7 });
+    this.fx.emit(c, { color: ING[id].color, count: 30, speed: 0.25, gravity: 0.6, life: 0.7, kind: 'dust' });
     if (obj && absorb) this.absorb(obj, c);
     this.updateContents();
     this.toast(`${ING[id].name} 넣기 완료`);
@@ -1786,7 +1776,7 @@ export class Flow {
     const hit = r.intersectObject(this.root, true).find(h => h.object.visible && !h.object.isPoints);
     const p1 = V(p0.x, hit ? hit.point.y + 0.003 : 0.003, p0.z), dur = THREE.MathUtils.clamp(Math.sqrt(Math.max(0, p0.y - p1.y)) * 0.6, 0.15, 0.7);
     this.tween(dur, k => { m.position.copy(m.parent.worldToLocal(p0.clone().lerp(p1, k * k))); m.rotation.z += 0.08; }, () => {
-      this.fx.emit(p1, { color: '#d9f2c8', count: 8, speed: 0.12, life: 0.5 });
+      this.fx.emit(p1, { color: '#d9f2c8', count: 8, speed: 0.12, life: 0.5, kind: 'drop', size: 0.6 });
       this.tween(0.4, k => m.scale.copy(s0).multiplyScalar(Math.max(0.01, 1 - k)), () => m.removeFromParent());
     });
   }
@@ -1857,7 +1847,7 @@ export class Flow {
     this.handOver(o, pieces);
     this.ungrab(o); o.removeFromParent();
     const d = this.drawers.find(x => x.id === id); if (d) d.item = pieces;
-    this.fx.emit(p, { color: ING[id].color, count: 24, speed: 0.3, gravity: 0.8, life: 0.6 });
+    this.fx.emit(p, { color: ING[id].color, count: 24, speed: 0.3, gravity: 0.8, life: 0.6, kind: 'dust' });
     this.toast(ING[id].action === 'tear' ? '찢었어요! 절구에 넣어주세요' : '부러뜨렸어요! 절구에 넣어주세요');
     if (!pieces.userData.holder) this.restBelow(pieces);
   }
@@ -1868,7 +1858,7 @@ export class Flow {
     if (!item) return this.toast('도마 위에 재료를 먼저 올려주세요');
     const id = item.userData.ing, c = wp(this.board, V(0, 0.02, 0)); this.sfx('cut');
     try { window.Audio3D?.shot('cut', c); } catch (e) {} if (ING[id].action === 'cutSqueeze') Foley.squish(c); else Foley.wood(c);
-    this.fx.emit(c, { color: ING[id].color, count: 24, speed: 0.25, gravity: 0.8, life: 0.5 });
+    this.fx.emit(c, { color: ING[id].color, count: 24, speed: 0.25, gravity: 0.8, life: 0.5, kind: 'drop', size: 0.7 });
     this.ungrab(item); item.removeFromParent(); this.board.userData.item = null;
     if (item === this.fruits[id]) this.later(1.2, () => this.spawnFruit(id));
     this.setMarkers([]);                                                     // the knife is done: its marker goes
@@ -1903,7 +1893,7 @@ export class Flow {
     if (this.s.step !== 'pound') return this.toast('재료를 다 넣은 뒤에 저어요');
     this.s.pounds++; this.sfx('pound'); Foley.grind(this.zonePoint(this.zones.mortar));
     const c = this.zonePoint(this.zones.mortar);
-    this.fx.emit(c, { color: this.s.recipe.powder, count: 18, speed: 0.3, gravity: 0.8, life: 0.5, dir: V(0, 1, 0) });
+    this.fx.emit(c, { color: this.s.recipe.powder, count: 18, speed: 0.3, gravity: 0.8, life: 0.6, dir: V(0, 1, 0), kind: 'dust' });
     this.toast(`휘익! ${this.s.pounds} / ${POUNDS}`);
     if (this.mouseObj === this.pestle) this.pestleDip = 1;
     this.contents.material.color.lerp(new THREE.Color(this.s.recipe.powder), 1 / (POUNDS - this.s.pounds + 1));
@@ -1946,7 +1936,7 @@ export class Flow {
     this.s.step = 'closing'; Foley.press(wp(this.mold));                     // 꾸욱
     const p0 = this.lid.position.clone(), p1 = this.group.worldToLocal(wp(this.mold, V(0, 0.036, 0)));
     this.tween(0.5, k => this.lid.position.lerpVectors(p0, p1, ease.inOut(k)), () => {
-      this.fx.emit(wp(this.mold, V(0, 0.04, 0)), { color: '#ffffff', count: 30, speed: 0.4, life: 0.5 });
+      this.fx.emit(wp(this.mold, V(0, 0.04, 0)), { color: '#ffffff', count: 30, speed: 0.4, life: 0.6, kind: 'dust', size: 1.2 });
       this.s.step = 'open';
       this.grab(this.lid, { modes: ['pinch', 'fist'], reach: 0.05 }); this.stageSay('open');
       this.setHint('06 틀 열기', '뚜껑 손잡이를 잡고 위로 들어 올려 틀을 열어보세요. 어떤 배쓰밤일까요? (PC: 뚜껑 클릭)');
@@ -1968,7 +1958,7 @@ export class Flow {
       m.rotation.y = Math.PI / 2; holder.add(m); holder.userData.swapped = true;   // its face (+z) towards the player (+x)
     });
     this.tween(0.7, k => this.bomb.scale.setScalar(Math.max(0.01, ease.back(k))));
-    this.fx.emit(wp(this.mold, V(0, 0.05, 0)), { color: '#fff3b0', count: 60, speed: 0.5, life: 1.0 });
+    this.fx.emit(wp(this.mold, V(0, 0.05, 0)), { color: '#fff3b0', count: 40, speed: 0.5, life: 1.0, kind: 'spark' }); this.fx.emit(wp(this.mold, V(0, 0.05, 0)), { color: '#ffe8c0', count: 20, speed: 0.25, life: 1.3, kind: 'glow', size: 1.2 });
     this.s.revealed = true; this.pages.redraw();
     this.toast(`${r.name}!`);
     this.later(1.0, () => this.bombDone());
@@ -2021,7 +2011,7 @@ export class Flow {
     this.s.step = 'decorated';
     this.forceRelease(this.decorObj); this.ungrab(this.decorObj);
     if (this.s.recipe.decor.mode === 'sprinkle') this.goHome(this.decorObj);
-    this.fx.emit(wp(this.bomb, V(0, 0.05, 0)), { color: '#fff3b0', count: 50, speed: 0.4, life: 1.0 });
+    this.fx.emit(wp(this.bomb, V(0, 0.05, 0)), { color: '#fff3b0', count: 50, speed: 0.4, life: 1.0, kind: 'spark' });
     this.setHint('배쓰밤 완성!', '이제 선물을 포장하러 가볼까요?');
     this.setMarkers([]);
     this.warmStage();                                    // anything new on the desk since the title screen: ready before the belt runs
@@ -2053,7 +2043,14 @@ export class Flow {
     for (const r of objs) r?.traverse?.(o => {
       if (!(o.isMesh || o.isPoints || o.isLine) || !o.geometry) return;
       const src = [].concat(o.material);
-      if (src.some(m => m?.isShaderMaterial)) return;      // (cloning those would re-upload their textures)
+      if (src.some(m => m?.isShaderMaterial)) {            // (cloning those would re-upload their textures)
+        // our own GLSL materials (shaderfx.js) are drawn once as they are, sharing the material: one program, nothing to copy
+        if (src.every(m => m?.userData.warmShare) && !done[0].has(src[0])) {
+          src.forEach(m => done[0].add(m));
+          const p = new (o.isPoints ? THREE.Points : THREE.Mesh)(o.geometry, o.material); p.frustumCulled = false; kit.add(p);
+        }
+        return;
+      }
       for (const [vi, clip] of [[0, null], [1, planes]]) {
         if (vi && !clip) continue;
         const todo = src.filter(m => m && !done[vi].has(m) && !(vi === 0 && m.clippingPlanes?.length));
@@ -2091,8 +2088,6 @@ export class Flow {
     }
     g.add(PH.envelope());
     for (const shape of new Set(Object.values(RECIPES).map(r => r.shape))) g.add(PH.bathbomb(shape, '#ffffff'));
-    const ft = foamTexture();
-    g.add(new THREE.Mesh(new THREE.CircleGeometry(0.19, 8), new THREE.MeshStandardMaterial({ map: ft, emissiveMap: ft, transparent: true, opacity: 0.5, roughness: 0.9, depthWrite: false })));
     g.add(new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.03), mat('#bfe6ff', { metalness: 0.3, roughness: 0.4 })));
     return g;
   }
@@ -2115,7 +2110,7 @@ export class Flow {
   prewarmWhenReady() {
     const t0 = performance.now();
     const go = () => {
-      const ready = Object.keys(WRAPS).every(k => this.wrapBase[k]) && (this.rack || this.rackFailed) && (this.rb || this.rbFailed);
+      const ready = Object.keys(WRAPS).every(k => this.wrapBase[k]) && (this.rack || this.rackFailed) && (this.rb || this.rbFailed) && (this.vanity || this.vanityFailed);
       if (ready || performance.now() - t0 > 20000) this.prewarm(); else setTimeout(go, 300);
     };
     go();
@@ -2320,7 +2315,7 @@ export class Flow {
     if (this.s.step !== 'wrapCover') return;
     this.s.step = 'wrapped'; this.sfx('wrap');
     const c = wp(this.wrap);
-    this.fx.emit(c.clone().add(V(0, 0.06, 0)), { color: '#ffd34d', count: 50, speed: 0.4, life: 0.9 });
+    this.fx.emit(c.clone().add(V(0, 0.06, 0)), { color: '#ffd34d', count: 50, speed: 0.4, life: 0.9, kind: 'spark' });
     this.wrap.visible = false; this.bomb.visible = false; this.wrapHandle.visible = false;
     this.gift = this.make('giftBox', () => PH.giftBox(this.wrapTexFor(0.11)));
     this.gift.position.copy(this.group.worldToLocal(c.clone())); this.gift.scale.setScalar(0.01); this.group.add(this.gift);
@@ -2480,7 +2475,8 @@ export class Flow {
     const S = this.santa;
     const others = Object.keys(RECIPES).filter(k => k !== this.s.recipeId);
     this.recvId = others[Math.floor(Math.random() * others.length)];
-    this.recvModel = bathBomb(RECIPES[this.recvId].shape);                   // the LUSH model of that recipe, downloading while Nicolas hands it over
+    const rc = RECIPES[this.recvId];                                           // the LUSH model of that recipe, downloading while Nicolas hands it over
+    this.recvModel = bathBomb(rc.shape).then(m => m && this.prepMelt(m, rc.powder));
     this.santaSay('Thank you! And… this is a gift another Santa sent to you.', 5);
     this.setHint('다른 산타의 선물', '니콜라스가 뒷주머니에서 무언가를 꺼내요.');
     S.pose('pocket');
@@ -2514,7 +2510,7 @@ export class Flow {
         this.s.step = 'basin';
         this.grab(box, { modes: ['pinch', 'fist'], reach: 0.06 }); box.userData.home = { pos: L.hold.clone(), quat: new THREE.Quaternion() };
         this.setHint('12 수반', '선물 상자를 잡아 수반 위에서 놓아주세요. 포장이 풀리고 배쓰밤이 물에 녹아요.');
-        this.setMarkers([box, { obj: this.basin, off: V(0, 0.16, 0) }]); this.stageSay('basin');
+        this.setMarkers([box, { obj: this.basinAnchor, off: V(0, 0.035, 0) }]); this.stageSay('basin');
       });
     });
   }
@@ -2523,7 +2519,7 @@ export class Flow {
   unwrapInBasin(box) {
     this.s.step = 'melting';
     this.forceRelease(box); this.ungrab(box); this.unfloat(box); this.setMarkers([]);
-    const water = this.basin.userData.placeholder.userData.water, wc = wp(water);
+    const water = this.basinWater(), wc = wp(water);
     this.tweenTo(box, wc.clone().add(V(0, 0.01, 0)), new THREE.Quaternion(), 0.4, () => this.later(0.35, () => this.tearOpen(box, wc)));
     this.setHint('포장을 여는 중…', '');
   }
@@ -2542,51 +2538,84 @@ export class Flow {
       let life = 0;
       this.tween(1.6, k => {
         const dt = 1 / 60; life += dt; v.y -= 1.6 * dt;
-        if (m.position.y > DESK_Y + 0.004 || v.y > 0) { m.position.addScaledVector(v, dt); m.rotation.x += spin.x * dt; m.rotation.y += spin.y * dt; m.rotation.z += spin.z * dt; }
+        if (m.position.y > (this.vanityTop ?? DESK_Y + 0.004) || v.y > 0) { m.position.addScaledVector(v, dt); m.rotation.x += spin.x * dt; m.rotation.y += spin.y * dt; m.rotation.z += spin.z * dt; }
         if (k > 0.7) m.scale.setScalar(Math.max(0.01, (1 - k) / 0.3));
       }, () => { m.removeFromParent(); g.dispose(); });
     }
-    this.fx.emit(c, { color: '#fff3b0', count: 40, speed: 0.5, life: 0.9 });
+    this.fx.emit(c, { color: '#fff3b0', count: 26, speed: 0.5, life: 0.9, kind: 'spark' });
+    this.fx.emit(c, { color: '#bfe6ff', count: 20, speed: 0.35, life: 1.1, kind: 'glow', size: 0.8 });
     // the bath bomb inside drops into the water
     const r = RECIPES[this.recvId];
     const bomb = this.recvBomb = this.make('bathbomb_' + r.shape, () => PH.bathbomb(r.shape, r.powder));
     bomb.position.copy(this.group.worldToLocal(c.clone())); bomb.scale.setScalar(1.3); this.group.add(bomb);
     (this.recvModel ||= bathBomb(r.shape)).then(m => {                       // the LUSH model replaces the placeholder (it is real size: no extra scale)
       if (!m) return; const ph = bomb.userData.placeholder; if (ph) ph.removeFromParent();
-      m.rotation.y = Math.PI / 2; m.scale.setScalar(1 / 1.3); bomb.add(m); bomb.userData.swapped = true;
+      m.rotation.y = Math.PI / 2; m.scale.setScalar(1 / 1.3); bomb.add(m); bomb.userData.swapped = true; bomb.userData.melt = m.userData.melt; bomb.userData.meltRoot = m;
     });
     const surf = wc.clone().add(V(0, -0.012, 0));
     this.tween(0.5, k => bomb.position.copy(this.group.worldToLocal(c.clone().lerp(surf, k * k))), () => { this.sfx('splash'); this.tone(300, 0.3, 'sine', 0.08, 0.5);
-      this.fx.emit(wc, { color: '#d8f3ff', count: 40, speed: 0.35, gravity: 1.2, life: 0.7, dir: V(0, 1, 0) }); this.dissolve(bomb, wc, r); });
+      const bp = wp(bomb).setY(wc.y + 0.004), bl = this.waterLocal(bp), wm = this.basinWater().material;
+      waterRipple(wm, bl.x, bl.y, 2.2); this.later(0.18, () => waterRipple(wm, bl.x, bl.y, 1.2));
+      this.fx.emit(bp, { color: '#d8f3ff', count: 34, speed: 0.55, gravity: 2.0, life: 0.8, dir: V(0, 1, 0), spread: 1.3, kind: 'drop', size: 0.8 });
+      this.fx.emit(bp, { color: '#ffffff', count: 14, speed: 0.15, life: 0.9, dir: V(0, 0.3, 0), spread: 2, kind: 'bubble', size: 0.7 });
+      this.dissolve(bomb, wc, r); });
     this.setHint(`${r.name}`, '배쓰밤이 거품을 내며 물에 녹고 있어요…');
   }
+  // the bath bomb melts on the water (all GLSL, shaderfx.js): the model is eaten away from the water line up with a glowing,
+  // fizzing edge; around it the water fizzes in rings, its colour spreads out in swirls with a ragged edge, bubbly foam grows
+  // over the surface and glitter twinkles in the coloured water. Particles: bubbles rising off the bomb, sparks of its colour.
   dissolve(bomb, wc, r) {
-    const water = this.basin.userData.placeholder.userData.water, wm = water.material;
-    const c0 = wm.color.clone(), e0 = wm.emissive.clone(), tint = new THREE.Color(r.powder);
-    // foam: a bubbly disc that spreads over the water from the bath bomb
-    const ft = foamTexture();
-    const foam = this.foam = new THREE.Mesh(new THREE.CircleGeometry(0.19, 48).rotateX(-Math.PI / 2),
-      new THREE.MeshStandardMaterial({ map: ft, color: new THREE.Color('#ffffff').lerp(tint, 0.25), emissive: new THREE.Color('#ffffff').lerp(tint, 0.3).multiplyScalar(0.55), emissiveMap: ft,
-        transparent: true, opacity: 0, roughness: 0.9, depthWrite: false }));
-    foam.position.copy(water.position).add(V(0, 0.003, 0)); water.parent.add(foam); foam.scale.setScalar(0.08); this.conv.clip(foam);
-    const s0 = bomb.scale.x, DUR = 9;
-    let fizz = 0;
+    const wm = this.basinWater().material, U = wm.uniforms, tint = new THREE.Color(r.powder);
+    const H = U.uHalf.value, reach = Math.hypot(H.x, H.y) * 1.15;            // the dye reaches the far corners
+    const b0 = this.waterLocal(wp(bomb));
+    U.uDyeCol.value.copy(tint); U.uFoamCol.value.set('#ffffff').lerp(tint, 0.18);
+    U.uDye.value.set(b0.x, b0.y, 0, 0); U.uFoam.value.set(b0.x, b0.y, 0, 0); U.uBomb.value.set(b0.x, b0.y, 0.035, 0); U.uGlitter.value = 0;
+    const s0 = bomb.scale.x, DUR = 9, p0 = bomb.position.clone();
+    const melt = () => bomb.userData.melt;                                  // set once the LUSH model is in (prepMelt)
+    let fizz = 0, ripT = 0;
     this.tween(DUR, k => {
-      const e = ease.inOut(k);
-      bomb.scale.setScalar(Math.max(0.001, s0 * (1 - Math.pow(k, 0.8))));
-      bomb.rotation.y += 0.025; bomb.position.y += Math.sin(k * 40) * 0.0004;
-      foam.scale.setScalar(0.08 + 0.92 * Math.min(1, k * 1.6)); foam.material.opacity = Math.min(0.9, k * 3) * (k > 0.85 ? 1 - (k - 0.85) * 2 : 1);
-      foam.rotation.y += 0.004;
-      wm.color.copy(c0).lerp(tint, e * 0.7); wm.emissive.copy(e0).lerp(tint.clone().multiplyScalar(0.5), e * 0.7);
+      const e = ease.inOut(k), M = melt();
+      // the model erodes in the shader and only shrinks a little; the primitive stand-in just shrinks as before
+      bomb.scale.setScalar(Math.max(0.001, s0 * (M ? 1 - 0.45 * Math.pow(k, 1.3) : 1 - Math.pow(k, 0.8))));
+      if (M) { M.uMelt.value = Math.min(1, ease.inOut(Math.min(1, k * 1.08)) * 1.05); M.uMeltInv.value.copy(bomb.userData.meltRoot.matrixWorld).invert(); }
+      // it bobs and drifts slowly in a small circle while it turns
+      bomb.rotation.y += 0.025;
+      bomb.position.set(p0.x + Math.sin(k * 5) * 0.02, p0.y + Math.sin(k * 40) * 0.0015 - k * 0.006, p0.z + (Math.cos(k * 5) - 1) * 0.02);
+      const bl = this.waterLocal(wp(bomb));
+      U.uBomb.value.set(bl.x, bl.y, 0.03 * bomb.scale.x / s0 + 0.01, Math.min(1, k * 6) * (1 - ease.inOut(k)));
+      U.uDye.value.set(b0.x, b0.y, 0.04 + reach * ease.out(Math.min(1, k * 1.25)), Math.min(0.9, k * 2.5));
+      U.uFoam.value.set(bl.x, bl.y, 0.05 + 0.11 * ease.out(Math.min(1, k * 1.6)) * (1 - 0.3 * k), Math.min(0.9, k * 4) * (1 - 0.4 * Math.max(0, (k - 0.6) / 0.4)));
+      U.uGlitter.value = Math.min(1, k * 2);
+      if ((ripT -= 1 / 60) <= 0 && k < 0.9) { ripT = 0.5 + Math.random() * 0.5; waterRipple(wm, bl.x + (Math.random() - 0.5) * 0.03, bl.y + (Math.random() - 0.5) * 0.03, 0.5 + (1 - k)); }
       if ((fizz += 1) % 2 === 0 && k < 0.95) {
         const b = wp(bomb), a = Math.random() * 6.28, rr = Math.random() * 0.05 * (1 - k * 0.5);
-        this.fx.emit(b.add(V(Math.cos(a) * rr, 0.01, Math.sin(a) * rr)), { color: Math.random() < 0.6 ? '#ffffff' : r.powder, count: 4, speed: 0.12, gravity: -0.25, life: 0.9, dir: V(0, 1, 0), spread: 0.6 });
+        b.y = wc.y + 0.006;
+        this.fx.emit(b.clone().add(V(Math.cos(a) * rr, 0, Math.sin(a) * rr)), { color: '#ffffff', count: 3, speed: 0.1, gravity: -0.25, life: 1.0, dir: V(0, 1, 0), spread: 0.6, kind: 'bubble', size: 0.9 });
+        if (fizz % 6 === 0) this.fx.emit(b.clone().add(V(0, 0.02, 0)), { color: r.powder, count: 3, speed: 0.16, gravity: -0.15, life: 1.2, dir: V(0, 1, 0), spread: 1.2, kind: 'spark', size: 1.3 });
         // bubbles popping up all over the spreading foam
-        const fr = 0.19 * foam.scale.x * Math.sqrt(Math.random()), fa = Math.random() * 6.28;
-        this.fx.emit(wc.clone().add(V(Math.cos(fa) * fr, 0.005, Math.sin(fa) * fr)), { color: '#ffffff', count: 1, speed: 0.05, gravity: -0.1, life: 0.6, dir: V(0, 1, 0), spread: 0.3 });
+        const fr = U.uFoam.value.z * 0.8 * Math.sqrt(Math.random()), fa = Math.random() * 6.28;
+        const fp = this.basinWater().localToWorld(V((bl.x + Math.cos(fa) * fr) / U.uLS.value, 0, (bl.y + Math.sin(fa) * fr) / U.uLS.value));
+        const l2 = this.waterLocal(fp);
+        if (Math.abs(l2.x) < H.x && Math.abs(l2.y) < H.y) this.fx.emit(fp.setY(wc.y + 0.004), { color: '#ffffff', count: 1, speed: 0.04, gravity: -0.08, life: 0.7, dir: V(0, 1, 0), spread: 0.3, kind: 'bubble', size: 0.7 });
       }
       if (fizz % 9 === 0) this.tone(1800 + Math.random() * 1600, 0.03, 'sine', 0.012);
-    }, () => { bomb.visible = false; this.s.step = 'end'; this.later(END_WAIT, () => this.farewell()); });
+    }, () => {
+      bomb.visible = false; this.s.step = 'end'; this.later(END_WAIT, () => this.farewell());
+      U.uBomb.value.w = 0;
+      const f0 = U.uFoam.value.w; this.tween(6, k => { U.uFoam.value.w = f0 * (1 - 0.6 * k); });   // the foam settles, the colour stays
+    });
+  }
+  // the received bath bomb's materials get the melting shader (shaderfx.js dissolveMaterial; untouched while uMelt = 0) and are
+  // warmed up right away, so the first frame of melting doesn't stall
+  prepMelt(m, color) {
+    const uni = dissolveUniforms(color);
+    m.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(m), h = Math.max(1e-3, box.max.y - box.min.y);
+    uni.uMeltY.value.set(box.min.y, box.max.y); uni.uMeltScale.value = 5 / h;
+    m.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(x => dissolveMaterial(x, uni)) : dissolveMaterial(o.material, uni); });
+    m.userData.melt = uni;
+    this.warm([m]);
+    return m;
   }
 
   // ================================================================ ending: Nicolas says goodbye and leaves through the door, fade out,
@@ -2795,13 +2824,13 @@ export class Flow {
   // the basin water: hands moving through it splash (찰박찰박): droplets fly up, ripples of foam bits, a wet slap
   basinPlay(dt) {
     if (!this.basin || !['basin', 'melting', 'end', 'farewell'].includes(this.s.step)) return;
-    const water = this.basin.userData.placeholder.userData.water, wc = wp(water), R = 0.2;
+    const water = this.basinWater(), wc = wp(water), H = water.material.uniforms.uHalf.value;
     for (const f of this.fingertips()) {
       const s = f.slot, J = s.hand?.joints, pts = [f.p, s.palm].filter(Boolean);
       for (const p of pts) {
         const key = p === f.p ? '_wTip' : '_wPalm', last = s[key]; s[key] = p.clone();
         if (!last) continue;
-        const inside = Math.hypot(p.x - wc.x, p.z - wc.z) < R && Math.abs(p.y - wc.y) < 0.035;
+        const l = this.waterLocal(p), inside = Math.abs(l.x) < H.x && Math.abs(l.y) < H.y && Math.abs(p.y - wc.y) < 0.035;
         const v = p.distanceTo(last) / Math.max(dt, 1e-3);
         if (inside && v > 0.25) this.splashAt(V(p.x, wc.y + 0.005, p.z), Math.min(1, v / 1.2));
       }
@@ -2809,8 +2838,9 @@ export class Flow {
   }
   splashAt(p, k = 0.6) {
     if (performance.now() - (this.splashT || 0) < 90) return; this.splashT = performance.now();
-    this.fx.emit(p, { color: '#dff4ff', count: 8 + Math.round(14 * k), speed: 0.35 + 0.5 * k, gravity: 2.2, life: 0.6, dir: V(0, 1, 0), spread: 1.4 });
-    this.fx.emit(p, { color: '#ffffff', count: 6, speed: 0.12, gravity: 0, life: 0.5, dir: V(0, 0.15, 0), spread: 2 });
+    this.fx.emit(p, { color: '#dff4ff', count: 8 + Math.round(14 * k), speed: 0.35 + 0.5 * k, gravity: 2.2, life: 0.6, dir: V(0, 1, 0), spread: 1.4, kind: 'drop', size: 0.7 });
+    this.fx.emit(p, { color: '#ffffff', count: 6, speed: 0.12, gravity: 0, life: 0.5, dir: V(0, 0.15, 0), spread: 2, kind: 'bubble', size: 0.6 });
+    const w = this.basinWater(), l = this.waterLocal(p); waterRipple(w.material, l.x, l.y, 0.6 + k);
     Foley.splash(p, k);
   }
 
@@ -2833,6 +2863,7 @@ export class Flow {
 
   // ---------------------------------------------------------------- per frame
   update(dt, t) {
+    tickShaderFX(performance.now() / 1000);              // the GLSL effects' clock (shaderfx.js)
     dt = Math.min(dt, 0.05) * (window.__timeScale || 1);   // __timeScale: test hook (fast-forward the flow)
     // timers & tweens
     for (const x of [...this.timers]) { x.t -= dt; if (x.t <= 0) { this.timers.splice(this.timers.indexOf(x), 1); x.fn(); } }
@@ -2911,7 +2942,7 @@ export class Flow {
     this.continuous(dt);
     if (this.renderer.xr.isPresenting) { this.updateTouch(dt); this.basinPlay(dt); }
     this.updateNotice(dt);
-    this.fx.update(dt);
+    this.fx.update();
   }
   continuous(dt) {
     const st = this.s.step;
@@ -2921,9 +2952,9 @@ export class Flow {
       const id = b.userData.ing;
       if (this.tilted(b) && this.over(b, this.zones.mortar)) {
         b.userData.pourT = (b.userData.pourT || 0) + dt; (id === 'coconutOil' ? Foley.gurgle : Foley.sand)(wp(b, V(0, 0.11, 0)));   // oil gurgles, powders hiss
-        if (Math.random() < 0.7) this.fx.emit(wp(b, V(0, 0.11, 0)), { color: ING[id].color, count: 2, speed: 0.15, gravity: 1.5, life: 0.5, dir: V(0, -1, 0), spread: 0.4 });
+        if (Math.random() < 0.7) this.fx.emit(wp(b, V(0, 0.11, 0)), { color: ING[id].color, count: 2, speed: 0.15, gravity: 1.5, life: 0.5, dir: V(0, -1, 0), spread: 0.4, kind: 'dust', size: 0.7 });
         if ((id === 'fairySugar' || id === 'starDust') && Math.random() < 0.5)   // magic powders sparkle on the way down
-          this.fx.emit(wp(b, V(0, 0.11, 0)), { color: id === 'starDust' ? '#fff3b0' : '#ffffff', count: 1, speed: 0.12, gravity: 0.9, life: 0.8, dir: V(0, -1, 0), spread: 0.6 });
+          this.fx.emit(wp(b, V(0, 0.11, 0)), { color: id === 'starDust' ? '#fff3b0' : '#ffffff', count: 1, speed: 0.12, gravity: 0.9, life: 0.8, dir: V(0, -1, 0), spread: 0.6, kind: 'spark', size: 0.6 });
         if (b.userData.pourT > 1.0) { b.userData.pourT = 0; if (this.addToMortar(null, id)) { /* bottle stays in hand */ } }
       } else b.userData.pourT = 0;
     }
@@ -2962,7 +2993,7 @@ export class Flow {
     if (st === 'pour' && this.held(this.mortar)) {
       if (this.tilted(this.mortar) && this.over(this.mortar, this.zones.mold)) {
         this.s.pourT += dt; Foley.sand(wp(this.mortar, V(0, 0.07, 0)));
-        if (Math.random() < 0.8) this.fx.emit(wp(this.mortar, V(0, 0.07, 0)), { color: this.s.recipe.powder, count: 3, speed: 0.15, gravity: 1.5, life: 0.5, dir: V(0, -1, 0), spread: 0.5 });
+        if (Math.random() < 0.8) this.fx.emit(wp(this.mortar, V(0, 0.07, 0)), { color: this.s.recipe.powder, count: 3, speed: 0.15, gravity: 1.5, life: 0.5, dir: V(0, -1, 0), spread: 0.5, kind: 'dust', size: 0.7 });
         if (this.s.pourT > 1.2) this.moldFilled();
       } else this.s.pourT = Math.max(0, this.s.pourT - dt * 0.5);
     }
@@ -2972,7 +3003,7 @@ export class Flow {
     if (st === 'decor' && this.s.recipe.decor.mode === 'sprinkle' && this.held(this.decorObj)) {
       if (this.tilted(this.decorObj) && this.over(this.decorObj, this.zones.bomb)) {
         this.sprinkleT += dt;
-        if (Math.random() < 0.8) this.fx.emit(wp(this.decorObj, V(0, 0.08, 0)), { color: this.s.recipe.decor.color, count: 3, speed: 0.12, gravity: 1.4, life: 0.5, dir: V(0, -1, 0), spread: 0.5 });
+        if (Math.random() < 0.8) this.fx.emit(wp(this.decorObj, V(0, 0.08, 0)), { color: this.s.recipe.decor.color, count: 3, speed: 0.12, gravity: 1.4, life: 0.5, dir: V(0, -1, 0), spread: 0.5, kind: 'spark', size: 0.6 });
         if (Math.random() < 0.3) this.sprinkleOn(1);
         if (this.sprinkleT > 1.4) { this.sprinkleOn(20); this.decorDone(); }
       }
