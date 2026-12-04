@@ -87,9 +87,27 @@ export function createConveyor({ scene, root, colliders = [], garden = null }) {
     }
     return new Promise(resolve => { job = { outgoing, incoming, t: 0, dur, resolve }; });
   }
+  // v2: no sliding (motion sickness). The old table vanishes in place and the new one pops in at the same spot.
+  // onHide / onShow fire at those moments (the flow puts a glitter burst and a chime there).
+  function swap(outgoing, incoming, { hideAt = 0.35, showAt = 0.9, end = 1.25, onHide, onShow } = {}) {
+    if (incoming) { incoming.visible = false; incoming.position.z = 0; incoming.userData.z0 = 0; }
+    return new Promise(resolve => { job = { swap: true, outgoing, incoming, el: 0, hideAt, showAt, end, onHide, onShow, resolve }; });
+  }
+  const dropColliders = t => { for (const m of t.userData.surfaces || []) { const i = colliders.indexOf(m); if (i >= 0) colliders.splice(i, 1); } };
+  function updateSwap(dt) {
+    const j = job; j.el += dt;
+    if (!j.hidden && j.el >= j.hideAt) { j.hidden = true; if (j.outgoing) { j.outgoing.visible = false; dropColliders(j.outgoing); } j.onHide?.(); }
+    if (!j.shown && j.el >= j.showAt) {
+      j.shown = true;
+      if (j.incoming) { j.incoming.visible = true; for (const m of j.incoming.userData.surfaces || []) if (!colliders.includes(m)) { colliders.push(m); garden?.colliders?.push?.(m); } }
+      j.onShow?.();
+    }
+    if (j.el >= j.end) { job = null; j.resolve(); }
+  }
   const ease = k => k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
   function update(dt) {
     if (!job) return;
+    if (job.swap) return updateSwap(dt);
     job.t = Math.min(1, job.t + dt / job.dur);
     const d = ease(job.t) * LANE.travel;
     for (const t of [job.outgoing, job.incoming]) if (t) t.position.z = t.userData.z0 + d;
@@ -99,5 +117,5 @@ export function createConveyor({ scene, root, colliders = [], garden = null }) {
       j.resolve();
     }
   }
-  return { LANE, planes, t1, deskCopy, adopt, clip, live, step, update, get moving() { return !!job; } };
+  return { LANE, planes, t1, deskCopy, adopt, clip, live, step, swap, update, get moving() { return !!job; } };
 }

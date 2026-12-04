@@ -44,6 +44,7 @@ const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: th
   }).catch(e => { console.warn('bath bomb model', id, e); return null; });
 };
 const RESTART_LABEL = 'Play Again';   // the LUSH font (Parkway Lush) has Latin letters only
+const LAZY_FOLLOW_DEG = 30;   // v2: a floating thing in front of you re-centres only after you look this far away from it
 const MELT_SECS = 20;          // how long the bath bomb takes to melt in the basin (the marbled colour stays in the water after)
 const END_WAIT = 3;            // seconds after the bath bomb has melted before Nicolas says goodbye and leaves
 
@@ -2144,7 +2145,24 @@ export class Flow {
       src.buffer = buf; src.connect(f).connect(g).connect(ac.destination); src.start(t);
     } catch (e) { /* no audio */ }
   }
-  runBelt(outgoing, incoming, dur = 6.5) { this.beltSound(dur); return this.conv.step(outgoing, incoming, dur); }
+  // v2: the tables no longer slide past the player (motion sickness): the old one bursts into glitter and vanishes,
+  // the new one pops in at the same spot with a sparkle and a chime
+  runBelt(outgoing, incoming) {
+    const c = V((LANE.x0 + LANE.x1) / 2, DESK_Y + 0.08, LANE.stopZ);
+    const burst = (col) => {
+      for (let i = 0; i < 6; i++) {
+        const p = c.clone().add(V((Math.random() - 0.5) * 0.6, Math.random() * 0.15, (Math.random() - 0.5) * 1.3));
+        this.fx.emit(p, { color: col, count: 14, speed: 0.35, gravity: -0.15, life: 1.2, kind: 'spark', size: 1.2 });
+        this.fx.emit(p, { color: col, count: 6, speed: 0.15, life: 0.9, kind: 'glow', size: 2.2 });
+      }
+    };
+    burst('#ffe28a');
+    this.tone(1320, 0.35, 'sine', 0.05);
+    return this.conv.swap(outgoing, incoming, {
+      onHide: () => this.tone(990, 0.3, 'sine', 0.04, 0.7),
+      onShow: () => { burst('#fff3c4'); this.tone(1480, 0.5, 'sine', 0.05, 1.2); }
+    });
+  }
 
   // ================================================================ 08 wrapping (table 2)
   toWrap() {
@@ -3042,16 +3060,24 @@ export class Flow {
     const vcam = this.camera;
     const ve = new THREE.Euler().setFromQuaternion(vcam.getWorldQuaternion(new THREE.Quaternion()), 'YXZ'); ve.z = 0;
     const vq = new THREE.Quaternion().setFromEuler(ve), vf = V(0, 0, -1).applyQuaternion(vq), vu = V(0, 1, 0).applyQuaternion(vq);
+    // v2 (motion sickness): things in front of you (recipe book, ...) are not glued to the head any more. They stay still in
+    // the room and only glide back in front of you once you have looked away from them by more than ~30° (or leaned far)
     for (const f of this.follows) {
       const a = 1 - Math.exp(-dt * f.speed);
       const target = f.face === false ? this.viewTarget(f.dist, f.yOff) : head.clone().addScaledVector(vf, f.dist).addScaledVector(vu, f.yOff);
-      const cur = wp(f.obj); cur.lerp(target, a); f.obj.position.copy(f.obj.parent.worldToLocal(cur));
-      if (f.face !== false) {
-        const q1 = vq.clone();
-        if (f.tiltBook) q1.multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2 - BOOK_TILT));   // book: pages (local +Y) face the reader, leaning back 30° like on a stand
-        q1.premultiply(f.obj.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
-        f.obj.quaternion.slerp(q1, a);
+      const qw = vq.clone();
+      if (f.tiltBook) qw.multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2 - BOOK_TILT));   // book: pages (local +Y) face the reader, leaning back 30° like on a stand
+      if (!f.anchor) { f.anchor = wp(f.obj); f.aq = f.obj.getWorldQuaternion(new THREE.Quaternion()); f.re = true; }
+      if (!f.re) {
+        const toA = f.anchor.clone().sub(head), d = toA.length();
+        if (toA.angleTo(vf) > LAZY_FOLLOW_DEG * Math.PI / 180 || Math.abs(d - f.dist) > 0.2) f.re = true;
       }
+      if (f.re) {
+        f.anchor.lerp(target, a); f.aq.slerp(qw, a);
+        if (f.anchor.distanceTo(target) < 0.008) f.re = false;
+      }
+      f.obj.position.copy(f.obj.parent.worldToLocal(f.anchor.clone()));
+      if (f.face !== false) f.obj.quaternion.copy(f.aq).premultiply(f.obj.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
     }
     for (const f of this.floaters) {
       if (f.obj.userData.holder || !f.obj.parent) continue;
