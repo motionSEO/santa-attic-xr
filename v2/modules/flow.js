@@ -1060,7 +1060,7 @@ export class Flow {
       this.onClick(ray);
     });
     addEventListener('pointerup', (e) => {
-      if (e.button === 0) { this.pressHold = null; this.releasePull('mouse'); }
+      if (e.button === 0) { this.pressHold = null; this.releasePull('mouse'); if (this.foldDrag?.who === 'mouse') this.endFoldDrag(); }
     });
     c.addEventListener('wheel', (e) => { if (this.mouseObj) this.mouseDepth = THREE.MathUtils.clamp(this.mouseDepth - e.deltaY * 0.0006, 0.25, 1.0); }, { passive: true });
     // VR: the Dear Stranger logo stays in front of the eyes for 2 s on black, fades out, then the experience begins
@@ -1119,7 +1119,7 @@ export class Flow {
     } else if (w.drawer) this.toggleDrawer(w.drawer);
     else if (w.lid) this.lidClick();
     else if (w.wrap) this.coverWrap();
-    else if (w.fold) this.s.step === 'wrapRibbon' ? this.tieRibbon() : this.foldFlap();
+    else if (w.fold) this.s.step === 'wrapRibbon' ? this.tieRibbon() : this.startFoldDrag(who, h.point);
     else if (w.recv) this.takeGift();
     else return false;
     return true;
@@ -1153,7 +1153,7 @@ export class Flow {
       if (this.recvBox?.visible && this.s.step === 'receive' && f.p.distanceTo(wp(this.recvBox, V(0, 0.05, 0))) < 0.12) this.takeGift();
       // wrap handle: pinch it and lay it over the bath bomb (or just touch it)
       if (this.wrapHandle?.visible && this.s.step === 'wrapCover' && f.p.distanceTo(wp(this.wrapHandle)) < 0.05) this.coverWrap();
-      if (this.foldTab?.visible && f.p.distanceTo(wp(this.foldTab)) < 0.045) { if (this.s.step === 'wrapFold') this.foldFlap(); else if (this.s.step === 'wrapRibbon') this.tieRibbon(); }
+      if (this.foldTab?.visible && f.p.distanceTo(wp(this.foldTab)) < 0.045 && this.s.step === 'wrapRibbon') this.tieRibbon();
     }
     // pressing the mold lid: hands (palms or fingers, one or both) over the mold push the lid down; at the bottom it closes
     if (this.s.step === 'press' && this.lid && !this.held(this.lid)) {
@@ -1762,6 +1762,21 @@ export class Flow {
   }
   addToMortar(obj, id, absorb = true) {
     if (!this.canAdd(id)) return false;
+    // v2: a cut fruit counts only once both halves are in the mortar
+    if (obj?.userData.pairId && absorb) {
+      const c = this.zonePoint(this.zones.mortar), pid = obj.userData.pairId;
+      const other = this.grabs.find(x => x !== obj && x.userData.pairId === pid && x.parent);
+      if (other) {
+        obj.userData.pairId = null;                                          // (so cleanupPair leaves the other half alone)
+        this.sfx('add'); Foley.squish(c);
+        this.fx.emit(c, { color: ING[id].color, count: 18, speed: 0.22, gravity: 0.7, life: 0.6, kind: 'drop', size: 0.7 });
+        this.absorb(obj, c);
+        this.toast(`${ING[id].name} 반쪽 넣기! 나머지 반쪽도 넣어주세요`);
+        if (['base', 'naturals'].includes(this.s.step)) this.setHint('04 손질 · 즙 짜기', `남은 ${ING[id].name} 반쪽도 절구 위에서 꽉 쥐어 넣어주세요.`);
+        this.setMarkers([other]);
+        return true;
+      }
+    }
     this.s.done.add(id); this.sfx(ING[id].action === 'pour' ? 'pour' : 'add');
     const c = this.zonePoint(this.zones.mortar);
     { const a = ING[id].action; (a === 'cutSqueeze' ? Foley.squish : ['leaves', 'petals', 'tear'].includes(a) ? Foley.rustle : Foley.powder)(c); }
@@ -1929,8 +1944,8 @@ export class Flow {
         h.userData.ing = id; h.userData.squeeze = true; h.userData.pairId = id;
         this.grab(h, { modes: ['pinch', 'fist'], reach: 0.04 });
       });
-      this.toast('반으로 잘렸어요! 반쪽을 들고 절구 위에서 즙을 짜주세요');
-      if (making) this.setHint('04 손질 · 즙 짜기', '자른 반쪽을 들고 절구 위에서 손을 꽉 쥐거나 놓아 즙을 짜주세요. (PC: 반쪽을 클릭한 채 절구 위로 끌어가 Space)');
+      this.toast('반으로 잘렸어요! 두 반쪽을 모두 절구 위에서 짜 넣어주세요');
+      if (making) this.setHint('04 손질 · 즙 짜기', '자른 두 반쪽을 하나씩 들고 절구 위에서 손을 꽉 쥐거나 놓아 즙을 짜 넣어주세요. (PC: 반쪽을 클릭한 채 절구 위로 끌어가 Space)');
     } else {
       const s = this.make('pieces_' + id, () => PH.pieces(id));
       s.position.copy(this.group.worldToLocal(c.clone())); this.group.add(s);
@@ -2425,20 +2440,82 @@ export class Flow {
   nextFold() {
     const F = this.foldW.userData.flaps;
     if (this.foldI >= F.length) return this.toRibbon();
-    const tab = this.foldTab = F[this.foldI].tab; tab.visible = true;
-    this.setHint('08 포장 · 접기', `노란 탭을 손가락으로 톡 건드리거나 잡으면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 탭 클릭)`);
+    const tab = this.foldTab = F[this.foldI].tab; tab.visible = true; F[this.foldI].u = 0;
+    this.showFoldGuide(F[this.foldI]);
+    this.setHint('08 포장 · 접기', `노란 탭을 손으로 집은 채 선물 위까지 들어 올려 넘기면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 탭을 클릭한 채 끌기)`);
     this.setMarkers([tab]); if (this.foldI === 0) this.stageSay('wrapCover');
   }
-  foldFlap() {
-    if (this.s.step !== 'wrapFold' || this.folding) return;
-    const f = this.foldW.userData.flaps[this.foldI]; this.folding = true; f.tab.visible = false; this.setMarkers([]);
-    Foley.rustle(wp(f.piv)); this.sfx('wrap');
-    this.tween(0.42, k => { f.piv.rotation.z = Math.PI / 2 * ease.inOut(k); }, () => {
-      this.tween(0.32, k => { f.hinge.rotation.z = Math.PI / 2 * ease.inOut(k); }, () => {
-        Foley.rustle(wp(f.hinge)); this.fx.emit(wp(f.hinge, V(0.02, 0, 0)), { color: '#fff3c4', count: 8, speed: 0.15, life: 0.6, kind: 'spark', size: 0.8 });
-        this.folding = false; this.foldI++; this.nextFold();
-      });
+  // v2: folding is done by hand. Hold the yellow tab and carry it along the fold (up the side, then over the top): the flap
+  // follows the hand. Let go before the end and it springs back open; reach the end and it creases into place.
+  // a dotted arc of soft lights showing where to carry the tab (fades once the flap is folded)
+  showFoldGuide(f) {
+    if (!this.foldGuide) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(11 * 3), 3));
+      this.showPourPath(true); this.pourPath.visible = false;                // (makes the shared dot texture)
+      const m = new THREE.PointsMaterial({ color: 0xffe9a8, size: 0.01, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending, map: this.dotTex });
+      this.foldGuide = new THREE.Points(g, m); this.foldGuide.frustumCulled = false; this.foldGuide.renderOrder = 6; this.foldGuide.raycast = () => {}; this.scene.add(this.foldGuide);
+    }
+    const G = this.foldGuide; if (!f) { G.visible = false; return; }
+    const P = this.foldPath(f), pos = G.geometry.attributes.position;
+    for (let i = 0; i <= 10; i++) pos.setXYZ(i, P[i * 4].x, P[i * 4].y, P[i * 4].z);
+    pos.needsUpdate = true; G.visible = true;
+  }
+  setFoldU(f, u) {
+    f.u = u;
+    f.piv.rotation.z = Math.PI / 2 * Math.min(1, u * 2);
+    f.hinge.rotation.z = Math.PI / 2 * Math.max(0, u * 2 - 1);
+  }
+  foldPath(f) {                                                              // where the tab tip goes, u = 0..1 (41 samples)
+    const u0 = f.u, pts = [];
+    for (let i = 0; i <= 40; i++) { this.setFoldU(f, i / 40); this.foldW.updateMatrixWorld(true); pts.push(wp(f.tab)); }
+    this.setFoldU(f, u0); this.foldW.updateMatrixWorld(true);
+    return pts;
+  }
+  startFoldDrag(who, hitPoint) {
+    if (this.s.step !== 'wrapFold' || this.folding || this.foldDrag) return;
+    const f = this.foldW.userData.flaps[this.foldI]; this.stopTween(f.piv);
+    const hand = who === 'mouse' ? null : who;
+    this.foldDrag = { who, f, path: this.foldPath(f), h0: hand ? (hand.pinch ? hand.point : hand.palm || hand.point).clone() : null, t0: wp(f.tab) };
+    this.setMarkers([]); Foley.rustle(wp(f.piv)); this.sfx('click');
+  }
+  updateFoldDrag() {
+    const D = this.foldDrag; if (!D) return;
+    const { f, path } = D; let target = null, ray = null;
+    if (D.who === 'mouse') { ray = this.mouseRay(); if (!ray) return; }
+    else {
+      const s = D.who; if (!s.connected || !(s.pinch || s.fist)) return this.endFoldDrag();
+      target = D.t0.clone().add((s.pinch ? s.point : s.palm || s.point).clone().sub(D.h0));
+    }
+    // the closest point of the fold path, searched near where the flap is now (so it cannot jump through the gift)
+    const i0 = Math.round(f.u * 40); let best = i0, bd = Infinity;
+    for (let i = Math.max(0, i0 - 8); i <= Math.min(40, i0 + 8); i++) {
+      const d = ray ? ray.distanceSqToPoint(path[i]) : path[i].distanceToSquared(target);
+      if (d < bd) { bd = d; best = i; }
+    }
+    const u = THREE.MathUtils.lerp(f.u, best / 40, 0.5);
+    if (Math.floor(u * 8) !== Math.floor(f.u * 8)) Foley.rustle(wp(f.tab));
+    this.setFoldU(f, u);
+    if (u > 0.96) { this.foldDrag = null; this.foldDone(f); }
+  }
+  endFoldDrag() {
+    const D = this.foldDrag; if (!D) return; this.foldDrag = null;
+    const f = D.f, u0 = f.u;
+    if (u0 > 0.9) return this.foldDone(f);
+    this.tween(0.35, k => this.setFoldU(f, u0 * (1 - ease.out(k))), () => this.setMarkers([f.tab]), f.piv);   // springs back open
+  }
+  foldDone(f) {
+    this.folding = true; f.tab.visible = false; const u0 = f.u; this.showFoldGuide(null);
+    this.tween(0.12, k => this.setFoldU(f, u0 + (1 - u0) * k), () => {
+      Foley.rustle(wp(f.hinge)); this.sfx('wrap'); this.fx.emit(wp(f.hinge, V(0.02, 0, 0)), { color: '#fff3c4', count: 10, speed: 0.15, life: 0.6, kind: 'spark', size: 0.8 });
+      this.folding = false; this.foldI++; this.nextFold();
     });
+  }
+  // (kept for the Space key on PC: folds the current flap by itself)
+  foldFlap() {
+    if (this.s.step !== 'wrapFold' || this.folding || this.foldDrag) return;
+    const f = this.foldW.userData.flaps[this.foldI]; this.folding = true; f.tab.visible = false; this.setMarkers([]); this.showFoldGuide(null);
+    Foley.rustle(wp(f.piv)); this.sfx('wrap');
+    this.tween(0.6, k => this.setFoldU(f, ease.inOut(k)), () => { this.folding = false; this.foldDone(f); });
   }
   toRibbon() {
     this.s.step = 'wrapRibbon';
@@ -3330,6 +3407,15 @@ export class Flow {
     }
   }
 
+  foldGrabCheck() {
+    if (this.s.step !== 'wrapFold' || this.foldDrag || this.folding || !this.foldTab?.visible || !this.garden?.hands) return;
+    const tp = wp(this.foldTab);
+    for (const s of this.garden.hands) {
+      const on = s.connected && (s.pinch || s.fist) && !s.held;
+      if (on && !s._foldWas && (s.pinch ? s.point : s.palm || s.point)?.distanceTo(tp) < 0.06) { this.startFoldDrag(s); s._foldWas = on; break; }
+      s._foldWas = on;
+    }
+  }
   cleanupPair(o) {
     if (o.userData.pairId) for (const x of [...this.grabs]) if (x !== o && x.userData.pairId === o.userData.pairId && x.parent) { this.ungrab(x); const s0 = x.scale.clone(); this.tween(0.4, k => x.scale.copy(s0).multiplyScalar(1 - k), () => x.removeFromParent()); }
     const d = this.drawers.find(x => x.item === o); if (d) d.item = null;
@@ -3432,6 +3518,7 @@ export class Flow {
     }
     this.updateGuide(dt);
     this.updatePourPath(t);
+    this.updateFoldDrag(); this.foldGrabCheck();
     if (this.rb) {
       this.rb.update(dt); this.syncBookQuests();
       const closed = this.rb.snapshot.state === 'closed';                    // shut book: the inner pages are not drawn (they broke through the cover)
