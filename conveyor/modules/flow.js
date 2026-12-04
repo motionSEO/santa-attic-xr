@@ -27,6 +27,7 @@ import { Foley, grabSound } from './foley.js';
 import { createBathBombs } from './bathbombs/BathBombs.js';
 // the paper roll rack from PaperRollRack_Share (web/src/wrapping-paper.js, used as it came): pull a roll, the paper comes off it
 import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
+import { createRollVanish } from './roll-vanish.js';
 const BOMB_OF_SHAPE = { tree: 'tree', santa: 'santa', gingerbread: 'ginger', snowflake: 'drift', round: 'silent', snowman: 'snowman' };
 let bathBombs = null;
 const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: the model for a recipe's mold shape
@@ -766,6 +767,8 @@ export class Flow {
       this.conv.live(rack.root); this.conv.clip(rack.root);
       rack.update(0);
       this.rack = rack;
+      // once the gift is wrapped the rack melts away into golden glitter (GLSL dissolve, modules/roll-vanish.js)
+      try { this.rollVanish = createRollVanish(rack.root, { renderer: this.renderer, camera: this.camera }); } catch (e) { console.warn('[roll vanish]', e); }
     } catch (e) { this.rackFailed = true; console.warn('[paper rack] not loaded, the paper unrolls by itself instead', e); }
   }
   // Quest: the rack is ~35 small meshes. The parts that never move (frame, cutters, dowels, caps) become one mesh per material
@@ -2342,6 +2345,11 @@ export class Flow {
     const gp = V(L.letterGift.x, wp(this.gift).y, L.letterGift.z); this.tweenTo(this.gift, gp, null, 0.8, () => this.restBelow(this.gift));
     this.ensureHandLetter();
     this.letterImage = null;
+    // the paper rolls are done: the rack dissolves from the top down into rising golden glitter, clearing the table for the letter
+    if (this.rack?.root.visible) this.later(0.35, () => {
+      if (this.rollVanish) { this.rollVanish.start({ duration: 2.4 }); Foley.chime?.(wp(this.rack.root)); }
+      else this.rack.root.visible = false;
+    });
     this.handLetter.show(); this.layLetter(true); this.stageSay('letter', 7);
     this.setHint('09 손편지', '깃펜을 집어(꼬집거나 쥐어서) 이름 모를 산타에게 그림편지를 그려보세요. 왼쪽 물감 통에 펜 끝을 담그면 색이 바뀌어요. 다 그리면 오른쪽 맨 아래 [보내기]를 잠시 누르고 있어요. (PC: 종이 위에서 왼쪽 버튼을 누른 채 끌어서 그리기)');
     this.setMarkers([]);
@@ -2986,6 +2994,7 @@ export class Flow {
         const i = this.rollAt(pt()); if (i >= 0) this.startPull(i, s, pt);
       }
     }
+    this.rollVanish?.update(dt);
     if (this.paperDrag) this.updatePull();
     if (this.tearing) this.updateTear(dt);
     // the rack: full update while its paper can move; otherwise only its pattern follows the table as it slides
