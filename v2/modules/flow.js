@@ -3170,7 +3170,6 @@ export class Flow {
     const bt = this._introBoard ||= boardTexture(W, H / W);
     g.drawImage(bt.image, 0, 0, W, H);
     P.text('시작하기 전에', W / 2, 80, { size: 62, weight: 700, color: white, align: 'center' });
-    P.text('손 모양만 기억하면 돼요', W / 2, 158, { size: 32, color: soft, align: 'center' });
     const icon = (kind, cx, cy) => {
       g.save(); g.translate(cx, cy); g.strokeStyle = white; g.fillStyle = white; g.lineWidth = 5; g.lineCap = g.lineJoin = 'round';
       if (kind === 'pinch') {                     // thumb and index tip meeting
@@ -3193,15 +3192,16 @@ export class Flow {
       g.restore();
     };
     const rows = [
-      ['menu', '메뉴 · 설정 열기', '왼손 손바닥을 얼굴 쪽으로 돌려요. 손목에 톱니바퀴가 나타나면 오른손 검지로 톡 눌러요. (컨트롤러는 X·Y 버튼)'],
-      ['pinch', '잡기', '엄지와 검지 끝을 맞대어 집어요. 놓으면 내려놓아져요.'],
-      ['point', '멀리 있는 것', '손으로 가리키면 빛줄기가 닿아요. 그대로 집으면 손 쪽으로 날아와요.'],
+      ['menu', '메뉴', '왼손 손바닥 보기 → 톱니 터치'],
+      ['pinch', '잡기', '엄지 + 검지로 집기'],
+      ['point', '멀리 잡기', '가리킨 채 집기'],
     ];
-    let y = 250;
+    let y = 220;
     for (const [k, t, d] of rows) {
-      g.save(); g.translate(150, y + 62); g.scale(1.25, 1.25); icon(k, 0, 0); g.restore();
-      P.text(t, 250, y + 4, { size: 46, weight: 700, color: white });
-      y = Math.max(y + 150, P.text(d, 250, y + 66, { size: 33, color: soft, maxW: W - 340, lineH: 46 })) + 34;
+      g.save(); g.translate(165, y + 70); g.scale(1.5, 1.5); icon(k, 0, 0); g.restore();
+      P.text(t, 290, y + 10, { size: 54, weight: 700, color: white });
+      P.text(d, 290, y + 82, { size: 38, color: soft });
+      y += 205;
     }
     // the start button: a chalk outline on the board
     const bx = 230, bw = W - 460, by = H - 210, bh = 112;
