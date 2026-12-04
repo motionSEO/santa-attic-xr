@@ -1216,11 +1216,72 @@ function onRoom(gltf) {
   document.getElementById('loading').classList.add('done');
   // the experience: Nicolas comes in through the door and greets you -> recipe book -> make a bath bomb -> wrap -> letter -> send
   import('./modules/flow.js').then(({ startFlow }) => {
-    flow = startFlow({ colliders, scene, root, camera, renderer, rig, garden, canvas: renderer.domElement, toast, P, cast, drawerSet, layout: SPACE_LAYOUT,
+    const before = snapRoom(root);                 // the room as it is before any game: a restart puts it back like this
+    const make = () => startFlow({ colliders, scene, root, camera, renderer, rig, garden, canvas: renderer.domElement, toast, P, cast, drawerSet, layout: SPACE_LAYOUT,
       door: root.getObjectByName('DoorLeaf'), view: { get: () => [yaw, pitch], set: (y, p) => { yaw = y; pitch = p; }, home: [STAND.yaw, STAND.pitch] },
-      hintEl: document.getElementById('hint'), fire: { setLevel: (k) => fireFx.setLevel?.(k) } });
-    window.__flow = flow;
+      hintEl: document.getElementById('hint'), fire: { setLevel: (k) => fireFx.setLevel?.(k) }, onRestart: restart });
+    // after the ending: back to the title screen IN PLACE, so a VR session stays on (a page reload would end it).
+    // The old flow is thrown away, the room is put back, and a new flow starts on the title screen (in VR: logo + START in the headset).
+    function restart() {
+      flow?.dispose(); flow = null; window.__flow = null;
+      restoreRoom(before);
+      flow = window.__flow = make();
+      document.body.classList.remove('started');          // the page's title screen (shown on PC, hidden under body.xr in VR)
+      if (renderer.xr.isPresenting) flow.showVrTitle();
+    }
+    flow = window.__flow = make();
   }).catch(e => { console.error(e); showErr('flow: ' + e.message); });
+}
+// ---------------------------------------------------------------- restart in place (keeps a VR session alive)
+// snapRoom(): every object of the scene (not the player rig / camera) with its parent, pose, visibility and matrix mode, the room's
+// materials (the conveyor clips them), the herb garden's input lists and the drawer chest. restoreRoom() puts all of that back
+// and takes out what the game added (tables, hatches, Nicolas, panels, picked herbs, ...).
+function snapRoom(root) {
+  const own = new Set(); rig.traverse(o => own.add(o)); camera.traverse(o => own.add(o));
+  const objs = new Map(), mats = new Map();
+  scene.traverse(o => {
+    if (own.has(o)) return;
+    objs.set(o, { parent: o.parent, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone(), vis: o.visible, mau: o.matrixAutoUpdate });
+    for (const m of [].concat(o.material || [])) if (m && !mats.has(m))
+      mats.set(m, { clip: m.clippingPlanes, color: m.color?.clone(), em: m.emissive?.clone(), ei: m.emissiveIntensity, op: m.opacity, tr: m.transparent, vis: m.visible });
+  });
+  const G = garden;
+  return { root, objs, mats, sceneKids: new Set(scene.children), rootKids: new Set(root.children), camKids: new Set(camera.children),
+    colliders: colliders.slice(),
+    garden: G && { grabbables: G.grabbables.slice(), blockers: G.blockers.slice(), colliders: G.colliders.slice(), plants: G.plants.slice(), extras: G.extras.length,
+      onHarvest: G.onHarvest, onItemDrop: G.onItemDrop, rayTargets: G.rayTargets, onRayPick: G.onRayPick, rayFilter: G.rayFilter } };
+}
+function restoreRoom(S) {
+  const G = garden, SG = S.garden, root = S.root;
+  if (G && SG) {
+    // let go of whatever a hand / the mouse holds (things of the room, e.g. the mug, are released properly)
+    for (const s of G.hands) { const h = s.held; s.held = null; s._touch = null;
+      if (h?.type === 'ext' && SG.grabbables.includes(h.g)) { h.g.held = null; try { h.g.onRelease?.(s); } catch (e) {} } }
+    if (G.mouse) { const x = G.mouse.ext; G.mouse.held = null; G.mouse.ext = null; G.mouse.down = false;
+      if (x && SG.grabbables.includes(x)) { x.held = null; try { x.onMouseUp?.(); } catch (e) {} } }
+    for (const it of G.items) (it.mesh || it.obj)?.removeFromParent();
+    G.items = []; G.falling = []; G.pulls = [];
+    G.grabbables = SG.grabbables.slice(); G.grabbables.forEach(g => { g.held = null; });
+    G.blockers = SG.blockers.slice(); G.plants = SG.plants.slice(); G.extras.length = SG.extras;
+    G.colliders.length = 0; G.colliders.push(...SG.colliders);
+    Object.assign(G, { onHarvest: SG.onHarvest, onItemDrop: SG.onItemDrop, rayTargets: SG.rayTargets, onRayPick: SG.onRayPick, rayFilter: SG.rayFilter });
+  }
+  colliders.length = 0; colliders.push(...S.colliders);
+  for (const [o, r] of S.objs) {
+    if (o.parent !== r.parent) { if (r.parent) r.parent.add(o); else o.removeFromParent(); }
+    o.position.copy(r.p); o.quaternion.copy(r.q); o.scale.copy(r.s); if (!o.isLight) o.visible = r.vis;   // (lights: VR switches some off itself) o.matrixAutoUpdate = r.mau; o.updateMatrix();
+  }
+  for (const [m, r] of S.mats) {
+    if (m.clippingPlanes !== r.clip) { m.clippingPlanes = r.clip; m.needsUpdate = true; }
+    if (r.color) m.color.copy(r.color); if (r.em) m.emissive.copy(r.em); if (r.ei !== undefined) m.emissiveIntensity = r.ei;
+    if (m.transparent !== r.tr) { m.transparent = r.tr; m.needsUpdate = true; }
+    m.opacity = r.op; m.visible = r.vis;
+  }
+  for (const o of [...scene.children]) if (!S.sceneKids.has(o)) scene.remove(o);
+  for (const o of [...root.children]) if (!S.rootKids.has(o)) root.remove(o);
+  for (const o of [...camera.children]) if (!S.camKids.has(o)) camera.remove(o);
+  if (drawerSet) { drawerSet.grabs?.clear?.(); for (const d of drawerSet.drawers) { d.t = 0; d.tPrev = 0; d.shut = false; d.isOpen = false; } }
+  scene.updateMatrixWorld(true);
 }
 const onRoomErr = (e) => { showErr('GLB 로드 실패: ' + (e?.message || e) + '\n→ room.glb.js (또는 room.glb) 파일이 index.html 옆에 있어야 해요.');
   document.getElementById('loading').classList.add('done'); };
