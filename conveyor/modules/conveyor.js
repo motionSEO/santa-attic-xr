@@ -99,5 +99,5 @@ export function createConveyor({ scene, root, colliders = [], garden = null }) {
       j.resolve();
     }
   }
-  return { LANE, t1, deskCopy, adopt, clip, live, step, update, get moving() { return !!job; } };
+  return { LANE, planes, t1, deskCopy, adopt, clip, live, step, update, get moving() { return !!job; } };
 }
