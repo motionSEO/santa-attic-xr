@@ -1305,7 +1305,7 @@ export class Flow {
     };
     // door frame from the closed leaf: hinge = leaf origin, the thin axis of its box is the wall normal, inside = toward the player
     const stand = L.stand.clone(), door = this.door;
-    let hinge, centre, n, openAngle = 1.45;
+    let hinge, centre, n, openAngle = 1.62;   // v2: a little wider (was 1.45) so the open leaf clears his shoulder
     if (door) {
       door.updateWorldMatrix(true, true);
       const b = new THREE.Box3().setFromObject(door), size = b.getSize(V());
@@ -1323,7 +1323,8 @@ export class Flow {
       start: out,
       via: [at(centre.clone().addScaledVector(n, -0.25)), at(centre.clone().addScaledVector(n, 0.45))],
       stop: at(L.santa.clone()),
-      doorLook: centre.clone().setY(1.25)
+      doorLook: centre.clone().setY(1.25),
+      doorC: centre.clone()
     };
     S.object.position.copy(out); S.object.rotation.y = Math.atan2(n.x, n.z);
   }
@@ -1477,6 +1478,11 @@ export class Flow {
       if (!cues?.length) S.talk(!B.done);                                    // no voice: santa.js makes the talking blips itself
       // beside his face, on the player's right if that spot is clear of the room (else the left, above him, or nearer you)
       this.placeBoard(T.panel, 1, dt);
+    }
+    // v2: near the doorway he turns sideways and squeezes through (the opening is narrower than his belly)
+    if (this.santaPath?.doorC && S.setSqueeze) {
+      const p = S.object.position, d = Math.hypot(p.x - this.santaPath.doorC.x, p.z - this.santaPath.doorC.z);
+      S.setSqueeze(this.santaWalking ? THREE.MathUtils.smoothstep(0.75 - d, 0, 0.35) : 0, head);
     }
     // head follows the player once he is inside (during the walk he looks where he goes)
     S.update(dt, this.santaWalking ? null : head);

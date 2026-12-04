@@ -114,6 +114,7 @@ function createSanta(THREE, opts = {}) {
   const st = {
     walking: false, talking: false, waving: false, pose: null,
     walkTask: null, turnTask: null, time: 0, nextBlink: 2 + Math.random() * 3, blink: 0, lastStep: 0,
+    squeeze: 0, sq: 0,   // v2: 0..1, squeezing through a narrow door: turned sideways, belly in, arms tucked
   };
   const tmp = new THREE.Vector3();
 
@@ -187,7 +188,13 @@ function createSanta(THREE, opts = {}) {
       else { const a = w.from.clone().lerp(w.mid, e), b = w.mid.clone().lerp(w.to, e); p = a.lerp(b, e); }
       tmp.subVectors(p, root.position);
       if (tmp.lengthSq() > 1e-8) {
-        const goal = Math.atan2(tmp.x, tmp.z);
+        let goal = Math.atan2(tmp.x, tmp.z);
+        if (st.sq > 0.001) {                                                 // v2: sideways through the door, chest toward faceTo
+          let sgn = 1;
+          if (st.faceTo) { const dx = st.faceTo.x - root.position.x, dz = st.faceTo.z - root.position.z;
+            sgn = Math.sin(goal + 1.35) * dx + Math.cos(goal + 1.35) * dz >= Math.sin(goal - 1.35) * dx + Math.cos(goal - 1.35) * dz ? 1 : -1; }
+          goal += sgn * st.sq * 1.35;
+        }
         root.rotation.y += wrapAngle(goal - root.rotation.y) * Math.min(1, dt * 10);
       }
       root.position.copy(p);
@@ -201,6 +208,8 @@ function createSanta(THREE, opts = {}) {
       if (tr.t >= 1) { st.turnTask = null; tr.resolve(); }
     }
 
+    st.sq += (st.squeeze - st.sq) * Math.min(1, dt * 6);
+    body.scale.z = 1 - 0.12 * st.sq;                                         // belly in
     // locomotion pose
     const cyc = t * 7;
     if (st.walking) {
@@ -218,7 +227,8 @@ function createSanta(THREE, opts = {}) {
     }
     // right arm: wave or relax
     // arms[0] = left (+z is down), arms[1] = right (-z is down, +z raises it)
-    let armGoal = st.waving ? 0.5 + Math.sin(t * 8) * 0.35 : -ARM_DOWN, armGoal0 = ARM_DOWN, yGoal0 = 0, yGoal1 = 0;
+    const AD = ARM_DOWN + 0.4 * st.sq;                                       // arms tucked in while squeezing
+    let armGoal = st.waving ? 0.5 + Math.sin(t * 8) * 0.35 : -AD, armGoal0 = AD, yGoal0 = 0, yGoal1 = 0;
     if (st.pose === "offer") { armGoal0 = -0.3; yGoal0 = 1.3; armGoal = 0.3; yGoal1 = -1.3; }
     else if (st.pose === "pocket") { armGoal = -0.75; yGoal1 = 1.1; }
     const ka = Math.min(1, dt * 8);
@@ -265,6 +275,7 @@ function createSanta(THREE, opts = {}) {
     parts: { body, head, legs, arms, eyes, pupils, brows, mouth },
     expressions: Object.keys(EXPR),
     anchors: { hands: handsAnchor, pocket: pocketAnchor },
+    setSqueeze(k, faceTo = null) { st.squeeze = k; st.faceTo = faceTo; },
     walkTo, walkPath, turnTo, talk, wave, pose, setExpression, stop, update, dispose,
     get isWalking() { return st.walking; },
   };
