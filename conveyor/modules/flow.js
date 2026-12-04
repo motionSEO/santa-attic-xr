@@ -1527,6 +1527,27 @@ export class Flow {
       geo.setAttribute('uv', new THREE.BufferAttribute(out, 2));
     }
     for (const tx of texs) { tx.repeat.set(1, 1); tx.offset.set(0, 0); tx.rotation = 0; tx.updateMatrix(); }
+    // (3) the cover / spine textures came as odd sizes (2850 x 1966 colour, 1425 x 983 normal + roughness). Resample them to
+    //     power-of-two squares so the headset builds a clean mip chain, and filter all of them anisotropically: the book
+    //     lies tilted on the desk and is seen at a slant, where the bumpy normal map shimmered and broke up without it.
+    const aniso = this.renderer.capabilities.getMaxAnisotropy?.() || 8, pot = n => 2 ** Math.round(Math.log2(n)), seen = new Set();
+    rb.object.traverse(m => {
+      if (!m.isMesh || !/Cover|Spine/.test(m.name)) return;
+      for (const mt of [].concat(m.material)) {
+        if (!mt || seen.has(mt)) continue; seen.add(mt);
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
+          const tx = mt[k]; if (!tx || seen.has(tx)) continue; seen.add(tx);
+          const im = tx.image, w = im?.width, h = im?.height;
+          if (w && h && (w !== pot(w) || h !== pot(h) || w !== h)) {
+            const S = Math.min(2048, pot(Math.max(w, h))), c = document.createElement('canvas'); c.width = c.height = S;
+            const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, S, S);
+            tx.image = c; tx.needsUpdate = true;
+          }
+          tx.anisotropy = aniso; tx.generateMipmaps = true; tx.minFilter = THREE.LinearMipmapLinearFilter; tx.magFilter = THREE.LinearFilter;
+        }
+        if (mt.normalMap && mt.normalScale) mt.normalScale.multiplyScalar(0.75);   // softer emboss: less sparkle with no MSAA in VR
+      }
+    });
     this.bookPulled = [];
     rb.object.traverse(m => { if (m.isMesh && /Scrap|Tabs|LeafB/.test(m.name)) [].concat(m.material).forEach(mt => mt?.polygonOffset && this.bookPulled.push(mt)); });
   }
