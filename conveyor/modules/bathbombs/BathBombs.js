@@ -16,7 +16,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 /** id → info. height in metres (real product size). */
 export const BATHBOMBS = {
   tree:    { label: '크리스마스 트리',   name: 'Christmas Tree',    height: 0.092 },
-  santa:   { label: '매지컬 산타',       name: 'Magical Santa',     height: 0.100 },
+  santa:   { label: '매지컬 산타',       name: 'Magical Santa',     height: 0.100, flatBase: true },   // flatBase: see flattenBase()
   ginger:  { label: '진저브레드 스파클', name: 'Gingerbread Sparkle', height: 0.090 },
   drift:   { label: '스노우드리프트',    name: 'Snow Drift',        height: 0.074 },
   snowman: { label: '스노우맨 드리밍',   name: 'Snowman Dreaming',  height: 0.095 },
@@ -98,11 +98,26 @@ export function createBathBombs({ assetsUrl = './assets/', renderer = null, reso
     for (const c of [...root.children]) if (!c.isMesh) root.remove(c);     // empty nodes left behind
   }
 
+  // Magical Santa's sculpted underside is corrugated: ~2 mm of ridges made of long sliver triangles whose normals tilt up to
+  // ~30° back and forth. Lit (and tri-planar textured) they show as hard stripes as soon as the bath bomb is seen
+  // from below, e.g. while it floats in front of the player in VR. Press the bottom 2.5 mm flat onto the base plane
+  // and point its normals straight down, so the base reads as one clean surface.
+  function flattenBase(root) {
+    const box = new THREE.Box3().setFromObject(root), y0 = box.min.y, H = 0.0025;
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      const P = o.geometry.getAttribute('position'), N = o.geometry.getAttribute('normal'); if (!N) return;
+      for (let i = 0; i < P.count; i++) if (P.getY(i) < y0 + H && N.getY(i) < -0.6) { P.setY(i, y0); N.setXYZ(i, 0, -1, 0); }
+      P.needsUpdate = N.needsUpdate = true; o.geometry.computeBoundingSphere(); o.geometry.computeBoundingBox();
+    });
+  }
+
   function template(id) {
     if (!BATHBOMBS[id]) return Promise.reject(new Error('unknown bath bomb: ' + id));
     if (!cache.has(id)) cache.set(id, Promise.all([loader.loadAsync(url('models/bathbomb_' + id + '.glb')), textures()]).then(([gltf, T]) => {
       const root = gltf.scene; root.name = 'BathBomb_' + id;
       dequantize(root);
+      if (BATHBOMBS[id].flatBase) flattenBase(root);
       const mats = new Map();
       root.traverse(o => { if (o.isMesh) { if (!mats.has(o.material)) { dress(o.material, T); mats.set(o.material, 1); } o.castShadow = o.receiveShadow = true; } });
       root.userData = { id, ...BATHBOMBS[id] };
