@@ -2322,7 +2322,8 @@ export class Flow {
   // ================================================================ 09 hand letter (modules/hand-letter.js, used as it came)
   // A parchment picture letter ("Dear Stranger...") lies flat on the wrapping table in front of the player. Pick up the quill
   // (pinch or fist: it settles into a writing grip), dip it in one of the five paint pots on the left and draw. On the right:
-  // the [각도] handle, [지우기] (1 s) and [보내기] (0.7 s, nearest to you). Sending folds the letter and it flies away.
+  // the [각도] handle, [지우기] (1 s) and [보내기] (0.7 s, nearest to you). Sending folds the letter on the table, slips it
+  // into an envelope, closes the flap and presses a wax seal; the sealed envelope stays on the table.
   // PC: hold the left button and drag on the paper.
   toLetter() {
     this.s.step = 'letter';
@@ -2346,9 +2347,21 @@ export class Flow {
       });
       // the room renders with AgX tone mapping: keep the parchment, paint pots and buttons at the colours of the design
       hl.anchor.traverse((m) => { if (m.isMesh && m.material.isMeshBasicMaterial) m.material.toneMapped = false; });
-      hl.onBeforeSend = (img) => { this.letterImage = img; };
+      hl.onBeforeSend = (img) => {
+        this.letterImage = img; this.setHint('09 손편지', '편지를 접어 봉투에 넣고 봉인하고 있어요.');
+        // the mortar and pestle step aside to the right half of the sheet (where the buttons were), so the envelope has room
+        const pp = hl.letter.paper; pp.updateMatrixWorld(true);
+        for (const [o, x, y, lift] of [[this.mortar, 0.19, 0.09, 0], [this.pestle, 0.21, -0.13, 0.012]]) {
+          if (!o) continue;
+          const to = pp.localToWorld(V(x, y, 0)); to.y = DESK_Y + lift;
+          this.tweenTo(o, to, null, 0.6);
+        }
+      };
       hl.onSend = () => this.sfx('letter');
       hl.onDone = () => this.finishLetter();
+      hl.onFold = () => Foley.rustle?.(wp(hl.letter.paper));        // paper folding / sliding into the envelope
+      hl.onEnvelope = () => Foley.whoosh?.(wp(hl.letter.paper));
+      hl.onSeal = () => Foley.press?.(wp(hl.letter.paper));         // the wax stamp pressed down
       hl.onColor = () => Foley.press?.(wp(hl.letter.paper));   // a soft tap when a paint pot is picked
       hl.hide();                                           // made early now: nothing of it shows until its step (stand / shadow too)
     }
@@ -2378,8 +2391,15 @@ export class Flow {
     if (this.s.step !== 'letter') return;
     this.s.step = 'givePrep';
     this.toast('편지 완성');
+    // the sealed envelope the letter module left on the table stays right there (the placeholder only if there is none)
+    const sealed = this.handLetter?.takeEnvelope();
     this.handLetter?.hide();
-    this.env = this.make('envelope', PH.envelope); this.env.position.copy(this.group.worldToLocal(L.letter.clone().add(V(0, 0.01, 0)))); this.group.add(this.env);
+    if (sealed) {
+      const at = wp(sealed);
+      this.env = new THREE.Group(); this.env.name = 'Envelope';
+      this.env.position.copy(this.group.worldToLocal(at)); this.group.add(this.env); this.env.updateMatrixWorld(true);
+      this.env.attach(sealed);
+    } else { this.env = this.make('envelope', PH.envelope); this.env.position.copy(this.group.worldToLocal(L.letter.clone().add(V(0, 0.01, 0)))); this.group.add(this.env); }
     this.later(0.7, () => this.toGive());
   }
 
@@ -2413,8 +2433,7 @@ export class Flow {
   }
   toGive() {
     this.s.step = 'give'; this.given = 0;
-    const a = wp(this.gift), b = L.letter.clone().add(V(0.2, 0.28, 0.12));
-    this.tweenTo(this.env, b, null, 0.8, () => this.restBelow(this.env));
+    const a = wp(this.gift), b = wp(this.env);                 // the sealed envelope stays where it was sealed, on the table
     for (const o of [this.gift, this.env]) this.grab(o, { modes: ['pinch', 'fist'], reach: 0.06 });
     this.gift.userData.home = { pos: a, quat: new THREE.Quaternion() }; this.env.userData.home = { pos: b, quat: new THREE.Quaternion() };
     this.zones.santa = { obj: this.santa ? this.santa.anchors.hands : this.gift, off: V(0, 0, 0), r: 0.3, hover: 0.04 };

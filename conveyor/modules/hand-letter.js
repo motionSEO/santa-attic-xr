@@ -2,11 +2,12 @@
 //
 //   빛바랜 양피지 그림편지가 책상 위에 평평하게 놓인 채 나타난다. 머리말 "Dear Stranger..." (Post 글꼴)
 //   · 왼쪽 물감 통 5색(빨강·초록·파랑·하양·검정)에 깃펜 끝을 담그면 그 색으로 그려짐
-//   · 퀘스트: 깃펜을 꼬집거나 쥐면 → 잘 써지는 펜 자세로 손에 딱 잡힘
+//   · 퀘스트: 깃펜을 꼬집거나 쥐면 → 엄지·검지·중지가 맞닿는 자리에 거의 수직으로 딱 잡힘 (실제 연필 잡기)
 //     PC(XR 세션 밖): 마우스를 누른 채 끌면 써짐
 //   · 연필 끝이 종이에 닿으면 써짐 (손 떨림은 One Euro 필터로 걸러 냄)
 //   · 편지지 오른쪽에 붙은 [각도] 손잡이 · [지우기] · [보내기] (보내기는 맨 아래, 내 쪽)
-//   · 바닥까지 내려오는 받침 + 그림자 (멀미 줄이기), 보내면 접히며 앞으로 날아감
+//   · 바닥까지 내려오는 받침 + 그림자 (멀미 줄이기)
+//   · 보내면: 책상 위에서 두 번 접힘 → 봉투 속으로 → 날개가 닫히고 → 도장으로 밀랍 봉인 → 봉투는 책상 위에 남음
 //
 //   가장 쉬운 사용법: createHandLetter({ renderer, scene, camera })  → README.md 참고
 //   편지는 저장·전송하지 않는다. 필요하면 getImage() 로 PNG 를 직접 받아 쓰면 된다.
@@ -39,7 +40,9 @@ const LET_GO = 0.12;
 // 손잡이: 놓은 뒤 이 시간 동안은 다시 잡히지 않음
 const HANDLE_COOL = 0.9;
 // 연필: 길이, 잡는 자리에서 끝까지
-const PENCIL_LEN = 0.18, GRIP_TO_TIP = 0.035;   // 깃펜 길이
+const PENCIL_LEN = 0.18, GRIP_TO_TIP = 0.03;    // 깃펜 길이, 세 손가락이 맞닿는 자리에서 펜 끝까지 (실제 연필 잡기 ≈ 3cm)
+// 쥔 펜이 종이와 이루는 각도: 거의 수직 (손이 어떻게 기울든 이 각도로 선다)
+const PEN_ELEV = THREE.MathUtils.degToRad(78);
 // 잡은 손에서 연필 끝까지 — 손가락이 종이에 닿기 전에 연필 끝이 먼저 닿도록 조금 길게
 const PEN_REACH = 0.06;
 // 자동 연필 자세: 쥔 자리에서 연필 끝까지
@@ -84,6 +87,7 @@ const _n = new THREE.Vector3(), _u = new THREE.Vector3(), _d = new THREE.Vector3
 const _hx = new THREE.Vector3(), _ha = new THREE.Vector3(), _hy = new THREE.Vector3(), _hz = new THREE.Vector3();
 const _hf = new THREE.Matrix4(), _pm = new THREE.Matrix4(), _pm2 = new THREE.Matrix4();
 const _hp = new THREE.Vector3(), _hq = new THREE.Quaternion(), _hs = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
+const _tr = new THREE.Vector3(), _wb = new THREE.Vector3(), _pn = new THREE.Vector3(), _ld = new THREE.Vector3(), _pd = new THREE.Vector3();
 
 // One Euro 필터 — 손 추적 떨림 제거 (Casiez et al. 2012)
 class OneEuro {
@@ -124,7 +128,7 @@ export class HandLetter {
     this.state = 'hidden';     // hidden | showing | writing | sending | sent
     this.alpha = 0;
     this.sendT = 0;
-    this.onSend = null;        // () => void   거울에 닿는 순간
+    this.onSend = null;        // () => void   봉투 날개가 닫히는 순간
     this.onStroke = null;      // (speed) => void   쓰는 중 (소리)
     this.inked = false;
     this.pen = { down: false, last: null };
@@ -507,6 +511,7 @@ export class HandLetter {
 
   show() {
     if (this.state !== 'hidden' && this.state !== 'sent') return;
+    this.disposeSeal();
     this.clear();
     this.place();
     this.held = -1;
@@ -539,6 +544,7 @@ export class HandLetter {
   /** 모두 지우고 정리 (장면에서 뺄 때) */
   dispose() {
     for (const o of [this.group, this.pencil, this.stand, this.shadow]) o.removeFromParent();
+    this.disposeSeal();
     this.tex.dispose(); this.inkTex.dispose();
   }
 
@@ -834,18 +840,37 @@ export class HandLetter {
     return this.grab[i].pinch || !h.curl ? h.thumb.clone().lerp(h.index, 0.5) : h.thumb.clone().lerp(h.knuckle, 0.5);
   }
 
-  // 손바닥 좌표틀 안에서의 "글씨 쓰는 연필 자세": 쥔 자리(엄지·검지 사이)를 지나고,
-  // 끝은 손가락 앞쪽·손바닥 쪽·엄지 쪽으로 살짝, 윗부분은 손등 쪽 뒤로 눕는다
-  writingGrip(h, i, frame) {
-    const inv = _m4.copy(frame).invert();
-    const grip = this.gripPoint(h, i).applyMatrix4(inv);
-    // 손바닥이 좌표틀 z 의 어느 쪽인지: 왼손/오른손을 알면 그걸로, 모르면 엄지가 있는 쪽
-    let palm = h.side === 'left' ? -1 : h.side === 'right' ? 1 : 0;
-    if (!palm) palm = h.thumb.clone().applyMatrix4(inv).z >= 0 ? 1 : -1;
-    const dir = new THREE.Vector3(0.55, -0.2, 0.75 * palm).normalize();   // x 앞(손가락), -y 엄지 쪽
-    const center = grip.addScaledVector(dir, PEN_TIP_OUT - PENCIL_LEN / 2);
-    const q = new THREE.Quaternion().setFromUnitVectors(_Y, dir);
-    return (this.gripOffset ?? new THREE.Matrix4()).compose(center, q, _one);
+  // 세 손가락이 맞닿는 자리: 엄지 끝 · 검지 끝 · 중지 끝마디 (중지를 모르면 엄지·검지 사이)
+  tripodOf(h, out) {
+    out.copy(h.thumb).add(h.index).multiplyScalar(0.5);
+    // 중지가 펜 자리에 와 있을 때만 (꼬집기만 하고 중지를 펴 두면 엄지·검지 사이)
+    if (h.middle && h.middle.distanceTo(out) < 0.035) out.multiplyScalar(2).add(h.middle).multiplyScalar(1 / 3);
+    return out;
+  }
+
+  // 연필이 기대는 곳: 엄지와 검지 사이 오목한 곳 (검지 첫 마디와 엄지 뿌리 사이)
+  webOf(h, out) {
+    return h.thumbBase ? out.copy(h.knuckle).lerp(h.thumbBase, 0.5) : out.copy(h.knuckle);
+  }
+
+  // 실제 연필 잡기: 펜이 세 손가락이 맞닿는 자리를 지나고, 종이에 거의 수직으로 선다.
+  //   펜 윗부분이 눕는 쪽만 손을 따른다 (엄지·검지 사이 → 손가락 끝 방향). 기울기는 손 모양과 상관없이 PEN_ELEV
+  penPose(h, dt) {
+    const tri = this.tripodOf(h, _tr);
+    const p = this.tipFilter.filter(tri, dt);                       // 손 추적 떨림 거르기
+    this.paper.updateMatrixWorld();
+    const n = _pn.set(0, 0, 1).transformDirection(this.paper.matrixWorld);   // 종이 면 → 나 (위)
+    const lean = _ld.copy(tri).sub(this.webOf(h, _wb));            // 물갈퀴 → 손가락 끝
+    lean.addScaledVector(n, -lean.dot(n));                         // 종이 면 위의 방향만
+    if (lean.lengthSq() < 1e-8) lean.set(0, -1, 0).transformDirection(this.paper.matrixWorld);
+    lean.normalize();
+    const dir = _pd.copy(lean).multiplyScalar(Math.cos(PEN_ELEV)).addScaledVector(n, -Math.sin(PEN_ELEV)).normalize();   // 펜 끝 방향
+    _hq.setFromUnitVectors(_Y, dir);
+    if (!this.penQ) this.penQ = _hq.clone();
+    else this.penQ.slerp(_hq, 1 - Math.exp(-dt * 16));
+    _pd.copy(_Y).applyQuaternion(this.penQ);
+    const center = _hp.copy(p).addScaledVector(_pd, GRIP_TO_TIP - PENCIL_LEN / 2);
+    return _pm.compose(center, this.penQ, _one);
   }
 
   updatePencil(dt, hands) {
@@ -861,11 +886,10 @@ export class HandLetter {
       const center = this.pencil.getWorldPosition(_v);
       hands.forEach((h, i) => {
         if (this.holding || !h || !this.grab[i].on || this.adjust?.hand === i) return;
-        if (this.gripPoint(h, i).distanceTo(center) < GRAB_REACH && this.handFrame(h, _hf)) {
+        if (this.gripPoint(h, i).distanceTo(center) < GRAB_REACH) {
           this.held = i;
           this.tipFilter.reset();
-          this.frameQ = null;
-          this.gripOffset = this.writingGrip(h, i, _hf);   // 잡는 모양과 상관없이 잘 써지는 연필 자세로
+          this.penQ = null;          // 잡는 순간 세 손가락 사이에 수직으로 딱 잡힘
         }
       });
     }
@@ -873,20 +897,11 @@ export class HandLetter {
     if (this.holding) {
       const h = hands[this.held];
       if (!h) return;                                   // 추적이 잠깐 끊김 → 연필은 마지막 자리에
-      // 잡은 모양 그대로: 잡는 순간의 "손바닥 좌표틀 ↔ 연필" 관계를 그대로 유지한다
-      // (자동으로 세우지 않음 — 사람마다 편한 쥐는 법이 달라서)
-      if (!this.handFrame(h, _hf)) return;
-      // 손바닥 좌표틀의 떨림 걸러내기: 위치는 One Euro, 회전은 부드러운 보간
-      _hf.decompose(_hp, _hq, _hs);
-      const p = this.tipFilter.filter(_hp, dt);
-      if (!this.frameQ) this.frameQ = _hq.clone();
-      else this.frameQ.slerp(_hq, 1 - Math.exp(-dt * 14));
-      _hf.compose(p, this.frameQ, _one);
-      const world = _pm.multiplyMatrices(_hf, this.gripOffset);
+      const world = this.penPose(h, dt);
       this.zone.updateMatrixWorld();
       _pm2.copy(this.zone.matrixWorld).invert().multiply(world).decompose(this.pencil.position, this.pencil.quaternion, _hs);
       this.pencil.updateMatrixWorld();
-      this.tip.set(0, PENCIL_LEN / 2, 0).applyMatrix4(this.pencil.matrixWorld);   // 흑연 끝
+      this.tip.set(0, PENCIL_LEN / 2, 0).applyMatrix4(this.pencil.matrixWorld);   // 펜 끝
     } else {
       // 제자리로 부드럽게 돌아감
       const k = Math.min(1, dt * 6);
@@ -908,45 +923,251 @@ export class HandLetter {
   }
 
   send() {
-    this.onBeforeSend?.(this.getImage());   // 날아가기 전 편지 이미지 (저장·전송은 사용하는 쪽이 결정)
+    this.onBeforeSend?.(this.getImage());   // 봉투에 넣기 전 편지 이미지 (저장·전송은 사용하는 쪽이 결정)
     this.state = 'sending';
     this.sendT = 0;
     this.held = -1;
     this.adjust = null;
     this.cursor.visible = false;
-    this.from = { pos: this.group.position.clone(), rx: this.group.rotation.x };
+    this.cues = {};
+    this.buildSeal();
   }
 
-  // 접히며 떠올라 → 나를 향해 세워지고 → 거울을 지나 거울 속 나의 가슴께로
+  // ── 보내기 연출: 편지지는 책상 위에 그대로 → 반으로 두 번 접힘 → 옆에서 봉투가 미끄러져 오고
+  //    접힌 편지가 봉투 속으로 → 봉투 날개가 닫히고 → 도장이 내려와 밀랍 봉인을 꾹 → 봉투는 책상 위에 남는다
+  buildSeal() {
+    this.disposeSeal();
+    const S = new THREE.Group();                       // 편지지와 같은 자리·자세 (x 오른쪽, y 먼 쪽, z 위)
+    S.position.copy(this.group.position);
+    S.quaternion.copy(this.group.quaternion);
+    this.zone.add(S);
+    // 쓴 편지 한 장으로 (바탕 + 잉크)
+    const cv = document.createElement('canvas');
+    cv.width = 1024; cv.height = Math.round(1024 * CH / CW);
+    const cg = cv.getContext('2d');
+    cg.drawImage(this.base, 0, 0, cv.width, cv.height);
+    cg.drawImage(this.ink, 0, 0, cv.width, cv.height);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
+    const front = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.04, toneMapped: false });
+    // 뒷면: 글씨·머리말 없는 빈 양피지 (가장자리 모양은 앞면과 같게)
+    const bcv = document.createElement('canvas');
+    bcv.width = 512; bcv.height = Math.round(512 * CH / CW);
+    const bg = bcv.getContext('2d');
+    if (this.paperImg) bg.drawImage(this.paperImg, 0, 0, bcv.width, bcv.height);
+    else { bg.fillStyle = '#efe3c6'; bg.fillRect(0, 0, bcv.width, bcv.height); }
+    const backTex = new THREE.CanvasTexture(bcv);
+    backTex.colorSpace = THREE.SRGBColorSpace;
+    const back = new THREE.MeshBasicMaterial({ map: backTex, color: '#e2d2b0', alphaTest: 0.04, side: THREE.BackSide, toneMapped: false });
+    const E = 0.0004;                                  // 접힌 장 사이 간격
+    const quad = (x0, x1, y0, y1, z = 0) => {
+      const geo = new THREE.PlaneGeometry(x1 - x0, y1 - y0);
+      geo.translate((x0 + x1) / 2, (y0 + y1) / 2, z);
+      const pos = geo.attributes.position, uv = geo.attributes.uv;
+      for (let k = 0; k < pos.count; k++) uv.setXY(k, pos.getX(k) / W + 0.5, pos.getY(k) / H + 0.5);
+      const g = new THREE.Group();
+      g.add(new THREE.Mesh(geo, front), new THREE.Mesh(geo, back));
+      return g;
+    };
+    // 네 조각: 오른쪽 반이 왼쪽 위로 (세로 접기), 그다음 위 반이 아래 위로 (가로 접기)
+    const fold = new THREE.Group();
+    const bottom = new THREE.Group(), top = new THREE.Group();
+    const hingeB = new THREE.Group(), hingeT = new THREE.Group();
+    bottom.add(quad(-W / 2, 0, -H / 2, 0), hingeB);
+    hingeB.add(quad(0, W / 2, -H / 2, 0, -E));
+    top.add(quad(-W / 2, 0, 0, H / 2), hingeT);
+    hingeT.add(quad(0, W / 2, 0, H / 2, -E));
+    fold.add(bottom, top);
+    fold.position.z = 0.0006;
+    S.add(fold);
+
+    // 봉투 (책상 위에 납작하게, 입구는 먼 쪽 +y, 날개는 열린 채 책상 위로 펼쳐져 있음)
+    const EW = 0.24, EH = 0.165, FD = 0.105;
+    const env = new THREE.Group();
+    const paperMat = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.92, metalness: 0, transparent: true, opacity: 0 });
+    const baseM = paperMat('#e8d9b8'), pocketM = paperMat('#f3e8d0'), innerM = paperMat('#c9a77c'), outerM = paperMat('#f1e5cb');
+    const base = new THREE.Mesh(new THREE.BoxGeometry(EW, EH, 0.0008), baseM);
+    base.position.z = 0.0004;
+    // 앞판: 아래·옆 날개가 겹쳐 만든 주머니 — 위쪽에 V 자로 파인 곳으로 안의 편지가 살짝 보인다
+    const ps = new THREE.Shape();
+    ps.moveTo(-EW / 2, -EH / 2); ps.lineTo(EW / 2, -EH / 2); ps.lineTo(EW / 2, EH / 2);
+    ps.lineTo(0, -EH * 0.06); ps.lineTo(-EW / 2, EH / 2); ps.closePath();
+    const pocket = new THREE.Mesh(new THREE.ShapeGeometry(ps), pocketM);
+    pocket.position.z = 0.0042;
+    // 주머니 접힌 선 (살짝 어두운 선)
+    const lineM = new THREE.LineBasicMaterial({ color: '#b89a6e', transparent: true, opacity: 0 });
+    const crease = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-EW / 2, -EH / 2, 0), new THREE.Vector3(-0.012, -EH * 0.02, 0), new THREE.Vector3(0.012, -EH * 0.02, 0), new THREE.Vector3(EW / 2, -EH / 2, 0),
+    ]), lineM);
+    crease.position.z = 0.0043;
+    // 날개: 입구 쪽 모서리가 경첩. 펼쳐져 있을 때 위로 보이는 면 = 안쪽(조금 진한 색), 닫히면 바깥 면
+    const fs = new THREE.Shape();
+    fs.moveTo(-EW / 2, 0); fs.lineTo(EW / 2, 0); fs.lineTo(0.014, FD - 0.004);
+    fs.quadraticCurveTo(0, FD + 0.003, -0.014, FD - 0.004); fs.closePath();
+    const flapGeo = new THREE.ShapeGeometry(fs, 8);
+    const flap = new THREE.Group();
+    flap.position.set(0, EH / 2, 0.001);
+    flap.add(new THREE.Mesh(flapGeo, innerM), new THREE.Mesh(flapGeo, new THREE.MeshStandardMaterial({ color: '#f1e5cb', roughness: 0.92, side: THREE.BackSide, transparent: true, opacity: 0 })));
+    env.add(base, pocket, crease, flap);
+    // 밀랍 봉인: 날개 끝에 (처음엔 없음 → 방울 → 도장에 눌려 납작한 무늬)
+    const wax = new THREE.Group();
+    wax.position.set(0, EH / 2 - FD + 0.02, 0.0052);
+    const waxM = new THREE.MeshStandardMaterial({ color: '#9e1f1b', roughness: 0.38, metalness: 0.05 });
+    const waxBody = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.023, 0.003, 32).rotateX(Math.PI / 2).translate(0, 0, 0.0015), waxM);
+    const sealTex = makeSealTexture();
+    const waxTop = new THREE.Mesh(new THREE.CircleGeometry(0.0202, 32),
+      new THREE.MeshStandardMaterial({ map: sealTex, bumpMap: sealTex, bumpScale: 2, roughness: 0.35, transparent: true, opacity: 0 }));
+    waxTop.position.z = 0.0031;
+    wax.add(waxBody, waxTop);
+    wax.scale.setScalar(0.001);
+    wax.visible = false;
+    env.add(wax);
+    S.add(env);
+    // 도장: 놋쇠 머리 + 나무 손잡이 (z 가 위). 원점 = 도장 바닥면
+    const stamp = new THREE.Group();
+    const st = new THREE.Group();
+    st.rotation.x = Math.PI / 2;                       // 원통(y 축) → 위(z 축)
+    const brass = new THREE.MeshStandardMaterial({ color: '#b8893a', metalness: 0.8, roughness: 0.3, transparent: true, opacity: 0 });
+    const wood = new THREE.MeshStandardMaterial({ color: '#5b3a22', roughness: 0.6, transparent: true, opacity: 0 });
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 0.012, 28), brass); head.position.y = 0.006;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.014, 0.014, 20), brass); neck.position.y = 0.019;
+    const prof = [[0.007, 0], [0.009, 0.012], [0.007, 0.035], [0.008, 0.05], [0.013, 0.07], [0.014, 0.082], [0.009, 0.09], [0, 0.092]].map(([r, y]) => new THREE.Vector2(r, y));
+    const handle = new THREE.Mesh(new THREE.LatheGeometry(prof, 20), wood); handle.position.y = 0.026;
+    st.add(head, neck, handle);
+    stamp.add(st);
+    stamp.position.copy(wax.position).add(env.position);
+    stamp.visible = false;
+    S.add(stamp);
+
+    this.seal = { S, fold, top, hingeB, hingeT, env, flap, wax, waxTop, stamp, tex, front, back,
+      fadeMats: [baseM, pocketM, innerM, flap.children[1].material, lineM], stampMats: [brass, wood],
+      EW, EH, FD, E, envAt: new THREE.Vector3(-0.06, -0.08, 0) };
+    env.position.copy(this.seal.envAt).add(new THREE.Vector3(0.42, 0, 0));
+  }
+
   updateSend(dt) {
     this.sendT += dt;
-    const t = this.sendT;
-    const g = this.group;
+    const t = this.sendT, Z = this.seal, Pi = Math.PI;
     const e = (x) => x * x * (3 - 2 * x);
-    const a = e(Math.min(1, t / 1.2));
-    const b = e(THREE.MathUtils.clamp((t - 1.2) / 1.6, 0, 1));
-    g.rotation.x = THREE.MathUtils.lerp(this.from.rx, 0, a);
-    g.scale.set(1 - 0.45 * a, 1 - 0.55 * a, 1);
-    g.position.set(0,
-      THREE.MathUtils.lerp(this.from.pos.y, -0.05, a),
-      THREE.MathUtils.lerp(THREE.MathUtils.lerp(this.from.pos.z, 0.12, a), -0.5, b));
-    g.scale.multiplyScalar(1 - 0.5 * b);
-    if (b > 0.45 && !this.reached) { this.reached = true; this.onSend?.(); }
-    this.paper.material.opacity = 1 - b;
+    const seg = (t0, d) => e(THREE.MathUtils.clamp((t - t0) / d, 0, 1));
+    const cue = (name, at, f) => { if (t >= at && !this.cues[name]) { this.cues[name] = true; f?.(); } };
+    // 원래 편지지(한 장짜리)는 접는 조각으로 바로 바뀌고, 단추·손잡이·물감 통·펜은 사라짐
+    const a = seg(0, 0.5);
+    this.paper.material.opacity = 0;
     this.paper.material.depthWrite = false;
-    this.inkMesh.material.opacity = 1 - b;
-    this.stand.material.opacity = Math.max(0, 0.9 - a * 2);    // 받침은 편지가 떠오르면 사라짐
-    this.shadow.material.opacity = Math.max(0, 1 - a * 2);
-    for (const btn of this.buttons) btn.mesh.material.opacity = Math.max(0, 1 - a * 2);
-    for (const hd of this.handles) hd.mesh.material.opacity = Math.max(0, 1 - a * 2);
-    this.potGroup.traverse((o) => { if (o.isMesh) o.material.opacity = Math.max(0, 1 - a * 2); });
-    // 연필은 제자리로 돌아가며 사라짐
+    this.inkMesh.material.opacity = 0;
+    this.stand.material.opacity = Math.max(0, 0.9 - a);
+    this.shadow.material.opacity = Math.max(0, 1 - a);
+    for (const btn of this.buttons) btn.mesh.material.opacity = 1 - a;
+    for (const hd of this.handles) hd.mesh.material.opacity = 1 - a;
+    this.potGroup.traverse((o) => { if (o.isMesh) o.material.opacity = 1 - a; });
     const k = Math.min(1, dt * 6);
     this.pencil.position.lerp(this.pencilHome, k);
     this.pencil.quaternion.slerp(this.pencilQuatHome, k);
-    this.pencil.traverse((o) => { if (o.isMesh) o.material.opacity = Math.max(0, 1 - a); });
-    if (t > 2.8) { this.state = 'sent'; this.alpha = 0; this.reached = false; this.setAlpha(0); this.onDone?.(); }
+    this.pencil.traverse((o) => { if (o.isMesh) o.material.opacity = 1 - a; });
+
+    // 1) 오른쪽 반을 왼쪽 위로, 2) 위 반을 아래 위로 접기
+    const f1 = seg(0.45, 0.75), f2 = seg(1.3, 0.75);
+    cue('fold1', 0.5, () => this.onFold?.());
+    cue('fold2', 1.35, () => this.onFold?.());
+    Z.hingeB.rotation.y = Z.hingeT.rotation.y = -Pi * f1;
+    Z.top.rotation.x = Pi * f2;
+    Z.top.position.z = 3 * Z.E * f2;
+
+    // 3) 봉투가 오른쪽에서 책상 위로 미끄러져 옴
+    const ei = seg(1.7, 0.8);
+    Z.env.position.copy(Z.envAt).add(_v.set(0.42 * (1 - ei), 0, 0));
+    for (const m of Z.fadeMats) m.opacity = Math.min(1, ei * 1.6);
+    cue('envSolid', 2.6, () => { for (const m of Z.fadeMats) { m.transparent = false; m.opacity = 1; m.needsUpdate = true; } });
+    cue('env', 1.75, () => this.onEnvelope?.());
+
+    // 4) 접힌 편지(조금 작게)가 봉투 입구 위로 → 5) 봉투 속으로 쏙
+    const s = 0.85, fw = (W / 2) * s, fh = (H / 2) * s;
+    const c0 = _l.set(-W / 4, -H / 4, 0);               // 접힌 편지의 가운데 (접기 전 종이 좌표)
+    const A = _d.set(Z.envAt.x, Z.envAt.y + Z.EH / 2 + fh / 2 + 0.006, 0.0062);
+    const B = _u.set(Z.envAt.x, Z.envAt.y - 0.004, 0.0016);
+    const lift = seg(2.3, 0.65), slide = seg(3.0, 0.7);
+    const sc = THREE.MathUtils.lerp(1, s, lift);
+    const cx = THREE.MathUtils.lerp(c0.x, A.x, lift), cy = THREE.MathUtils.lerp(c0.y, A.y, lift);
+    const arc = Math.sin(lift * Pi) * 0.02;
+    _n.set(THREE.MathUtils.lerp(cx, B.x, slide), THREE.MathUtils.lerp(cy, B.y, slide),
+      THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.0006, A.z, lift) + arc, B.z, slide));
+    Z.fold.scale.setScalar(sc);
+    Z.fold.position.set(_n.x - c0.x * sc, _n.y - c0.y * sc, _n.z);
+    cue('slide', 3.0, () => this.onFold?.());
+
+    // 6) 날개 닫기 (경첩을 축으로 반 바퀴, 주머니 위에 내려앉음)
+    const cl = seg(3.75, 0.7);
+    Z.flap.rotation.x = Pi * cl;
+    Z.flap.position.z = THREE.MathUtils.lerp(0.001, 0.0047, cl);
+    cue('close', 4.2, () => { this.onFold?.(); this.onSend?.(); });
+
+    // 7) 밀랍 방울 → 도장이 내려와 꾹 → 올라가며 사라짐
+    const waxIn = seg(4.5, 0.25);
+    if (t >= 4.5) Z.wax.visible = true;
+    const press = seg(5.25, 0.18);
+    Z.wax.scale.set(THREE.MathUtils.lerp(0.55 * waxIn, 1, press) || 0.001, THREE.MathUtils.lerp(0.55 * waxIn, 1, press) || 0.001,
+      THREE.MathUtils.lerp(2.2 * waxIn, 1, press) || 0.001);
+    Z.waxTop.material.opacity = press;
+    const down = seg(4.6, 0.65), up = seg(5.6, 0.55);
+    Z.stamp.visible = t >= 4.55 && up < 1;
+    const touch = Z.wax.position.z + 0.0031;
+    Z.stamp.position.z = Z.env.position.z + THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.17, touch + 0.003, down) - 0.003 * press, 0.17, up);
+    Z.stamp.position.x = Z.env.position.x + Z.wax.position.x;
+    Z.stamp.position.y = Z.env.position.y + Z.wax.position.y;
+    const so = Math.min(seg(4.55, 0.3), 1 - up);
+    for (const m of Z.stampMats) m.opacity = so;
+    cue('seal', 5.25, () => this.onSeal?.());
+
+    if (t > 6.3) {
+      Z.stamp.removeFromParent();
+      Z.env.attach(Z.fold);                            // 편지는 봉투 안에 — 봉투와 함께 움직인다
+      this.state = 'sent'; this.alpha = 0; this.setAlpha(0); this.onDone?.();
+    }
   }
+
+  /** 봉인된 봉투 (보내기 연출이 끝난 뒤). 가져간 쪽이 장면에 붙여 쓰면 된다 — 이 모듈은 더 이상 건드리지 않음 */
+  takeEnvelope() {
+    const Z = this.seal; if (!Z || this.state !== 'sent') return null;
+    this.seal = null;
+    Z.env.updateMatrixWorld(true);
+    return Z.env;
+  }
+
+  disposeSeal() {
+    const Z = this.seal; if (!Z) return;
+    Z.S.removeFromParent();
+    Z.tex.dispose(); Z.back.map?.dispose();
+    this.seal = null;
+  }
+}
+
+// 밀랍 봉인 무늬: 가장자리 고리 + 눈송이
+function makeSealTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 256;
+  const g = cv.getContext('2d');
+  const grd = g.createRadialGradient(118, 110, 10, 128, 128, 128);
+  grd.addColorStop(0, '#c33a30'); grd.addColorStop(0.8, '#9e1f1b'); grd.addColorStop(1, '#6e120f');
+  g.fillStyle = grd; g.fillRect(0, 0, 256, 256);
+  g.strokeStyle = '#e07a68'; g.lineCap = 'round';
+  g.lineWidth = 7; g.beginPath(); g.arc(128, 128, 104, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 3; g.beginPath(); g.arc(128, 128, 92, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 8;
+  for (let k = 0; k < 6; k++) {
+    const a = (k / 6) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    g.beginPath(); g.moveTo(128, 128); g.lineTo(128 + c * 70, 128 + s * 70); g.stroke();
+    for (const r of [36, 54]) {
+      const bx = 128 + c * r, by = 128 + s * r, l = r === 36 ? 18 : 13;
+      for (const d of [-0.7, 0.7]) {
+        g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + Math.cos(a + d) * l, by + Math.sin(a + d) * l); g.stroke();
+      }
+    }
+  }
+  g.fillStyle = '#e07a68'; g.beginPath(); g.arc(128, 128, 10, 0, Math.PI * 2); g.fill();
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 function roundRect(g, x, y, w, h, r) {
@@ -1008,7 +1229,7 @@ export function createHandLetter(o) {
   const hands = [0, 1].map((i) => {
     const hand = renderer.xr.getHand(i);
     if (!hand.parent) parent.add(hand);
-    const entry = { hand, data: { thumb: new THREE.Vector3(), index: new THREE.Vector3(), knuckle: new THREE.Vector3(), wrist: new THREE.Vector3(), pinky: new THREE.Vector3(), curl: 0, side: null } };
+    const entry = { hand, data: { thumb: new THREE.Vector3(), index: new THREE.Vector3(), middle: null, thumbBase: null, knuckle: new THREE.Vector3(), wrist: new THREE.Vector3(), pinky: new THREE.Vector3(), curl: 0, side: null } };
     hand.addEventListener('connected', (e) => { entry.data.side = e.data?.handedness ?? null; });   // 왼손/오른손 → 연필 자세
     return entry;
   });
@@ -1084,6 +1305,11 @@ export function createHandLetter(o) {
       J['index-finger-phalanx-proximal'].getWorldPosition(data.knuckle);
       J['pinky-finger-phalanx-proximal'].getWorldPosition(data.pinky);
       J.wrist.getWorldPosition(data.wrist);
+      // 중지 끝마디(펜이 얹히는 곳: 끝마디 관절과 손끝 사이), 엄지 뿌리 (펜이 기대는 물갈퀴)
+      const md = J['middle-finger-phalanx-distal'], mt = J['middle-finger-tip'], tb = J['thumb-metacarpal'];
+      if (md && mt) data.middle = md.getWorldPosition(data.middle ?? new THREE.Vector3()).lerp(mt.getWorldPosition(_c), 0.5);
+      else data.middle = null;
+      data.thumbBase = tb ? tb.getWorldPosition(data.thumbBase ?? new THREE.Vector3()) : null;
       data.curl = J['middle-finger-tip'] ? handCurl(J, _w.copy(data.wrist)) : 0;
       input[i] = data;
     });
@@ -1221,9 +1447,14 @@ export function createHandLetter(o) {
     getImage: (type, quality) => letter.getImage(type, quality),
     get state() { return letter.state; },
     get isWriting() { return letter.active; },
-    set onSend(f) { letter.onSend = f; },            // 편지가 날아가 사라지는 순간
+    set onSend(f) { letter.onSend = f; },            // 편지가 봉투에 들어가 날개가 닫히는 순간
     set onBeforeSend(f) { letter.onBeforeSend = f; }, // (dataURL) 보내기 직전 편지 이미지
-    set onDone(f) { letter.onDone = f; },            // 보내기 연출이 다 끝남
+    set onDone(f) { letter.onDone = f; },            // 보내기 연출이 다 끝남 (봉인된 봉투가 책상 위에)
+    set onFold(f) { letter.onFold = f; },            // 편지 접기 · 봉투에 넣기 · 날개 닫기 (종이 소리)
+    set onEnvelope(f) { letter.onEnvelope = f; },    // 봉투가 미끄러져 들어옴
+    set onSeal(f) { letter.onSeal = f; },            // 도장이 밀랍을 꾹 누르는 순간
+    /** 보내기 연출이 끝난 뒤 봉인된 봉투를 가져간다 (없으면 null) */
+    takeEnvelope: () => letter.takeEnvelope(),
     set onStroke(f) { letter.onStroke = f; },        // (speed) 쓰는 중 — 연필 소리 등
     set onClear(f) { letter.onClear = f; },
     set onColor(f) { letter.onColor = f; },          // (색) 물감을 바꿨을 때
