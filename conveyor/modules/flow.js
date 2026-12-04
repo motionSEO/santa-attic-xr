@@ -162,7 +162,10 @@ const L = {
   hold:    new THREE.Vector3(0.64, 1.30, 0.02),
   holdWrap: new THREE.Vector3(0.62, 1.24, -0.40),             // while you pick a paper the bath bomb waits to your right, clear of the roll rack
   rolls:   new THREE.Vector3(0.27, DESK_Y, 0.02),               // the paper roll rack near the wrapping table's far edge (x 0.161), its front toward the player
-  santaGive: new THREE.Vector3(1.22, 0, -1.15),               // Nicolas stands here (player's right, past the side desk) to take / give
+  // Nicolas takes / gives here: across the table from the player, facing them. A little to the right of the table's middle:
+  // the fireplace mantel reaches the table on the left (z > 0.04) and the paper roll rack stands at the far edge (z -0.18..0.22),
+  // so his body clears the mantel and his held-out hands (turned toward the player) come over the table right of the rack.
+  santaGive: new THREE.Vector3(-0.15, 0, -0.45),
   basin:   new THREE.Vector3(0.58, DESK_Y, -0.065),            // the basin in the middle of the basin table
   chimney: new THREE.Vector3(-0.42, 0.45, 0.50)              // index.html sets it from the fireplace logs
 };
@@ -1389,7 +1392,7 @@ export class Flow {
       this.setHint('산타마을 촌장 니콜라스', '');
       this.santaWalking = true;
       S.walkTo(P.via[1], { via: P.via[0], speed: 0.6 })                  // through the door (curved path via the threshold)
-        .then(() => S.walkTo(P.stop, { speed: 0.6 }))
+        .then(() => this.santaGo(P.stop))                                  // then around the furniture to his spot
         .then(() => { this.santaWalking = false; this.closeDoor(); return S.turnTo(this.headPos(), 0.7); })
         .then(() => this.startTalk());
     });
@@ -1463,14 +1466,8 @@ export class Flow {
       if (T.said !== T.i) { T.said = T.i; B.say(OPENING.lines[T.i] || ''); }
       B.update(dt);
       if (!cues?.length) S.talk(!B.done);                                    // no voice: santa.js makes the talking blips itself
-      const m = T.panel.mesh, p = S.object.position;
-      // beside his face, on the player's right: the board's near edge just clears his head (head radius ~0.25 m)
-      const face = S.parts?.head ? wp(S.parts.head) : V(p.x, p.y + 1.6, p.z);
-      const toHead = V(head.x - face.x, 0, head.z - face.z).normalize();
-      const right = V(toHead.z, 0, -toHead.x);                               // the player's right, seen from the player
-      const half = T.panel.w * m.scale.x / 2;
-      m.position.copy(face).addScaledVector(right, 0.28 + half).addScaledVector(toHead, 0.15);
-      m.lookAt(head);
+      // beside his face, on the player's right if that spot is clear of the room (else the left, above him, or nearer you)
+      this.placeBoard(T.panel, 1, dt);
     }
     // head follows the player once he is inside (during the walk he looks where he goes)
     S.update(dt, this.santaWalking ? null : head);
@@ -2415,7 +2412,7 @@ export class Flow {
   }
 
   // ================================================================ 10 hand the gift and the letter to Nicolas
-  // He comes over to the player's right (across the empty side desk) and holds out his hands. Each thing let go over his hands goes
+  // He comes round to the table, right across from the player (around the furniture, never through it), and holds out his hands. Each thing let go over his hands goes
   // into his hands, then into his back pocket.
   santaSay(text, secs = 4) {
     const S = this.santa; if (!S) return;
@@ -2427,20 +2424,156 @@ export class Flow {
     const B = this.bubble, S = this.santa; if (!B || !S || !B.panel.mesh.visible) return;
     B.panel.board.update(dt);
     if (B.panel.board.done) S.talk(false);
-    B.until -= dt; if (B.until <= 0) { B.panel.mesh.visible = false; S.talk(false); return; }
-    const m = B.panel.mesh; m.position.copy(this.bubbleSpot()); m.lookAt(this.headPos());
+    B.until -= dt; if (B.until <= 0) { B.panel.mesh.visible = false; B.panel.place = null; S.talk(false); return; }
+    this.placeBoard(B.panel, -1, dt);                                       // beside his face on the player's left first
   }
-  // where Nicolas's bubble hangs: beside his face on his other side (the shelf is on the right), a little above
-  bubbleSpot() {
-    const S = this.santa, head = this.headPos(), p = S.object.position;
+
+  // ---------------------------------------------------------------- Nicolas's chalk boards never overlap the room
+  // Candidate spots around his face, in order: beside it on the preferred side, the other side, above his head, each also
+  // pulled toward the player. A spot is free when no room mesh, table, prop or Nicolas himself cuts through the board,
+  // nothing stands between the player's eyes and the board (the board draws on top of everything, so a board behind a
+  // shelf would look stuck in it), and the board does not cover his face or his held-out hands. The first free spot wins;
+  // the current one is kept while it stays free (checked a few times a second), so the board does not jump around.
+  uiObstacles() {
+    const dyn = [this.santa?.object, this.table2, this.table3, this.rack?.root, this.group, this.basin].filter(Boolean);
+    return [...(this.colliders || []), ...dyn];
+  }
+  uiRayHit(from, to, objs) {
+    const r = this.uiRay ||= new THREE.Raycaster(), d = V().subVectors(to, from), len = d.length(); if (len < 1e-4) return null;
+    r.set(from, d.divideScalar(len)); r.near = 0; r.far = len; r.firstHitOnly = true;
+    const isUI = (o) => { for (let q = o; q; q = q.parent) { if (!q.visible || q.userData?.panel || q === this.guide || q === this.hint?.mesh) return true; } return false; };
+    for (const h of r.intersectObjects(objs, true)) {
+      const o = h.object; if (!o.isMesh) continue;
+      if ([].concat(o.material).every(m => m && (m.depthTest === false || m.transparent && m.opacity < 0.2))) continue;
+      if (this.markers.some(m => { for (let q = o; q; q = q.parent) if (q === m.obj) return true; return false; })) continue;
+      if (isUI(o)) continue;
+      return h;
+    }
+    return null;
+  }
+  boardSpots(panel, side) {
+    const S = this.santa, head = this.headPos(), p = S.object.position, m = panel.mesh;
     const face = S.parts?.head ? wp(S.parts.head) : V(p.x, p.y + 1.6, p.z);
     const toHead = V(head.x - face.x, 0, head.z - face.z).normalize(), right = V(toHead.z, 0, -toHead.x);
-    return face.addScaledVector(right, -(0.28 + 0.46 / 2)).addScaledVector(toHead, 0.15).add(V(0, 0.1, 0));
+    const w = panel.w * m.scale.x, h = panel.h * m.scale.y, out = [];
+    for (const pull of [0.15, 0.35, 0.55]) {
+      for (const s of [side, -side]) for (const up of [0.1, 0.3]) out.push(face.clone().addScaledVector(right, s * (0.3 + w / 2)).addScaledVector(toHead, pull).add(V(0, up, 0)));
+      out.push(face.clone().addScaledVector(toHead, pull).add(V(0, 0.32 + h / 2, 0)));             // above his hat
+    }
+    return out;
+  }
+  boardFree(panel, c, objs) {
+    const head = this.headPos(), m = panel.mesh, w = panel.w * m.scale.x, h = panel.h * m.scale.y;
+    const fwd = V().subVectors(head, c).normalize(), r = V().crossVectors(V(0, 1, 0), fwd).normalize(), u = V().crossVectors(fwd, r);
+    const P = (a, b) => c.clone().addScaledVector(r, a * w / 2).addScaledVector(u, b * h / 2);
+    // 1 nothing cuts through the board: its outline, its middle lines and its diagonals (2 cm in front of / behind it too)
+    const segs = [[P(-1, -1), P(1, -1)], [P(-1, 1), P(1, 1)], [P(-1, 0), P(1, 0)], [P(-1, -1), P(-1, 1)], [P(1, -1), P(1, 1)], [P(0, -1), P(0, 1)], [P(-1, -1), P(1, 1)], [P(-1, 1), P(1, -1)]];
+    for (const off of [0, 0.02, -0.02]) for (const [a, b] of segs) if (this.uiRayHit(a.clone().addScaledVector(fwd, off), b.clone().addScaledVector(fwd, off), objs)) return false;
+    // 2 nothing between the eyes and the board
+    for (const [a, b] of [[0, 0], [-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) { const q = P(a, b); if (this.uiRayHit(head, q.addScaledVector(fwd, 0.03), objs)) return false; }
+    // 3 his face and held-out hands stay in sight
+    const S = this.santa, keep = [S.parts?.head && wp(S.parts.head), S.anchors && wp(S.anchors.hands)].filter(Boolean);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(fwd, c), hit = V();
+    for (const k of keep) {
+      if (!plane.intersectLine(new THREE.Line3(head, k), hit)) continue;
+      const d = hit.sub(c); if (Math.abs(d.dot(r)) < w / 2 + 0.03 && Math.abs(d.dot(u)) < h / 2 + 0.03) return false;
+    }
+    return true;
+  }
+  placeBoard(panel, side, dt) {
+    const m = panel.mesh, st = panel.place ||= { t: 0, i: -1, at: null, scan: -1 }, head = this.headPos();
+    st.t -= dt;
+    const spots = this.boardSpots(panel, side), objs = this.uiObstacles();
+    const first = st.i < 0;                                                  // first showing: look through every spot at once
+    if (st.scan < 0 && (first || st.t <= 0)) { st.t = 0.3; if (first || !this.boardFree(panel, spots[st.i], objs)) st.scan = 0; }
+    // the current spot got blocked: try the others in order, a few per frame (keeps each frame cheap on Quest)
+    for (let n = 0; st.scan >= 0 && (first || n < 3); n++) {
+      const i = st.scan++;
+      if (i !== st.i && this.boardFree(panel, spots[i], objs)) { st.i = i; st.scan = -1; }
+      else if (st.scan >= spots.length) { if (st.i < 0) st.i = 0; st.scan = -1; }   // nowhere fully free (rare): stay put
+    }
+    const goal = spots[st.i];
+    if (!st.at) st.at = goal.clone(); else st.at.lerp(goal, 1 - Math.exp(-dt * 8));
+    m.position.copy(st.at); m.lookAt(head);
+  }
+
+  // ---------------------------------------------------------------- Nicolas walks around the furniture, never through it
+  // A floor map of the room on his side of the conveyor (5 cm cells, made once): a cell is blocked when something stands
+  // in it below his height (looking straight down from 1.5 m, the first thing hit is above the floor) or it is on the
+  // conveyor lane; blocked cells grow by his body's radius. A route is the shortest path over the free cells (A*), pulled
+  // straight wherever the way is clear, and he walks it as one smooth curve.
+  navGrid() {
+    if (this.nav) return this.nav;
+    const C = 0.05, x0 = -1.2, x1 = LANE.x0, z0 = -2.05, z1 = 1.12, R = 0.28;
+    const nx = Math.ceil((x1 - x0) / C), nz = Math.ceil((z1 - z0) / C), solid = new Uint8Array(nx * nz);
+    const skip = /^(DecoVine_|Mistletoe_|GLBWIN_|XmasLights|Rug_|DoorLeaf|DoorPanel|DoorThreshold|Table\d)/;
+    const objs = (this.colliders || []).filter(o => !skip.test(o.name));
+    const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+      ray.set(V(x0 + (i + 0.5) * C, 1.5, z0 + (k + 0.5) * C), V(0, -1, 0)); ray.far = 1.5;
+      const h = ray.intersectObjects(objs, false)[0];
+      if (h && h.point.y > 0.1) solid[i * nz + k] = 1;
+    }
+    const n = Math.ceil(R / C), free = new Uint8Array(nx * nz);
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+      let ok = i < nx - n;                                                  // the lane edge (x1) counts as a wall
+      for (let a = -n; ok && a <= n; a++) for (let b = -n; ok && b <= n; b++) {
+        if (a * a + b * b > n * n) continue;
+        const ii = i + a, kk = k + b;
+        if (ii < 0 || kk < 0 || kk >= nz || ii < nx && solid[ii * nz + kk]) ok = false;   // the map's edges are the room's walls
+      }
+      free[i * nz + k] = ok ? 1 : 0;
+    }
+    return (this.nav = { C, x0, z0, nx, nz, free });
+  }
+  santaRoute(from, to) {
+    const N = this.navGrid(), { C, x0, z0, nx, nz, free } = N;
+    const cell = (p) => [Math.floor((p.x - x0) / C), Math.floor((p.z - z0) / C)];
+    const ok = (i, k) => i >= 0 && k >= 0 && i < nx && k < nz && free[i * nz + k];
+    const nearest = ([i, k]) => {                                         // the closest free cell (he may stand closer, e.g. at the table)
+      if (ok(i, k)) return [i, k];
+      for (let r = 1; r < 30; r++) { let best = null, bd = 1e9;
+        for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) if (Math.max(Math.abs(a), Math.abs(b)) === r && ok(i + a, k + b) && a * a + b * b < bd) { bd = a * a + b * b; best = [i + a, k + b]; }
+        if (best) return best; }
+      return null;
+    };
+    const s = nearest(cell(from)), g = nearest(cell(to));
+    if (!s || !g) return [from.clone(), to.clone()];
+    const id = (i, k) => i * nz + k, G = new Float32Array(nx * nz).fill(Infinity), prev = new Int32Array(nx * nz).fill(-1), done = new Uint8Array(nx * nz);
+    const hf = (i, k) => { const dx = Math.abs(i - g[0]), dz = Math.abs(k - g[1]); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
+    const open = [[hf(...s), id(...s)]]; G[id(...s)] = 0;
+    while (open.length) {
+      let bi = 0; for (let q = 1; q < open.length; q++) if (open[q][0] < open[bi][0]) bi = q;
+      const [, c] = open.splice(bi, 1)[0]; if (done[c]) continue; done[c] = 1;
+      const ci = Math.floor(c / nz), ck = c % nz; if (ci === g[0] && ck === g[1]) break;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        if (!a && !b) continue; const i = ci + a, k = ck + b; if (!ok(i, k) || (a && b && (!ok(ci + a, ck) || !ok(ci, ck + b)))) continue;
+        const ng = G[c] + (a && b ? 1.414 : 1), j = id(i, k);
+        if (ng < G[j]) { G[j] = ng; prev[j] = c; open.push([ng + hf(i, k), j]); }
+      }
+    }
+    if (!done[id(...g)]) return [from.clone(), to.clone()];
+    const cells = []; for (let c = id(...g); c >= 0; c = prev[c]) cells.unshift(c);
+    const pt = (c) => V(x0 + (Math.floor(c / nz) + 0.5) * C, to.y, z0 + (c % nz + 0.5) * C);
+    const clear = (a, b) => { const d = a.distanceTo(b), n = Math.ceil(d / (C / 2)); for (let q = 0; q <= n; q++) { const p = a.clone().lerp(b, q / n), [i, k] = cell(p); if (!ok(i, k)) return false; } return true; };
+    const raw = cells.map(pt), out = [from.clone().setY(to.y)];
+    let a = raw[0]; out.push(a);
+    for (let q = 1; q < raw.length; ) {                                    // pull the route straight where the way is clear
+      let far = q; while (far + 1 < raw.length && clear(a, raw[far + 1])) far++;
+      a = raw[far]; out.push(a); q = far + 1;
+    }
+    if (out.length > 1 && out[out.length - 1].distanceTo(to) < 0.06) out.pop();   // ends exactly on the spot asked for
+    out.push(to.clone());
+    return out.filter((p, q) => q === 0 || p.distanceTo(out[q - 1]) > 0.04);
+  }
+  santaGo(to, speed = 0.6) {
+    const S = this.santa; this.santaWalking = true;
+    let pts; try { pts = this.santaRoute(S.object.position, to); } catch (e) { console.warn('santaRoute', e); pts = [S.object.position.clone(), to.clone()]; }
+    return (S.walkPath ? S.walkPath(pts, { speed }) : S.walkTo(to, { speed }));
   }
   stageSay(key, secs = 6) { const t = STAGE_LINES[key]; if (t) this.santaSay(t, secs); }
   santaWalk(to, opts = {}) {
-    this.santaWalking = true;
-    return this.santa.walkTo(to, { speed: 0.6, ...opts }).then(() => { this.santaWalking = false; return this.santa.turnTo(this.headPos(), 0.6); });
+    return this.santaGo(to, opts.speed || 0.6).then(() => { this.santaWalking = false; return this.santa.turnTo(this.headPos(), 0.6); });
   }
   toGive() {
     this.s.step = 'give'; this.given = 0;
@@ -2603,7 +2736,7 @@ export class Flow {
     this.later(1.6, () => {
       S.wave(false);
       this.santaWalking = true;
-      S.walkTo(P.via[1], { speed: 0.6 }).then(() => {
+      this.santaGo(P.via[1]).then(() => {
         this.creak();
         const d = this.door;
         if (d) { const q0 = this.doorQ0, q1 = q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), this.doorOpen));
