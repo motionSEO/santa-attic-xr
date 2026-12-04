@@ -31,7 +31,9 @@ const LOCAL_POS = new THREE.Vector3(0, -0.4, 0.1);
 
 // 연필 끝 ↔ 종이: 닿음/떨어짐 거리(히스테리시스), 종이 뒤로 넘어가도 되는 깊이, 고리를 보여 주는 거리
 // 연필 끝이 종이 면에 실제로 닿아야(0mm) 써지고, 1cm 떨어지면 멈춘다
-const DOWN = 0.0, UP = 0.01, BEHIND = 0.035, HOVER = 0.05;
+// v2: friendlier contact for first-timers (like a real nib): it starts writing 4 mm before the surface (hand tracking jitters
+// and there is no paper to feel), keeps writing until lifted 1.8 cm, and a lift must last 90 ms so jitter doesn't break strokes
+const DOWN = 0.004, UP = 0.018, BEHIND = 0.035, HOVER = 0.05, LIFT_HOLD = 0.09;
 // 잡기 = 꼬집기(엄지 끝 ↔ 검지 끝) 또는 손 전체로 쥐기(손가락 굽힘). 켜짐/꺼짐 기준을 달리 둬서 깜빡이지 않게
 // (퀘스트에서는 힘을 뺀 손도 손가락이 살짝 굽어 있어서 쥐기 기준을 높게 — 낮으면 손을 펴도 계속 쥔 걸로 읽혀 놓아지지 않았다)
 const PINCH_ON = 0.025, PINCH_OFF = 0.038, CURL_ON = 0.72, CURL_OFF = 0.55, GRAB_REACH = 0.09;
@@ -779,9 +781,11 @@ export class HandLetter {
       _l.copy(this.tip).applyMatrix4(_inv);           // 종이 좌표: x,y = 면 위, z = 면에서 떨어진 거리(내 쪽 +)
       const inside = Math.abs(_l.x) < W / 2 - 0.016 && Math.abs(_l.y) < H / 2 - 0.016;   // 들쭉날쭉한 가장자리 안쪽만
       // 종이 면에 닿거나 넘어가면(얼마나 깊든) 써지고, 1cm 떼면 멈춘다
-      if (!inside) pen.down = false;
-      else if (!pen.down && _l.z < DOWN) pen.down = true;
-      else if (pen.down && _l.z > UP) pen.down = false;
+      pen.zf = pen.zf == null ? _l.z : pen.zf + (_l.z - pen.zf) * Math.min(1, dt * 25);   // smoothed distance (tracking jitter)
+      if (!inside) { pen.down = false; pen.upT = 0; }
+      else if (!pen.down && pen.zf < DOWN) { pen.down = true; pen.upT = 0; }
+      else if (pen.down && pen.zf > UP) { pen.upT = (pen.upT || 0) + dt; if (pen.upT > LIFT_HOLD) pen.down = false; }
+      else pen.upT = 0;
 
       // 연필 끝이 종이를 뚫고 들어가면 보이는 연필은 종이 면에 멈춰 선다 (아이패드처럼 단단한 면 느낌)
       if (_l.z < 0 && inside) {
@@ -800,9 +804,9 @@ export class HandLetter {
         const px = (_l.x / W + 0.5) * IW, py = (0.5 - _l.y / H) * IH;   // 잉크 캔버스 좌표
         const g = this.ictx;
         const dist0 = pen.last ? Math.hypot(px - pen.last.x, py - pen.last.y) : 0;
-        const pressure = THREE.MathUtils.clamp(-_l.z / 0.015, 0, 1);              // 깊이 누를수록 굵게
-        const speedK = THREE.MathUtils.clamp(1.3 - dist0 / Math.max(dt, 1e-3) / 900, 0.6, 1.3);   // 빨리 그으면 가늘게
-        const target = (2.5 + 9 * pressure) * speedK * S * PXM;
+        const pressure = THREE.MathUtils.clamp((DOWN - pen.zf) / 0.016, 0, 1);   // 깊이 누를수록 굵게 (닿기만 해도 잘 보이는 굵기부터)
+        const speedK = THREE.MathUtils.clamp(1.3 - dist0 / Math.max(dt, 1e-3) / 900, 0.7, 1.3);   // 빨리 그으면 가늘게
+        const target = (4 + 8 * pressure) * speedK * S * PXM;
         pen.w = pen.last && pen.w ? pen.w + (target - pen.w) * 0.35 : target;
         const w = pen.w;
         g.lineWidth = w * IK;
