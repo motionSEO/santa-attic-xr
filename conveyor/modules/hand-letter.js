@@ -90,6 +90,71 @@ const _hp = new THREE.Vector3(), _hq = new THREE.Quaternion(), _hs = new THREE.V
 const _tr = new THREE.Vector3(), _wb = new THREE.Vector3(), _pn = new THREE.Vector3(), _ld = new THREE.Vector3(), _pd = new THREE.Vector3();
 
 // One Euro 필터 — 손 추적 떨림 제거 (Casiez et al. 2012)
+// ── 펜촉이 종이를 긁는 소리 (소리 파일 없이 Web Audio 로 합성) ──
+//   펜 끝이 편지지에 닿아 있는 동안만 난다. 빨리 그을수록 크고 밝게, 떼면 곧바로 사라진다.
+//   종이 결(섬유)에 걸리는 사각사각한 알갱이 소리를 2초짜리 고리 버퍼로 만들어 계속 돌리고,
+//   속도에 따라 음량·밝기·재생 속도만 바꾼다. 펜 끝 위치에서 3D 로 들림 (window.Audio3D 가 있으면 같은 리스너).
+class PaperScratch {
+  constructor() { this.ctx = null; this.src = null; this.idle = 0; this.speed = 0; }
+  ac() {
+    if (!this.ctx) {
+      try { this.ctx = window.Audio3D?.ctx ?? new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; }
+    }
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    return this.ctx;
+  }
+  buffer(c) {
+    if (this.buf) return this.buf;
+    const n = Math.ceil(c.sampleRate * 2), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0);
+    let env = 0, tgt = 0.4, hold = 0, prev = 0;
+    for (let i = 0; i < n; i++) {
+      if (--hold <= 0) { tgt = 0.25 + Math.random() * 0.75; hold = (c.sampleRate * (0.004 + Math.random() * 0.02)) | 0; }   // 종이 결: 몇 ms 마다 마찰이 바뀜
+      env += (tgt - env) * 0.004;
+      let v = (Math.random() * 2 - 1) * env;
+      if (Math.random() < 0.0009) v += (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.6);   // 섬유에 걸리는 작은 '틱'
+      d[i] = v - prev * 0.35; prev = v;                                          // 살짝 고역 강조 → 사각사각
+    }
+    const fade = (c.sampleRate * 0.03) | 0;                                      // 이음매 없이 돌도록 끝과 처음을 겹침
+    for (let i = 0; i < fade; i++) { const k = i / fade; d[n - fade + i] = d[n - fade + i] * (1 - k) + d[i] * k; }
+    return (this.buf = b);
+  }
+  start(c) {
+    const s = c.createBufferSource(); s.buffer = this.buffer(c); s.loop = true;
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 700; hp.Q.value = 0.7;
+    const bp = c.createBiquadFilter(); bp.type = 'peaking'; bp.frequency.value = 3200; bp.Q.value = 0.9; bp.gain.value = 6;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5000; lp.Q.value = 0.5;
+    const g = c.createGain(); g.gain.value = 0;
+    s.connect(hp); hp.connect(bp); bp.connect(lp); lp.connect(g);
+    let pn = null;
+    if (window.Audio3D?.panner && window.Audio3D.ctx === c) { pn = window.Audio3D.panner(0.4, 1.2); g.connect(pn); pn.connect(c.destination); }
+    else g.connect(c.destination);
+    s.start(0, Math.random() * 1.5);
+    Object.assign(this, { src: s, bp, lp, g, pn, idle: 0 });
+  }
+  stop() {
+    try { this.src.stop(); } catch (e) {}
+    for (const n of [this.src, this.bp, this.lp, this.g, this.pn]) n?.disconnect();
+    this.src = null;
+  }
+  /** 매 프레임: down = 펜 끝이 종이에 닿아 있음, speed = 종이 위 펜 끝 속도(m/s), at = 펜 끝 월드 위치 */
+  update(dt, down, speed, at) {
+    if (!down && !this.src) return;
+    const c = this.ac(); if (!c) return;
+    if (!this.src) { if (c.state !== 'running') return; this.start(c); }
+    this.speed += ((down ? speed : 0) - this.speed) * Math.min(1, dt * 18);
+    const k = Math.min(1, this.speed / 0.35);                                    // 0.35 m/s 쯤이면 최대
+    const vol = down ? 0.05 + 0.5 * Math.sqrt(k) : 0;                            // 닿아만 있어도 아주 작게 사각
+    const t = c.currentTime;
+    this.g.gain.setTargetAtTime(vol, t, down ? 0.02 : 0.03);
+    this.bp.frequency.setTargetAtTime(2200 + 3000 * k, t, 0.05);
+    this.lp.frequency.setTargetAtTime(3800 + 4500 * k, t, 0.05);
+    this.src.playbackRate.setTargetAtTime(0.8 + 0.5 * k, t, 0.05);
+    if (this.pn && at) window.Audio3D.setPos(this.pn, at);
+    this.idle = down ? 0 : this.idle + dt;
+    if (this.idle > 0.5) this.stop();                                            // 떼고 잠시 뒤 노드 정리 (퀘스트 CPU 아끼기)
+  }
+}
+
 class OneEuro {
   constructor(minCutoff = 1.0, beta = 6.0, dCutoff = 1.0) {
     Object.assign(this, { minCutoff, beta, dCutoff });
@@ -132,6 +197,8 @@ export class HandLetter {
     this.onStroke = null;      // (speed) => void   쓰는 중 (소리)
     this.inked = false;
     this.pen = { down: false, last: null };
+    this.scratch = new PaperScratch();   // 펜이 종이에 닿아 있는 동안 나는 종이 긁는 소리
+    this._prevTip = null;
     this.held = -1;            // 연필을 쥔 손 (0/1), 없으면 -1
     this.grab = [0, 1].map(() => ({ pinch: false, fist: false, on: false, onset: false, off: 0 }));
     this.tipFilter = new OneEuro();
@@ -544,6 +611,7 @@ export class HandLetter {
   /** 모두 지우고 정리 (장면에서 뺄 때) */
   dispose() {
     for (const o of [this.group, this.pencil, this.stand, this.shadow]) o.removeFromParent();
+    if (this.scratch.src) this.scratch.stop();
     this.disposeSeal();
     this.tex.dispose(); this.inkTex.dispose();
   }
@@ -685,6 +753,7 @@ export class HandLetter {
    *        두 손의 엄지 끝·검지 끝·검지 첫 마디 (월드). 손 추적이 아니면 null
    */
   update(dt, hands) {
+    if (this.state !== 'writing' && this.state !== 'showing') { this.pen.down = false; this.scratch.update(dt, false, 0, null); }
     if (this.state === 'hidden') return;
     if (this.state === 'sending') return this.updateSend(dt);
     if (this.state === 'sent') {
@@ -764,6 +833,15 @@ export class HandLetter {
     } else {
       pen.down = false; pen.last = null; pen.lastMid = null;
       this.cursor.visible = false;
+    }
+
+    // ── 종이 긁는 소리: 펜 끝이 종이에 닿아 있는 동안만 (속도에 따라 크기·밝기) ──
+    {
+      _l.copy(this.tip).applyMatrix4(_inv.copy(this.paper.matrixWorld).invert());
+      let v = 0;
+      if (pen.down && this._prevTip) v = Math.hypot(_l.x - this._prevTip.x, _l.y - this._prevTip.y) / Math.max(dt, 1e-3);
+      this._prevTip = pen.down ? { x: _l.x, y: _l.y } : null;
+      this.scratch.update(dt, pen.down, Math.min(v, 2), this.tip);
     }
 
     // ── 물감 통: 펜 끝을 담그면 그 색으로 ──
