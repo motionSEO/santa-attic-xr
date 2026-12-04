@@ -1527,6 +1527,17 @@ export class Flow {
       geo.setAttribute('uv', new THREE.BufferAttribute(out, 2));
     }
     for (const tx of texs) { tx.repeat.set(1, 1); tx.offset.set(0, 0); tx.rotation = 0; tx.updateMatrix(); }
+    // (4) the front cover's feathers / buckle / beads are real geometry: a ~6 mm height field on top of the 7 mm board,
+    //     painted from straight above. Seen from a low angle (sitting / crouching at the desk in VR) its steep walls
+    //     stretch the painted pixels into jagged "mountains". Squash the relief to 30 % of its height: from above it
+    //     looks the same (the normal map still carries the detail), from the side it stays a clean cover.
+    rb.object.traverse(m => {
+      if (!m.isMesh || m.name !== 'Book_FrontCover' || m.geometry.userData.reliefFlat) return;
+      const g = m.geometry, P = g.attributes.position; g.computeBoundingBox();
+      const top = g.boundingBox.min.y + 0.007;                // board top (the cover board is 7 mm thick)
+      for (let i = 0; i < P.count; i++) { const y = P.getY(i); if (y > top) P.setY(i, top + (y - top) * 0.3); }
+      P.needsUpdate = true; g.computeBoundingBox(); g.computeBoundingSphere(); g.userData.reliefFlat = true;
+    });
     // (3) the cover / spine textures came as odd sizes (2850 x 1966 colour, 1425 x 983 normal + roughness). Resample them to
     //     power-of-two squares so the headset builds a clean mip chain, and filter all of them anisotropically: the book
     //     lies tilted on the desk and is seen at a slant, where the bumpy normal map shimmered and broke up without it.
