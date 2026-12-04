@@ -173,3 +173,54 @@ export function grabSound(id, kind) {
   return kind || ING_SND[id] || null;
 }
 window.Foley = Foley;
+
+// v2: the pestle stirring round the stone mortar (XR stir / PC Space): a continuous gritty stone-on-stone grind with a sandy
+// powder hiss on top, louder and brighter the faster the tip goes round. update() every frame; nodes are freed when idle.
+export class MortarStir {
+  constructor() { this.src = null; this.idle = 0; this.speed = 0; this.kick = 0; }
+  buffer(c) {
+    if (this.buf) return this.buf;
+    const n = Math.ceil(c.sampleRate * 2), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0);
+    let env = 0.5, tgt = 0.5, hold = 0, lp = 0;
+    for (let i = 0; i < n; i++) {
+      if (--hold <= 0) { tgt = 0.2 + Math.random() * 0.8; hold = (c.sampleRate * (0.008 + Math.random() * 0.04)) | 0; }   // grains catching
+      env += (tgt - env) * 0.002;
+      lp += ((Math.random() * 2 - 1) - lp) * 0.25;                       // darker noise: stone, not paper
+      let v = lp * env * 1.6;
+      if (Math.random() < 0.0015) v += (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5);   // a crystal crunching
+      d[i] = v;
+    }
+    const fade = (c.sampleRate * 0.03) | 0;
+    for (let i = 0; i < fade; i++) { const k = i / fade; d[n - fade + i] = d[n - fade + i] * (1 - k) + d[i] * k; }
+    return (this.buf = b);
+  }
+  start(c) {
+    const s = c.createBufferSource(); s.buffer = this.buffer(c); s.loop = true;
+    const bp = filt(c, 'bandpass', 900, 0.9), hs = filt(c, 'highshelf', 2500, 0.7); hs.gain.value = 4;
+    const g = c.createGain(); g.gain.value = 0;
+    s.connect(bp); bp.connect(hs); hs.connect(g);
+    let pn = null;
+    if (window.Audio3D?.panner && window.Audio3D.ctx === c) { pn = window.Audio3D.panner(0.5, 1.4); g.connect(pn); pn.connect(c.destination); }
+    else g.connect(c.destination);
+    s.start(0, Math.random() * 1.5);
+    Object.assign(this, { src: s, bp, hs, g, pn, idle: 0 });
+  }
+  stop() { try { this.src.stop(); } catch (e) {} for (const n of [this.src, this.bp, this.hs, this.g, this.pn]) n?.disconnect(); this.src = null; }
+  /** PC: one Space press = a short stir */
+  pulse(secs = 0.6) { this.kick = Math.max(this.kick, secs); }
+  /** active = the pestle is in the bowl, speed = tip speed round the bowl (m/s), at = world position */
+  update(dt, active, speed, at) {
+    if (this.kick > 0) { this.kick -= dt; active = true; speed = Math.max(speed, 0.25); }
+    if (!active && !this.src) return;
+    let c; try { c = ac(); } catch (e) { return; }
+    if (!this.src) { if (c.state !== 'running') return; this.start(c); }
+    this.speed += ((active ? speed : 0) - this.speed) * Math.min(1, dt * 10);
+    const k = Math.min(1, this.speed / 0.3), t = c.currentTime;
+    this.g.gain.setTargetAtTime(active ? 0.04 + 0.4 * Math.sqrt(k) : 0, t, 0.04);
+    this.bp.frequency.setTargetAtTime(600 + 900 * k, t, 0.06);
+    this.src.playbackRate.setTargetAtTime(0.7 + 0.6 * k, t, 0.06);
+    if (this.pn && at) window.Audio3D.setPos(this.pn, at);
+    this.idle = active ? 0 : this.idle + dt;
+    if (this.idle > 0.6) this.stop();
+  }
+}

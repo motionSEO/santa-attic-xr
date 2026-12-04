@@ -22,7 +22,7 @@ import { createHandLetter } from './hand-letter.js';
 // the three work tables pass in front of the player like on a conveyor belt (making -> wrapping -> basin)
 import { createConveyor, LANE } from './conveyor.js';
 // sounds of handling things: glass + liquid for bottles, rustling for herbs, wooden knocks / snaps for twigs, squelch for fruit
-import { Foley, grabSound } from './foley.js';
+import { Foley, grabSound, MortarStir } from './foley.js';
 // LUSH bath bomb models (LUSH_BathBombs_module): the real bath bomb that comes out of the mold
 import { createBathBombs } from './bathbombs/BathBombs.js';
 // the paper roll rack from PaperRollRack_Share (web/src/wrapping-paper.js, used as it came): pull a roll, the paper comes off it
@@ -487,6 +487,7 @@ export class Flow {
     if (this.garden) { const h = this.garden.onHarvest; this.garden.onHarvest = (...a) => { h?.(...a); Foley.pluck(a[2]?.mesh ? wp(a[2].mesh) : null); }; }   // plucking leaves / petals (푝푝)           // no plain text notices ("…넣기 완료" etc.); only the red wrong-ingredient card is kept
     this.group = new THREE.Group(); this.group.name = 'Flow'; this.scene.add(this.group);
     this.fx = new GpuParticles(this.scene);
+    this.stirSnd = new MortarStir();   // v2: continuous grinding sound while the pestle goes round the mortar
     this.tweens = []; this.timers = []; this.follows = []; this.floaters = []; this.markers = [];
     this.panels = []; this.grabs = []; this.zones = {};
     this.mouseObj = null; this.mouseDepth = 0.42; this.tiltKey = false; this.tiltAmt = 0;
@@ -1260,6 +1261,7 @@ export class Flow {
   // the pestle (the mortar once it is in hand), the mold
   guideTarget() {
     const n = this.guideName, next = this.nextNeeded();
+    if (n === 'pour' && this.s.step === 'pour') return this.mold;
     if (n === 'pour') { const held = Object.values(this.bottles).find(b => this.held(b)); return held ? this.mortar : (ING[next]?.location === 'shelf' ? this.bottles[next] : null); }
     if (n === 'grab') { const d = this.drawers.find(d => d.id === next); return d ? (d.ds?.parts?.find(p => /^Drawer_Knob/.test(p.o.name))?.o || d.tag) : null; }
     if (n === 'pound') return this.held(this.pestle) ? this.mortar : this.pestle;
@@ -1896,6 +1898,7 @@ export class Flow {
   pound() {
     if (this.s.step !== 'pound') return this.toast('재료를 다 넣은 뒤에 저어요');
     this.s.pounds++; this.sfx('pound'); Foley.grind(this.zonePoint(this.zones.mortar));
+    if (this.mouseObj === this.pestle || this.pestle.userData.holder === 'mouse') this.stirSnd.pulse(0.7);
     const c = this.zonePoint(this.zones.mortar);
     this.fx.emit(c, { color: this.s.recipe.powder, count: 18, speed: 0.3, gravity: 0.8, life: 0.6, dir: V(0, 1, 0), kind: 'dust' });
     this.toast(`휘익! ${this.s.pounds} / ${POUNDS}`);
@@ -1925,6 +1928,7 @@ export class Flow {
   }
   moldFilled() {
     this.s.step = 'press';
+    this.showPourPath(false); this.setGuide(null);
     this.forceRelease(this.mortar); this.setGrabEnabled(this.mortar, false); this.goHome(this.mortar);
     this.contents.visible = false;
     this.fill = new THREE.Mesh(new THREE.CircleGeometry(0.068, 28).rotateX(-Math.PI / 2), mat(this.s.recipe.powder, { roughness: 1 }));
@@ -2875,6 +2879,38 @@ export class Flow {
     if (o.userData.onBoard) { o.userData.onBoard = false; if (this.board.userData.item === o) this.board.userData.item = null; }
     const d = this.drawers.find(x => x.item === o); if (d) this.unfloat(o);
     o.userData.inDrawer = null;                                              // taken out of its drawer
+    // v2: the full mortar in hand: show where it goes (ring + arrow on the mold, the pour-tilt hand guide, a dotted path)
+    if (o === this.mortar && this.s.step === 'pour') {
+      this.setMarkers([this.mold]); this.setGuide('pour'); this.showPourPath(true);
+      this.setHint('06 틀에 붓기', '반짝이는 길을 따라 절구를 틀 위로 가져가서, 손목을 돌려 기울이면 가루가 부어져요.');
+    }
+  }
+  // v2: a dotted, softly glowing arc from the mortar in hand to the mold while it is carried (pour step)
+  showPourPath(on) {
+    if (!on) { if (this.pourPath) this.pourPath.visible = false; return; }
+    if (!this.pourPath) {
+      const N = 14, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+      const m = new THREE.PointsMaterial({ color: 0xffe9a8, size: 0.012, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, map: this.dotTex ||= (() => {
+        const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'), gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+        gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,240,190,0.8)'); gr.addColorStop(1, 'rgba(255,220,140,0)'); x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })() });
+      this.pourPath = new THREE.Points(g, m); this.pourPath.frustumCulled = false; this.pourPath.renderOrder = 6; this.pourPath.raycast = () => {};
+      this.scene.add(this.pourPath);
+    }
+    this.pourPath.visible = true;
+  }
+  updatePourPath(t) {
+    const P = this.pourPath; if (!P?.visible) return;
+    if (this.s.step !== 'pour' || !this.held(this.mortar)) { P.visible = false; return; }
+    const a = wp(this.mortar, V(0, 0.08, 0)), b = this.zonePoint(this.zones.mold).add(V(0, 0.12, 0)), pos = P.geometry.attributes.position, N = pos.count;
+    const lift = Math.min(0.12, a.distanceTo(b) * 0.35);
+    for (let i = 0; i < N; i++) {
+      const k = ((i + (t * 1.5) % 1) / N);                                   // the dots creep toward the mold
+      const p = a.clone().lerp(b, k); p.y += Math.sin(Math.PI * k) * lift;
+      pos.setXYZ(i, p.x, p.y, p.z);
+    }
+    pos.needsUpdate = true;
+    P.material.opacity = 0.5 + 0.35 * Math.sin(t * 4);
   }
   // the sound of picking it up: glass + liquid, rustle, wood, fruit, stone, metal
   grabSound(o) {
@@ -2920,6 +2956,7 @@ export class Flow {
     if (o === this.recvBomb && st === 'observe') { if (this.over(o, this.zones.basin)) return this.dropInBasin(o); this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.recvBox && (st === 'basin' || st === 'toBasin')) { this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.lid && st === 'open') return this.openLid();
+    if (o === this.mortar && st === 'pour') { this.showPourPath(false); this.setGuide(null); this.setMarkers([this.mortar]); }
     return this.homeOrFloat(o);
   }
   homeOrFloat(o) {      // let go somewhere else: it drops onto the desk / shelf right below (only the floor sends it back)
@@ -3092,6 +3129,7 @@ export class Flow {
       m.obj.visible = true; m.obj.position.copy(wp(m.target)).add(m.rel); m.obj.update(dt, this.camera);
     }
     this.updateGuide(dt);
+    this.updatePourPath(t);
     if (this.rb) {
       this.rb.update(dt); this.syncBookQuests();
       const closed = this.rb.snapshot.state === 'closed';                    // shut book: the inner pages are not drawn (they broke through the cover)
@@ -3130,6 +3168,7 @@ export class Flow {
     this.continuous(dt);
     if (this.renderer.xr.isPresenting) { this.updateTouch(dt); this.basinPlay(dt); }
     this.updateNotice(dt);
+    const sv = this._stir || [false, 0, null]; this._stir = null; this.stirSnd.update(dt, ...sv);
     this.fx.update();
   }
   continuous(dt) {
@@ -3167,12 +3206,13 @@ export class Flow {
       const u = this.pestle.userData, tip = wp(this.pestle), c = this.zonePoint(this.zones.mortar);
       const dx = tip.x - c.x, dz = tip.z - c.z, r = Math.hypot(dx, dz);
       const inBowl = r < 0.085 && tip.y < c.y + 0.03;
+      const stirV = u.stirTip ? tip.distanceTo(u.stirTip) / Math.max(dt, 1e-3) : 0; u.stirTip = tip.clone();
+      this._stir = [inBowl && r > 0.008, stirV, c];
       if (inBowl && r > 0.008) {
         const a = Math.atan2(dz, dx);
         if (u.stirLast != null) { let d = a - u.stirLast; d = Math.atan2(Math.sin(d), Math.cos(d));
           if (Math.sign(d) !== Math.sign(u.stirA || 0) && Math.abs(u.stirA || 0) < Math.PI * 0.5) u.stirA = 0;   // changed direction early: start the turn again
           u.stirA = (u.stirA || 0) + d;
-          if (Math.abs(d) > 0.02 && Math.random() < 0.15) Foley.sand(c);
           if (Math.abs(u.stirA) >= Math.PI * 2) { u.stirA = 0; this.pound(); } }
         u.stirLast = a;
       } else u.stirLast = null;
