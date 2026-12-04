@@ -140,6 +140,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
+// GPU (GLSL) effects: snow, embers, flame tongues — the same clock as the flow's particles / basin water
+import { snowPoints, emberPoints, flameShader, tickShaderFX } from './modules/shaderfx.js';
 
 const showErr = (m) => { const e = document.getElementById('err'); e.style.display='block'; e.textContent += m + '\n'; };
 window.addEventListener('error', e => showErr('⚠ ' + e.message));
@@ -703,7 +705,7 @@ function onRoom(gltf) {
   const flameGeo = new THREE.LatheGeometry(prof, 10);
   const layers = [[0xff3d10, 1.0], [0xff9a1e, 0.72], [0xffe27a, 0.42]].map(([c, k]) => {
     const col = new THREE.Color(c).multiplyScalar(0.85);      // <1: values above 1 get washed to pale pink by the tone mapper
-    return { k, mat: new THREE.MeshBasicMaterial({ color: col, toneMapped: false }) };
+    return { k, mat: flameShader(new THREE.MeshBasicMaterial({ color: col, toneMapped: false }), k * 3) };   // GLSL: licking tips, hot root, flicker
   });
   const flame = new THREE.Group(); flame.position.copy(fp); flame.scale.setScalar(fireScale); scene.add(flame);
   fireFx.setLevel = (k) => { fireLevel.k = k; flame.scale.setScalar(fireScale * Math.max(0.05, k)); flame.visible = k > 0.02; embers.visible = k > 0.3; };   // the flow lights the fire
@@ -713,23 +715,14 @@ function onRoom(gltf) {
     for (const L of layers) { const m = new THREE.Mesh(flameGeo, L.mat); m.scale.set(w * L.k, 0.3 * h * L.k, w * L.k); t.add(m); }
     flame.add(t);
   }
-  const N = 14, ePos = new Float32Array(N * 3), eSeed = Array.from({ length: N }, () => Math.random());
-  const eGeo = new THREE.BufferGeometry(); eGeo.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
-  const embers = new THREE.Points(eGeo, new THREE.PointsMaterial({ color: new THREE.Color(0xffb040).multiplyScalar(1.6), size: 0.012, toneMapped: false, transparent: true, depthWrite: false }));
-  embers.frustumCulled = false; scene.add(embers);
+  // embers: rise, sway, cool from yellow to red and fade, all in the shader (modules/shaderfx.js)
+  const embers = emberPoints(fp, 22); scene.add(embers);
   fireFx.tick = (t) => {
     flame.children.forEach((g, i) => {
       const u = g.userData, n = Math.sin(t*9 + u.ph) * .5 + Math.sin(t*17.3 + u.ph*2) * .5;
       g.scale.set(1 + n*.08, 1 + n*.22, 1 + n*.08);
       g.rotation.z = Math.sin(t*3 + u.ph) * .12; g.rotation.x = Math.cos(t*2.6 + u.ph) * .12;
     });
-    for (let i = 0; i < N; i++) {
-      const k = (t * 0.35 + eSeed[i]) % 1;
-      ePos[i*3]   = fp.x + (eSeed[i] - .5) * .2 + Math.sin(t*2 + i) * .03 * k;
-      ePos[i*3+1] = fp.y + 0.05 + k * 0.7;
-      ePos[i*3+2] = fp.z + (((eSeed[i] * 7) % 1) - .5) * .2;
-    }
-    eGeo.attributes.position.needsUpdate = true;
   };
 
   // hanging plants sway: world-space vertex offset, strongest at the free end below the anchor
@@ -809,19 +802,11 @@ function onRoom(gltf) {
     const P = new Float32Array(N * 3), S = new Float32Array(N);
     for (let i = 0; i < N; i++) { P[i*3] = X[0] + Math.random() * (X[1]-X[0]); P[i*3+1] = Y[0] + Math.random() * (Y[1]-Y[0]);
       P[i*3+2] = Z[0] + Math.random() * (Z[1]-Z[0]); S[i] = v * (0.6 + Math.random() * 0.8); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3));
-    const pts = new THREE.Points(g, new THREE.PointsMaterial({ map: dotTex, color: 0x9fb0d8, size, transparent: true, depthWrite: false, opacity: op }));
-    pts.frustumCulled = false; scene.add(pts); return { N, P, S, g, Y };
+    // falling, wrapping and swaying all happen in the vertex shader (modules/shaderfx.js): no per-frame CPU loop / upload
+    const pts = snowPoints(P, S, Y, { color: 0x9fb0d8, size, opacity: op });
+    scene.add(pts); return pts;
   });
-  fireFx.snow = (t, dt) => {
-    for (const L of snowLayers) {
-      for (let i = 0; i < L.N; i++) {
-        let y = L.P[i*3+1] - L.S[i] * dt; if (y < L.Y[0]) y = L.Y[1];
-        L.P[i*3+1] = y; L.P[i*3] += Math.sin(t * 0.8 + i) * 0.12 * dt;
-      }
-      L.g.attributes.position.needsUpdate = true;
-    }
-  };
+  fireFx.snow = () => {};
 
   // mist: light exponential fog (far trees melt into the horizon colour; the room is barely touched)
   // + a few big soft sprites drifting low outside the window
@@ -1270,6 +1255,7 @@ renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min((now - _last) / 1000, 0.1); _last = now;
   if (renderer.xr.isPresenting) vrStep(dt); else moveStep(dt);
   garden?.update(dt); turntable?.update(dt); drawerSet?.update(dt);
+  tickShaderFX(now / 1000);
   try { flow?.update(dt, now / 1000); } catch (e) { console.error(e); }
   if (fireFx.light) {
     const t = now / 1000;
