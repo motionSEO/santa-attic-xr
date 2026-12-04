@@ -2376,6 +2376,9 @@ export class Flow {
   // PC: hold the left button and drag on the paper.
   toLetter() {
     this.s.step = 'letter';
+    // v2: Nicolas comes over to the handing-over spot now, while the letter is written, and then stays put (no walking around
+    // while you hold the gift and the letter, nor after he hands you the other Santa's gift)
+    if (this.santa && !this.santaWalking) this.later(1.5, () => { if (!this.santaWalking) this.santaWalk(L.santaGive); });
     // the gift moves out of the way, to the table's left end (the letter takes the middle of the table)
     const gp = V(L.letterGift.x, wp(this.gift).y, L.letterGift.z); this.tweenTo(this.gift, gp, null, 0.8, () => this.restBelow(this.gift));
     this.ensureHandLetter();
@@ -2618,6 +2621,7 @@ export class Flow {
     return (S.walkPath ? S.walkPath(pts, { speed }) : S.walkTo(to, { speed }));
   }
   stageSay(key, secs = 6) { const t = STAGE_LINES[key]; if (t) this.santaSay(t, secs); }
+  waitSanta() { return new Promise(res => { const tick = () => this.santaWalking ? this.later(0.1, tick) : res(); tick(); }); }
   santaWalk(to, opts = {}) {
     return this.santaGo(to, opts.speed || 0.6).then(() => { this.santaWalking = false; return this.santa.turnTo(this.headPos(), 0.6); });
   }
@@ -2634,7 +2638,10 @@ export class Flow {
       this.setHint('10 니콜라스에게 전달', '선물과 편지를 하나씩 잡아 니콜라스가 내민 손 위에서 놓아주세요. (PC: 클릭한 채 니콜라스의 손 위로 끌어가 놓기)');
       this.setMarkers([this.gift, this.env, { obj: this.santa.anchors.hands, off: V(0, 0, 0) }]);
     };
-    if (this.santa) this.santaWalk(L.santaGive).then(ready); else ready();
+    const near = this.santa && Math.hypot(this.santa.object.position.x - L.santaGive.x, this.santa.object.position.z - L.santaGive.z) < 0.15;
+    if (this.santa && !near) (this.santaWalking ? this.waitSanta() : Promise.resolve()).then(() => Math.hypot(this.santa.object.position.x - L.santaGive.x, this.santa.object.position.z - L.santaGive.z) < 0.15 ? this.santa.turnTo(this.headPos(), 0.4) : this.santaWalk(L.santaGive)).then(ready);
+    else if (this.santa) this.santa.turnTo(this.headPos(), 0.4).then(ready);
+    else ready();
   }
   giveToSanta(o) {
     this.forceRelease(o); this.ungrab(o); this.unfloat(o); this.sfx('click');
@@ -2650,7 +2657,7 @@ export class Flow {
     });
     this.given++;
     if (this.given === 1) this.toast('하나 더! 남은 것도 니콜라스에게 건네주세요.');
-    if (this.given >= 2) { this.s.step = 'given'; this.setMarkers([]); this.later(1.6, () => this.receive()); }
+    if (this.given >= 2) { this.s.step = 'given'; this.setMarkers([]); this.later(1.1, () => this.receive()); }
   }
 
   // ================================================================ 11 Nicolas takes another Santa's gift out of his back pocket
@@ -2685,7 +2692,7 @@ export class Flow {
     this.setMarkers([]);
     this.tweenTo(box, L.hold.clone(), new THREE.Quaternion(), 0.8, () => this.float(box, L.hold));
     this.santa?.pose(null);
-    if (this.santa) this.later(0.6, () => this.santaWalk(L.santa));        // back to his place across the desk
+    // v2: Nicolas stays where he handed it over (he used to walk back across the desk here)
     this.setHint('수반 테이블', '포장 테이블이 넘어가고, 수반이 있는 테이블이 들어와요.');
     const rest = this.group.children.filter(o => o !== box && o !== this.hint?.mesh && (() => { const p = wp(o); return p.x > LANE.x0 - 0.1 && p.x < LANE.x1 + 0.05 && p.y > 0.8 && p.y < 1.3 && Math.abs(p.z - LANE.stopZ) < 0.9; })());
     this.later(1.2, () => {
