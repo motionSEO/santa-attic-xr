@@ -325,7 +325,11 @@ startBtn.addEventListener('click', () => {
   if (vrOK && vb && !renderer.xr.isPresenting) { vb.click(); return; }   // same click = the user gesture the headset needs
   window.__flow.begin();
 });
-const startReady = setInterval(() => { if (window.__flow) { clearInterval(startReady); startBtn.disabled = false; startEl.classList.add('ready'); } }, 300);
+const startReady = setInterval(() => { if (window.__flow) { clearInterval(startReady); startBtn.disabled = false; startEl.classList.add('ready');
+  // v2: menu > 처음부터 다시 시작 on PC reloads straight into the game (in VR the title's START is needed to enter VR again)
+  let auto = false; try { auto = sessionStorage.getItem('v2-autostart') === '1'; sessionStorage.removeItem('v2-autostart'); } catch (e) {}
+  if (auto) setTimeout(() => { if (!vrOK) startBtn.click(); }, 400);
+} }, 300);
 document.addEventListener('pointerlockchange', () => document.body.classList.toggle('locked', locked()));
 document.addEventListener('mousemove', e => {
   if (!locked()) return;

@@ -1011,6 +1011,8 @@ export class Flow {
     const c = this.canvas;
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.repeat) return;
+      if ((e.code === 'Escape' || e.code === 'KeyM') && this.s.step !== 'dark') { e.preventDefault(); return this.menuOpen ? (this.menuView !== 'intro' && this.closeMenu()) : this.openMenu('main'); }
+      if (this.menuOpen) return;
       if (e.code === 'Space') { e.preventDefault(); this.action(); }
       if (e.code === 'KeyR') this.tiltKey = true;
       if (e.code === 'Enter' && this.s.step === 'intro') this.advanceTalk();   // the game itself starts only from the title screen's button
@@ -1020,7 +1022,7 @@ export class Flow {
       if (this.renderer.xr.isPresenting) return;
       if (this.s.step === 'dark') return;                                // waiting on the title screen
       if (e.button !== 0) return;
-      if (this.s.step === 'intro') { this.advanceTalk(); return; }      // opening: a click anywhere = next line
+      if (this.s.step === 'intro' && !this.menuOpen) { this.advanceTalk(); return; }      // opening: a click anywhere = next line
       const r = c.getBoundingClientRect(), ndc = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
       const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, this.camera); ray.far = 3.5;
       this.onClick(ray);
@@ -1035,9 +1037,10 @@ export class Flow {
     this.renderer.xr.addEventListener('sessionstart', () => setTimeout(() => this.layLetter(), 450));
     this.renderer.xr.addEventListener('sessionend', () => setTimeout(() => this.layLetter(true), 50));
     // VR: trigger (controller) or pinch (hand) anywhere = Nicolas's next line
-    for (let i = 0; i < 2; i++) this.renderer.xr.getController(i).addEventListener('select', () => { if (this.s.step === 'intro') this.advanceTalk(); });
+    for (let i = 0; i < 2; i++) this.renderer.xr.getController(i).addEventListener('select', () => { if (this.s.step === 'intro' && !this.menuOpen) this.advanceTalk(); });
   }
   clickables() {
+    if (this.menuOpen) return [this.menu.mesh];
     const list = [];
     for (const p of this.panels) if (p.mesh.visible && p.mesh.parent) list.push(p.mesh);
     if (this.rb && this.s.step === 'emotion') list.push(...this.rb.pageMeshes);
@@ -1369,6 +1372,13 @@ export class Flow {
   begin() {
     if (this.s.step !== 'dark') return;
     this.recenter();
+    // v2: first a short controls guide (how to grab, how to open the menu); its 시작하기 button starts the opening
+    this.s.step = 'guideIntro'; this.setHint('', '');
+    if (!this.bgm) this.bgm = this.sfx('bgm', { loop: true, volume: 0.5 });
+    this.later(0.3, () => this.openMenu('intro'));
+  }
+  beginOpening() {
+    if (this.s.step !== 'guideIntro') return;
     this.s.step = 'intro'; this.setHint('', '');
     this.setupSanta();
     if (this.renderer.xr.isPresenting) this.toast('손이 닿지 않는 것은 손으로 가리킨 뒤 집으면 돼요');
@@ -1606,6 +1616,8 @@ export class Flow {
   }
   press(panel, id) {
     this.sfx('click');
+    if (panel === this.menuGear && id === 'menu') return this.openMenu('main');
+    if (this.menuOpen) { if (panel === this.menu) this.menuPress(id); return; }
     if (panel === this.pages) {
       if (this.s.step === 'emotion' && EMOTIONS.some(e => e.id === id)) return this.chooseEmotion(id);
       if (id === 'begin' && this.s.step === 'recipe') return this.beginGather();
@@ -2871,6 +2883,132 @@ export class Flow {
     for (const s of this.garden?.hands || []) for (const r of [s.rayLine, s.rayDot]) if (r) { r.renderOrder = 10001; [].concat(r.material).forEach(x => { x.depthTest = false; }); }
   }
 
+
+  // ================================================================ v2: in-game menu (restart / settings / quit) + controls guide
+  // Never on screen while playing. Opens with: PC Esc or M · controller X / Y (or A / B) · hand tracking: turn the left palm
+  // toward your face and a small gear appears by the wrist; touch it with the right index finger. The game pauses while open.
+  initMenu() {
+    if (this.menu) return;
+    this.vol ||= { bgm: 3, sfx: 4 };
+    const pnl = this.menu = new Panel({ w: 0.44, h: 0.40, px: 1000, name: 'GameMenu', draw: (g, P) => this.drawMenu(g, P) });
+    const m = pnl.mesh; m.material.depthTest = false; m.renderOrder = 10000; m.visible = false; this.scene.add(m);
+    this.panels.push(pnl); this.garden?.blockers.push(m);
+    // the wrist gear (hand tracking)
+    const gear = this.menuGear = new Panel({ w: 0.045, h: 0.045, px: 200, name: 'MenuGear', draw: (g, P) => {
+      g.beginPath(); g.arc(100, 100, 92, 0, Math.PI * 2); g.fillStyle = 'rgba(30,22,16,.82)'; g.fill(); g.lineWidth = 8; g.strokeStyle = '#ffd9a8'; g.stroke();
+      g.save(); g.translate(100, 100); g.fillStyle = '#ffd9a8';
+      for (let i = 0; i < 8; i++) { g.rotate(Math.PI / 4); g.fillRect(-11, -62, 22, 26); }
+      g.beginPath(); g.arc(0, 0, 42, 0, Math.PI * 2); g.fill(); g.beginPath(); g.arc(0, 0, 18, 0, Math.PI * 2); g.fillStyle = 'rgba(30,22,16,1)'; g.fill(); g.restore();
+      P.buttons.push({ id: 'menu', x: 0, y: 0, w: P.W, h: P.H });
+    } });
+    gear.mesh.visible = false; gear.mesh.renderOrder = 9999; gear.mesh.material.depthTest = false; this.scene.add(gear.mesh); this.panels.push(gear);
+    this.audioMaster();
+  }
+  // one master gain for the sound effects (everything on the shared audio context except the music), so 효과음 can be turned down
+  audioMaster() {
+    const A = window.Audio3D; if (!A || this.sfxGain) return;
+    try {
+      const c = A.ctx, real = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'destination').get.call(c);
+      const g = this.sfxGain = c.createGain(); g.connect(real);
+      Object.defineProperty(c, 'destination', { configurable: true, get: () => g });
+      const jb = window.jukebox; if (jb?.panner) { jb.panner.disconnect(); jb.panner.connect(real); }   // the music keeps its own volume
+      this.actx = c;                                                         // tone() shares it too
+      this.applyVolumes();
+    } catch (e) { console.warn('audio master', e); }
+  }
+  applyVolumes() {
+    const v = this.vol; if (this.sfxGain) this.sfxGain.gain.value = v.sfx / 4;
+    const jb = window.jukebox; if (jb?.out) jb.out.gain.value = 0.35 * v.bgm / 3;
+    if (this.bgm && 'volume' in this.bgm) try { this.bgm.volume = 0.5 * v.bgm / 3; } catch (e) {}
+  }
+  drawMenu(g, P) {
+    const v = this.menuView || 'main', W = P.W, H = P.H;
+    P.card('rgba(251,243,228,.97)');
+    const title = (t, sub) => { P.text(t, W / 2, 46, { size: 58, weight: 700, align: 'center' }); if (sub) P.text(sub, W / 2, 124, { size: 28, color: INK.sub, align: 'center' }); };
+    const bw = W - 200, bx = 100;
+    if (v === 'main') {
+      title('메뉴', '게임은 잠시 멈춰 있어요');
+      P.button('resume', bx, 200, bw, 120, '계속하기', { color: INK.green, size: 44 });
+      P.button('restart', bx, 345, bw, 120, '처음부터 다시 시작', { color: '#8a5a2b', size: 44 });
+      P.button('settings', bx, 490, bw, 120, '설정', { color: '#5b6b7a', size: 44 });
+      P.button('quit', bx, 635, bw, 120, '게임 종료', { color: INK.red, size: 44 });
+    } else if (v === 'settings') {
+      title('설정', '소리 크기');
+      const row = (y, label, key) => {
+        P.text(label, 100, y + 30, { size: 40, weight: 700 });
+        P.button(key + '-', 360, y, 110, 100, '−', { color: '#8a7360', size: 56 });
+        for (let i = 0; i < 5; i++) { P.round(495 + i * 62, y + 25, 48, 50, 10); g.fillStyle = i < this.vol[key] ? '#d98a3d' : '#e3d3bb'; g.fill(); }
+        P.button(key + '+', 815, y, 110, 100, '+', { color: '#8a7360', size: 56 });
+      };
+      row(230, '배경음악', 'bgm'); row(380, '효과음', 'sfx');
+      P.button('back', bx, 640, bw, 120, '돌아가기', { color: INK.green, size: 44 });
+    } else if (v === 'intro') {
+      title('시작하기 전에', '');
+      const vr = this.renderer.xr.isPresenting;
+      const lines = vr ? [
+        ['잡기', '엄지와 검지로 집거나, 컨트롤러 트리거를 당겨요'],
+        ['멀리 있는 것', '손으로 가리킨 뒤 집으면 당겨져요'],
+        ['메뉴', '왼손 손바닥을 얼굴 쪽으로 돌리면 톱니바퀴가 나와요. 오른손 검지로 눌러주세요 (컨트롤러: X·Y 버튼)'],
+      ] : [
+        ['잡기', '왼쪽 버튼으로 클릭한 채 끌어요'],
+        ['둘러보기', '오른쪽 버튼을 누른 채 끌어요'],
+        ['메뉴', 'Esc 또는 M 키 (다시 시작 · 설정 · 종료)'],
+      ];
+      let y = 150;
+      for (const [k, t] of lines) { P.text(k, 90, y, { size: 44, weight: 700, color: '#8a5a2b' }); y = P.text(t, 90, y + 58, { size: 38, maxW: W - 180, lineH: 50 }) + 24; }
+      P.button('go', bx, H - 170, bw, 120, '시작하기', { color: INK.green, size: 46 });
+    }
+  }
+  openMenu(view = 'main') {
+    this.initMenu();
+    if (this.menuOpen && this.menuView === view) return;
+    this.menuView = view; this.menuOpen = true; this.menu.redraw();
+    const m = this.menu.mesh, f = this.viewFrame();
+    m.position.copy(this.viewFront(0.6, -0.04)); m.quaternion.copy(f.q); m.visible = true;
+    this.menuGear.mesh.visible = false;
+    this.sfx('click');
+  }
+  closeMenu() { if (!this.menu) return; this.menuOpen = false; this.menu.mesh.visible = false; }
+  menuPress(id) {
+    const v = this.vol;
+    if (id === 'resume') return this.closeMenu();
+    if (id === 'go') { this.closeMenu(); return this.beginOpening(); }
+    if (id === 'settings') { this.menuView = 'settings'; return this.menu.redraw(); }
+    if (id === 'back') { this.menuView = 'main'; return this.menu.redraw(); }
+    if (/^(bgm|sfx)[+-]$/.test(id)) { const k = id.slice(0, 3); v[k] = THREE.MathUtils.clamp(v[k] + (id.endsWith('+') ? 1 : -1), 0, 5); this.applyVolumes(); return this.menu.redraw(); }
+    if (id === 'restart') { try { sessionStorage.setItem('v2-autostart', '1'); } catch (e) {} this.closeMenu(); return this.fadeOut(1.2); }
+    if (id === 'quit') { this.closeMenu(); return this.fadeOut(1.2); }
+  }
+  // per frame: controller buttons, the wrist gear
+  updateMenu(dt) {
+    if (!this.menu && this.s.step === 'dark') return;
+    this.initMenu();
+    const sess = this.renderer.xr.isPresenting && this.renderer.xr.getSession();
+    if (sess) for (const src of sess.inputSources) {
+      const b = src.gamepad?.buttons, k = 'menuBtn_' + src.handedness; if (!b || src.hand) continue;
+      const down = !!(b[4]?.pressed || b[5]?.pressed);
+      if (down && !this[k] && this.s.step !== 'guideIntro') this.menuOpen ? this.closeMenu() : this.openMenu('main');
+      this[k] = down;
+    }
+    // the wrist gear: left hand tracked, palm turned toward the face
+    const gear = this.menuGear.mesh; let show = false;
+    if (sess && !this.menuOpen) {
+      const s = this.garden?.hands?.find(h => h.connected && h.isHand && h.handedness === 'left'), J = s?.hand?.joints;
+      const wr = J?.['wrist'], mid = J?.['middle-finger-metacarpal'];
+      if (wr && mid) {
+        const head = this.headPos(), wp0 = wp(wr), q = wr.getWorldQuaternion(new THREE.Quaternion());
+        const palm = V(0, -1, 0).applyQuaternion(q), toHead = head.clone().sub(wp0).normalize();
+        if (palm.dot(toHead) > 0.6) {
+          show = true;
+          const along = wp(mid).sub(wp0).normalize();
+          gear.position.copy(wp0).addScaledVector(palm, 0.035).addScaledVector(along, -0.02);
+          gear.lookAt(head);
+        }
+      }
+    }
+    gear.visible = show;
+  }
+
   // ---------------------------------------------------------------- grab / release rules
   onGrabbed(o) {
     this.grabSound(o);
@@ -3082,6 +3220,11 @@ export class Flow {
   update(dt, t) {
     tickShaderFX(performance.now() / 1000);              // the GLSL effects' clock (shaderfx.js)
     dt = Math.min(dt, 0.05) * (window.__timeScale || 1);   // __timeScale: test hook (fast-forward the flow)
+    this.updateMenu(dt);
+    if (this.menuOpen) {                                   // v2: the game waits while the menu is open
+      if (this.renderer.xr.isPresenting) this.updateTouch(dt);
+      this.fx.update(); return;
+    }
     // timers & tweens
     for (const x of [...this.timers]) { x.t -= dt; if (x.t <= 0) { this.timers.splice(this.timers.indexOf(x), 1); x.fn(); } }
     for (const x of [...this.tweens]) { x.t += dt; const k = Math.min(1, x.t / x.dur); x.upd(k); if (k >= 1) { this.tweens.splice(this.tweens.indexOf(x), 1); x.done?.(); } }
