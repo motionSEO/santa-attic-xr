@@ -160,7 +160,7 @@ const L = {
   santa:   new THREE.Vector3(-0.45, 0, -0.55),               // where Nicolas stops to greet you (across the desk, left of the door)
   santaAside: new THREE.Vector3(-0.72, 0, -1.25),            // where he stands and watches once the recipe book is open
   // CONVEYOR: the bath bomb / received gift float here while the tables change (above the passing tables, in front of the player)
-  hold:    new THREE.Vector3(0.64, 1.30, 0.02),
+  hold:    new THREE.Vector3(0.57, 1.26, 0.02),                // 50 cm ahead of the standing spot (x 1.07), same ~30° below the 1.55 m eye line as before
   holdWrap: new THREE.Vector3(0.62, 1.24, -0.40),             // while you pick a paper the bath bomb waits to your right, clear of the roll rack
   rolls:   new THREE.Vector3(0.27, DESK_Y, 0.02),               // the paper roll rack near the wrapping table's far edge (x 0.161), its front toward the player
   // Nicolas takes / gives here: across the table from the player, facing them. A little to the right of the table's middle:
@@ -1608,7 +1608,7 @@ export class Flow {
     this.pages.set({ view: 'choose', selected: null });
     this.scene.attach(this.book);
     const s0 = this.book.scale.x; this.tween(1.0, k => this.book.scale.setScalar(s0 + (1.0 - s0) * k));
-    this.follow(this.book, { dist: 0.44, yOff: -0.11, speed: 6, tiltBook: true });
+    this.follow(this.book, { dist: 0.50, yOff: -0.125, speed: 6, tiltBook: true });   // ~50 cm ahead; yOff scaled with dist so it sits at the same angle below the eyes (~14°)
     this.rb?.open();                                                          // the book's own opening animation
     this.fx.emit(wp(this.book), { color: '#ffe28a', count: 40, speed: 0.5, life: 1 });
     this.setHint('01 마음 고르기', '테이블의 레시피북이 떠올랐어요. 첫 장에서 전하고 싶은 마음을 손가락으로 눌러 골라주세요. (PC: 클릭)');
