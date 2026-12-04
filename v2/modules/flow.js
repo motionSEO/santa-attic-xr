@@ -283,7 +283,7 @@ const PH = {
     const body = mesh(new THREE.CylinderGeometry(0.028, 0.03, 0.085, 18), mat(0xd8e6ea, { transparent: true, opacity: 0.55, roughness: 0.1 })); body.position.y = 0.0425; g.add(body);
     const fill = mesh(new THREE.CylinderGeometry(0.025, 0.027, 0.06, 16), mat(c, { roughness: 0.8 })); fill.position.y = 0.032; g.add(fill);
     const neck = mesh(new THREE.CylinderGeometry(0.013, 0.02, 0.02, 14), mat(0xd8e6ea, { transparent: true, opacity: 0.55 })); neck.position.y = 0.095; g.add(neck);
-    const cork = mesh(new THREE.CylinderGeometry(0.012, 0.011, 0.016, 12), mat(0xa77a4c)); cork.position.y = 0.111; g.add(cork);
+    // v2: open bottle (no cork) until the new bottle asset arrives
     const lab = labelPlane(ING[id].name, 0.06); lab.position.set(0, 0.045, 0.031); g.add(lab);
     return g;
   },

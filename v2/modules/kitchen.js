@@ -58,6 +58,7 @@ function grains(hex, sparkle) {                         // speckled matte textur
   if (sparkle) for (let i = 0; i < 70; i++) { x.fillStyle = sparkle; x.globalAlpha = 0.5 + Math.random() * 0.5; x.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
+const OPEN_BOTTLES = true;
 function makeBottle(key = 'coconut') {
   const P = BOTTLES[key], powder = P.kind === 'powder', S = powder ? 0.05 : 0.056, g = new THREE.Group(); g.name = 'Bottle_' + key;
   const lathe = (pts, seg = 28) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r * S, y * S)), seg);
@@ -75,7 +76,8 @@ function makeBottle(key = 'coconut') {
   const k = document.createElement('canvas'); k.width = k.height = 64; const kx = k.getContext('2d'); kx.fillStyle = '#d6b27e'; kx.fillRect(0, 0, 64, 64);
   for (let i = 0; i < 160; i++) { kx.fillStyle = 'rgba(120,80,40,' + Math.random() * 0.4 + ')'; kx.fillRect(Math.random() * 64, Math.random() * 64, 2, 2); }
   const kt = new THREE.CanvasTexture(k); kt.colorSpace = THREE.SRGBColorSpace;
-  g.add(new THREE.Mesh(lathe(powder ? [[0.001, 0.46], [0.5, 0.46], [0.55, 0.56], [0.7, 0.58], [0.74, 0.64], [0.74, 0.8], [0.7, 0.84], [0.001, 0.84]] : [[0.001, 1.0], [0.27, 1.0], [0.31, 1.14], [0.41, 1.16], [0.43, 1.22], [0.43, 1.36], [0.39, 1.4], [0.001, 1.4]], 20), new THREE.MeshLambertMaterial({ map: kt })));
+  // v2 (temporary until the new bottle asset): the bottles stand open, so the cork / lid is not added
+  if (!OPEN_BOTTLES) g.add(new THREE.Mesh(lathe(powder ? [[0.001, 0.46], [0.5, 0.46], [0.55, 0.56], [0.7, 0.58], [0.74, 0.64], [0.74, 0.8], [0.7, 0.84], [0.001, 0.84]] : [[0.001, 1.0], [0.27, 1.0], [0.31, 1.14], [0.41, 1.16], [0.43, 1.22], [0.43, 1.36], [0.39, 1.4], [0.001, 1.4]], 20), new THREE.MeshLambertMaterial({ map: kt })));
   const top = powder ? 0.84 : 1.4, bot = powder ? -0.8 : -1.25, wid = powder ? 0.88 : 0.88;
   g.userData.base = -bot * S; g.userData.box = new THREE.Box3(new THREE.Vector3(-wid * S, bot * S, -wid * S), new THREE.Vector3(wid * S, top * S, wid * S)); g.userData.kind = P.kind;
   return g;
