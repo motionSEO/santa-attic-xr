@@ -393,23 +393,26 @@ void main() {
   // second colour (uDyeCol2) threaded through
   vec2 dd = p - uDye.xy; float rd = length(dd);
   float dyeR = rd / max(uDye.z, 1e-3);
-  float spin = (1.2 / (1.0 + rd * 14.0)) * (1.0 + t * 0.06) + t * 0.03;          // tighter curl near the middle
-  float cs = cos(spin), sn = sin(spin);
-  vec2 q = mat2(cs, -sn, sn, cs) * dd * 9.0 + g * 1.0;
-  float tt = t * 0.12;
-  vec2 w1 = vec2(sfxFbm(q + vec2(0.0, tt)), sfxFbm(q + vec2(5.2, 1.3) - tt));
-  vec2 w2 = vec2(sfxFbm(q + 3.2 * w1 + vec2(1.7, 9.2) + tt * 0.7), sfxFbm(q + 3.2 * w1 + vec2(8.3, 2.8)));
-  float mb = sfxFbm(q + 3.6 * w2);
-  float ang = atan(dd.y, dd.x);
-  float dyeM = (1.0 - smoothstep(0.55, 1.0, dyeR + (mb - 0.5) * 0.9)) * uDye.w;
-  float vein = pow(1.0 - abs(sin(mb * 11.0 + w2.x * 6.0)), 10.0);                 // thin bright marble veins
-  float band = smoothstep(0.35, 0.75, w2.y + 0.25 * sin(ang * 2.0 + mb * 5.0));   // where the second colour ribbons run
-  vec3 dyeS = mix(vec3(dot(uDyeCol, vec3(0.2126, 0.7152, 0.0722))), uDyeCol, 1.7);
-  vec3 dyeC = mix(dyeS * 0.45, dyeS * 1.15 + 0.05, smoothstep(0.2, 0.8, mb));     // deep folds .. bright crests
-  dyeC = mix(dyeC, uDyeCol2, band * uDye2);
-  dyeC = mix(dyeC, vec3(1.0, 0.98, 0.95), vein * 0.6);                          // milky white veins
-  float dens = mix(0.8, 1.0, smoothstep(0.25, 0.75, mb)) * mix(1.0, 0.85, smoothstep(0.4, 1.0, dyeR));
-  body = mix(body, dyeC, dyeM * dens);
+  float dyeM = 0.0;
+  if (uDye.w > 0.001 && dyeR < 1.5) {                 // v2 optimisation: the marble noise only where there is dye
+    float spin = 1.8 / (1.0 + rd * 14.0) + t * 0.03;                               // tighter curl near the middle, slow turn
+    float cs = cos(spin), sn = sin(spin);
+    vec2 q = mat2(cs, -sn, sn, cs) * dd * 9.0 + g * 1.0;
+    float tt = t * 0.12;
+    vec2 w1 = vec2(sfxFbm(q + vec2(0.0, tt)), sfxFbm(q + vec2(5.2, 1.3) - tt));
+    vec2 w2 = vec2(sfxFbm(q + 3.2 * w1 + vec2(1.7, 9.2) + tt * 0.7), sfxFbm(q + 3.2 * w1 + vec2(8.3, 2.8)));
+    float mb = sfxFbm(q + 3.6 * w2);
+    float ang = atan(dd.y, dd.x);
+    dyeM = (1.0 - smoothstep(0.55, 1.0, dyeR + (mb - 0.5) * 0.9)) * uDye.w;
+    float vein = pow(1.0 - abs(sin(mb * 11.0 + w2.x * 6.0)), 10.0);                 // thin bright marble veins
+    float band = smoothstep(0.35, 0.75, w2.y + 0.25 * sin(ang * 2.0 + mb * 5.0));   // where the second colour ribbons run
+    vec3 dyeS = mix(vec3(dot(uDyeCol, vec3(0.2126, 0.7152, 0.0722))), uDyeCol, 1.7);
+    vec3 dyeC = mix(dyeS * 0.45, dyeS * 1.15 + 0.05, smoothstep(0.2, 0.8, mb));     // deep folds .. bright crests
+    dyeC = mix(dyeC, uDyeCol2, band * uDye2);
+    dyeC = mix(dyeC, vec3(1.0, 0.98, 0.95), vein * 0.6);                          // milky white veins
+    float dens = mix(0.8, 1.0, smoothstep(0.25, 0.75, mb)) * mix(1.0, 0.85, smoothstep(0.4, 1.0, dyeR));
+    body = mix(body, dyeC, dyeM * dens);
+  }
   // ---- reflection of the warm room (no reflection render: a tinted sky from the reflected direction) + a glint of the lamp
   vec3 Rv = reflect(-V, N);
   vec3 refl = mix(uWarm * 0.25, uWarm, smoothstep(-0.1, 0.7, Rv.y));

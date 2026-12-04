@@ -8,6 +8,7 @@ const DRAWER_SCRIPT_URL = document.currentScript?.src || location.href;
 window.drawersReady = (async () => {
 const THREE = await import('three');
 const { RoundedBoxGeometry } = await import('three/addons/geometries/RoundedBoxGeometry.js');
+const { mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js');
 await window.herbsReady;
 
 // ---- settings (edit freely)
@@ -373,6 +374,32 @@ function createDrawerChest({
   return { object: root, drawers, BAIL_REST };
 }
 
+function countMeshes(o) { let n = 0; o.traverse(x => { if (x.isMesh) n++; }); return n; }
+// merge every plain mesh under `root` (skipping the subtrees in `skip` and the meshes in `keep`) by material, in root's space
+function mergeStatic(root, skip, keep) {
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert(), buckets = new Map(), victims = [];
+  const walk = (o) => {
+    for (const c of o.children) {
+      if (skip.has(c)) continue;
+      if (c.isMesh && !c.isSkinnedMesh && !c.isInstancedMesh && !keep.has(c) && !Array.isArray(c.material) && c.visible && !c.children.length) {
+        const g = c.geometry, key = c.material.uuid + '|' + Object.keys(g.attributes).sort().join(',') + '|' + (g.index ? 'i' : 'n') + '|' + c.castShadow + c.receiveShadow;
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(c);
+      } else walk(c);
+    }
+  };
+  walk(root);
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    const geos = list.map(m => { const g = m.geometry.clone(); g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld)); for (const k of Object.keys(g.morphAttributes)) delete g.morphAttributes[k]; return g; });
+    const merged = mergeGeometries(geos, false); if (!merged) continue;
+    const m = new THREE.Mesh(merged, list[0].material); m.castShadow = list[0].castShadow; m.receiveShadow = list[0].receiveShadow; m.name = 'Merged_' + (list[0].material.name || 'mat');
+    root.add(m); victims.push(...list); geos.forEach(g => g.dispose());
+  }
+  for (const v of victims) v.removeFromParent();
+}
+
 class DrawerSet {
   /** @param root object that contains the old cabinet node "MaterialDrawer" (replaced)  @param garden HerbGarden (pinch/fist input hub) */
   constructor(root, scene, garden, { scale = CHEST_SCALE } = {}) {
@@ -401,6 +428,17 @@ class DrawerSet {
         travel: u.travel * scale, floor: u.floor, t: 0, bail: 0 });
     });
     garden.extras.push(this);                          // join the input hub (grab / drop / update)
+    // v2 optimisation: the chest was ~220 draw calls (every board, rail, screw and label its own mesh). Merge the meshes that
+    // move together and share a material: the body into one mesh per material, each drawer likewise (its front, knob and tag
+    // stay separate: they are raycast / looked up by name)
+    try {
+      const keep = new Set(), moving = new Set(chest.drawers);
+      for (const d of this.drawers) { for (const p of d.parts) p.o && keep.add(p.o); moving.add(d.slot); }
+      const n0 = countMeshes(chest.object);
+      mergeStatic(chest.object, moving, keep);
+      for (const d of this.drawers) mergeStatic(d.group, new Set([d.slot]), keep);
+      console.info('drawer chest meshes', n0, '->', countMeshes(chest.object));
+    } catch (e) { console.warn('drawer merge', e); }
   }
 
   // the cabinet can be moved / turned after it is made (conveyor table): positions are kept in cabinet space and turned to world here

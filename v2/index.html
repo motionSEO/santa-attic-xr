@@ -142,6 +142,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 // GPU (GLSL) effects: snow, embers, flame tongues — the same clock as the flow's particles / basin water
 import { snowPoints, emberPoints, flameShader, tickShaderFX, lightHalos } from './modules/shaderfx.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const showErr = (m) => { const e = document.getElementById('err'); e.style.display='block'; e.textContent += m + '\n'; };
 window.addEventListener('error', e => showErr('⚠ ' + e.message));
@@ -1229,6 +1230,28 @@ function onRoom(gltf) {
     });
     if (pts.length) { const h = lightHalos(pts, { size: 0.2, gain: 0.9 }); scene.add(h); window.__halos = h; }
   } catch (e) { console.warn('light halos', e); }
+  // v2 optimisation: a few static decorations were dozens of meshes with one material each: merge them by material
+  // (window snow 42 -> 1, wall frame 15 -> 1, ceiling light string 29 -> 7)
+  try {
+    for (const n of ['WindowSnow', 'WallFrame', 'XmasLights']) {
+      const R = scene.getObjectByName(n); if (!R) continue;
+      R.updateMatrixWorld(true);
+      const inv = R.matrixWorld.clone().invert(), buckets = new Map(), victims = [];
+      R.traverse(c => {
+        if (!c.isMesh || c.isInstancedMesh || c.isSkinnedMesh || Array.isArray(c.material) || !c.visible || c.children.length) return;
+        const g = c.geometry, key = c.material.uuid + '|' + Object.keys(g.attributes).sort().join(',') + '|' + (g.index ? 'i' : 'n');
+        (buckets.get(key) || buckets.set(key, []).get(key)).push(c);
+      });
+      for (const list of buckets.values()) {
+        if (list.length < 2) continue;
+        const geos = list.map(m => m.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld)));
+        const merged = mergeGeometries(geos, false); geos.forEach(g => g.dispose()); if (!merged) continue;
+        const m = new THREE.Mesh(merged, list[0].material); m.castShadow = list[0].castShadow; m.receiveShadow = list[0].receiveShadow; m.name = n + '_merged';
+        m.renderOrder = list[0].renderOrder; R.add(m); m.updateMatrix(); m.matrixAutoUpdate = R.matrixAutoUpdate; victims.push(...list);
+      }
+      victims.forEach(v => v.removeFromParent());
+    }
+  } catch (e) { console.warn('static merge', e); }
   applyStand();    // stand on the real floor now that it exists
   document.getElementById('loading').classList.add('done');
   // the experience: Nicolas comes in through the door and greets you -> recipe book -> make a bath bomb -> wrap -> letter -> send
