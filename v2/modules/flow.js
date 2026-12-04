@@ -13,7 +13,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // chalkboard UI kit (rush-xr-ui): Santa's dialogue board, the ingredient marker (ring + arrow) and the hand-motion guide
-import { DialoguePanel, GuidePanel, Marker } from './rush-xr-ui.js';
+import { DialoguePanel, GuidePanel, Marker, boardTexture } from './rush-xr-ui.js';
 // the LUSH recipe book module (modules/recipe-book, used as it came): opening animation, emotion page, recipe page + quests
 import { createRecipeBook } from './recipe-book/src/RecipeBook.js';
 const RB_SCALE = 0.7;
@@ -30,6 +30,7 @@ import { createBathBombs } from './bathbombs/BathBombs.js';
 import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
 import { createRollVanish } from './roll-vanish.js';
 // every effect drawn on the GPU (GLSL): particles, glitter, the basin water, the bath bomb melting, candle flicker
+import { MeshDust, meshGlow, sampleSurfaces } from './shaderfx.js';
 import { GpuParticles, glitterPoints, waterMaterial, waterRipple, dissolveMaterial, dissolveUniforms, candleFlicker, tickShaderFX } from './shaderfx.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -2203,23 +2204,53 @@ export class Flow {
       src.buffer = buf; src.connect(f).connect(g).connect(ac.destination); src.start(t);
     } catch (e) { /* no audio */ }
   }
-  // v2: the tables no longer slide past the player (motion sickness): the old one bursts into glitter and vanishes,
-  // the new one pops in at the same spot with a sparkle and a chime
+  // v2: the tables no longer slide past the player (motion sickness). The swap is staged so the eye stays on it:
+  // the old table and everything on it glows up, breaks into glowing dust and fog that swirl up and away; then dust and fog
+  // gather from the air into the shape of the new table, which flashes in at the same spot.
   runBelt(outgoing, incoming) {
     const c = V((LANE.x0 + LANE.x1) / 2, DESK_Y + 0.08, LANE.stopZ);
-    const burst = (col) => {
-      for (let i = 0; i < 6; i++) {
-        const p = c.clone().add(V((Math.random() - 0.5) * 0.6, Math.random() * 0.15, (Math.random() - 0.5) * 1.3));
-        this.fx.emit(p, { color: col, count: 14, speed: 0.35, gravity: -0.15, life: 1.2, kind: 'spark', size: 1.2 });
-        this.fx.emit(p, { color: col, count: 6, speed: 0.15, life: 0.9, kind: 'glow', size: 2.2 });
-      }
-    };
-    burst('#ffe28a');
-    this.tone(1320, 0.35, 'sine', 0.05);
-    return this.conv.swap(outgoing, incoming, {
-      onHide: () => this.tone(990, 0.3, 'sine', 0.04, 0.7),
-      onShow: () => { burst('#fff3c4'); this.tone(1480, 0.5, 'sine', 0.05, 1.2); }
+    const anim = (dur, upd, done) => this.tweens.push({ t: 0, dur, upd, done });
+    const GLOW = 1.1, OUT = 1.9, GAP = 0.35, IN = 1.5, FLASH = 1.0;
+    const hideAt = GLOW + 0.35, inAt = GLOW + GAP + 0.4, showAt = inAt + IN, end = showAt + FLASH;
+    // 1) glow up
+    const go = outgoing && meshGlow(outgoing);
+    this.tone(660, GLOW + 0.3, 'sine', 0.035, 0.2); this.later(0.35, () => this.tone(990, GLOW, 'sine', 0.03, 0.4));
+    if (go) anim(GLOW, k => go.set(k * k * 0.3));
+    if (outgoing) { const { P } = sampleSurfaces(outgoing, 60); for (let i = 0; i < P.length; i += 3) this.later(Math.random() * GLOW, () => this.fx.emit(V(P[i], P[i + 1], P[i + 2]), { color: '#fff0c0', count: 2, speed: 0.05, life: 0.7, kind: 'spark', size: 1.1 })); }
+    // 2) break into dust + fog (sampled while it still stands there)
+    this.later(GLOW, () => {
+      if (!outgoing) return;
+      const d = new MeshDust(this.scene, outgoing, { mode: 'out', n: 7000, fog: 0.08 });
+      anim(0.35, k => go.set(0.3 + k * 0.3, 1 - k));
+      anim(OUT, k => { d.k = k; }, () => d.dispose());
+      this.fx.emit(c, { color: '#fff3c4', count: 40, speed: 0.5, life: 1.0, kind: 'spark', size: 1.3 });
+      this.tone(1320, 0.6, 'sine', 0.05, 0.6);
     });
+    // 3) the new table gathers out of the air
+    this.later(inAt, () => {
+      if (!incoming) return;
+      incoming.visible = true; incoming.updateMatrixWorld(true);
+      const d = new MeshDust(this.scene, incoming, { mode: 'in', n: 7000, fog: 0.08 });
+      incoming.visible = false;
+      anim(IN, k => { d.k = k; }, () => d.dispose());
+      this.tone(520, IN, 'sine', 0.03, 0.5); this.later(IN * 0.5, () => this.tone(780, IN * 0.5, 'sine', 0.03, 0.3));
+    });
+    // 4) flash in
+    let gi = null;
+    return this.conv.swap(outgoing, incoming, {
+      hideAt, showAt, end,
+      onHide: () => go?.restore(),
+      onShow: () => {
+        gi = meshGlow(incoming); gi.set(0.8, 0);
+        anim(0.18, k => gi.set(0.8, k));
+        anim(FLASH, k => gi.set(0.8 * Math.pow(1 - k, 2), 1), () => gi.restore());
+        const fl = new THREE.PointLight(0xffe2a8, 0, 3, 2); fl.position.copy(c).add(V(0, 0.25, 0)); this.scene.add(fl);
+        anim(0.8, k => { fl.intensity = 6 * Math.pow(1 - k, 2) * Math.min(1, k * 12); }, () => { this.scene.remove(fl); fl.dispose?.(); });
+        for (let i = 0; i < 5; i++) this.fx.emit(c.clone().add(V((Math.random() - 0.5) * 0.5, 0.05, (Math.random() - 0.5) * 1.2)), { color: '#fff6da', count: 14, speed: 0.45, life: 0.9, kind: 'spark', size: 1.4 });
+        this.fx.emit(c, { color: '#ffe9b0', count: 10, speed: 0.12, life: 0.7, kind: 'glow', size: 4 });
+        this.tone(1480, 0.7, 'sine', 0.06, 1.2); this.tone(1976, 0.5, 'sine', 0.03, 1.0);
+      }
+    }).then(() => gi?.restore());
   }
 
   // ================================================================ 08 wrapping (table 2)
@@ -2984,6 +3015,11 @@ export class Flow {
     const pnl = this.menu = new Panel({ w: 0.44, h: 0.40, px: 1000, name: 'GameMenu', draw: (g, P) => this.drawMenu(g, P) });
     const m = pnl.mesh; m.material.depthTest = false; m.renderOrder = 10000; m.visible = false; this.scene.add(m);
     this.panels.push(pnl); this.garden?.blockers.push(m);
+    // the first guide gets its own, larger chalkboard
+    this.menuMain = pnl;
+    const ip = this.menuIntro = new Panel({ w: 0.5, h: 0.56, px: 1000, name: 'GameMenuIntro', draw: (g, P) => this.drawIntroGuide(g, P) });
+    const im = ip.mesh; im.material.depthTest = false; im.renderOrder = 10000; im.visible = false; this.scene.add(im);
+    this.panels.push(ip); this.garden?.blockers.push(im);
     // the wrist gear (hand tracking)
     const gear = this.menuGear = new Panel({ w: 0.045, h: 0.045, px: 200, name: 'MenuGear', draw: (g, P) => {
       g.beginPath(); g.arc(100, 100, 92, 0, Math.PI * 2); g.fillStyle = 'rgba(30,22,16,.82)'; g.fill(); g.lineWidth = 8; g.strokeStyle = '#ffd9a8'; g.stroke();
@@ -3033,29 +3069,61 @@ export class Flow {
       };
       row(230, '배경음악', 'bgm'); row(380, '효과음', 'sfx');
       P.button('back', bx, 640, bw, 120, '돌아가기', { color: INK.green, size: 44 });
-    } else if (v === 'intro') {
-      title('시작하기 전에', '');
-      const vr = this.renderer.xr.isPresenting;
-      const lines = vr ? [
-        ['잡기', '엄지와 검지로 집거나, 컨트롤러 트리거를 당겨요'],
-        ['멀리 있는 것', '손으로 가리킨 뒤 집으면 당겨져요'],
-        ['메뉴', '왼손 손바닥을 얼굴 쪽으로 돌리면 톱니바퀴가 나와요. 오른손 검지로 눌러주세요 (컨트롤러: X·Y 버튼)'],
-      ] : [
-        ['잡기', '왼쪽 버튼으로 클릭한 채 끌어요'],
-        ['둘러보기', '오른쪽 버튼을 누른 채 끌어요'],
-        ['메뉴', 'Esc 또는 M 키 (다시 시작 · 설정 · 종료)'],
-      ];
-      let y = 150;
-      for (const [k, t] of lines) { P.text(k, 90, y, { size: 44, weight: 700, color: '#8a5a2b' }); y = P.text(t, 90, y + 58, { size: 38, maxW: W - 180, lineH: 50 }) + 24; }
-      P.button('go', bx, H - 170, bw, 120, '시작하기', { color: INK.green, size: 46 });
+    } else if (v === 'intro') this.drawIntroGuide(g, P);
+  }
+  // v2: the first guide, drawn like the other UI assets (the chalkboard: black board, white chalk). It always teaches the
+  // in-headset hand motions, the menu gesture first, whatever the device the page was opened on.
+  drawIntroGuide(g, P) {
+    const W = P.W, H = P.H, white = '#f4f1ea', soft = 'rgba(244,241,234,.72)';
+    const bt = this._introBoard ||= boardTexture(W, H / W);
+    g.drawImage(bt.image, 0, 0, W, H);
+    P.text('시작하기 전에', W / 2, 80, { size: 62, weight: 700, color: white, align: 'center' });
+    P.text('손 모양만 기억하면 돼요', W / 2, 158, { size: 32, color: soft, align: 'center' });
+    const icon = (kind, cx, cy) => {
+      g.save(); g.translate(cx, cy); g.strokeStyle = white; g.fillStyle = white; g.lineWidth = 5; g.lineCap = g.lineJoin = 'round';
+      if (kind === 'pinch') {                     // thumb and index tip meeting
+        g.beginPath(); g.moveTo(-34, 30); g.quadraticCurveTo(-30, -18, 4, -30); g.stroke();       // index
+        g.beginPath(); g.moveTo(-34, 30); g.quadraticCurveTo(-6, 28, 14, 2); g.stroke();          // thumb
+        g.beginPath(); g.arc(10, -10, 9, 0, Math.PI * 2); g.stroke();
+        for (const a of [-0.6, 0, 0.6]) { g.beginPath(); g.moveTo(10 + Math.cos(a) * 18, -10 + Math.sin(a) * 18); g.lineTo(10 + Math.cos(a) * 28, -10 + Math.sin(a) * 28); g.stroke(); }
+      } else if (kind === 'point') {              // pointing hand with a ray
+        g.beginPath(); g.moveTo(-38, 22); g.lineTo(-4, 4); g.stroke();
+        g.setLineDash([6, 10]); g.beginPath(); g.moveTo(4, 0); g.lineTo(40, -18); g.stroke(); g.setLineDash([]);
+        g.beginPath(); g.arc(-40, 26, 12, 0, Math.PI * 2); g.stroke();
+        g.beginPath(); g.arc(42, -19, 6, 0, Math.PI * 2); g.fill();
+      } else {                                     // open palm turned to you + a gear by the wrist
+        g.beginPath(); g.ellipse(-8, 10, 20, 24, 0, 0, Math.PI * 2); g.stroke();
+        for (let i = 0; i < 4; i++) { const x = -22 + i * 9.5; g.beginPath(); g.moveTo(x, -10); g.lineTo(x - 2 + i, -36 + Math.abs(i - 1.5) * 5); g.stroke(); }
+        g.beginPath(); g.moveTo(12, 6); g.lineTo(26, -10); g.stroke();
+        g.save(); g.translate(26, 34); g.lineWidth = 4; g.beginPath(); g.arc(0, 0, 10, 0, Math.PI * 2); g.stroke();
+        for (let i = 0; i < 8; i++) { g.rotate(Math.PI / 4); g.beginPath(); g.moveTo(0, -12); g.lineTo(0, -17); g.stroke(); } g.restore();
+      }
+      g.restore();
+    };
+    const rows = [
+      ['menu', '메뉴 · 설정 열기', '왼손 손바닥을 얼굴 쪽으로 돌려요. 손목에 톱니바퀴가 나타나면 오른손 검지로 톡 눌러요. (컨트롤러는 X·Y 버튼)'],
+      ['pinch', '잡기', '엄지와 검지 끝을 맞대어 집어요. 놓으면 내려놓아져요.'],
+      ['point', '멀리 있는 것', '손으로 가리키면 빛줄기가 닿아요. 그대로 집으면 손 쪽으로 날아와요.'],
+    ];
+    let y = 250;
+    for (const [k, t, d] of rows) {
+      g.save(); g.translate(150, y + 62); g.scale(1.25, 1.25); icon(k, 0, 0); g.restore();
+      P.text(t, 250, y + 4, { size: 46, weight: 700, color: white });
+      y = Math.max(y + 150, P.text(d, 250, y + 66, { size: 33, color: soft, maxW: W - 340, lineH: 46 })) + 34;
     }
+    // the start button: a chalk outline on the board
+    const bx = 230, bw = W - 460, by = H - 210, bh = 112;
+    P.round(bx, by, bw, bh, 26); g.fillStyle = 'rgba(255,255,255,.1)'; g.fill(); g.lineWidth = 5; g.strokeStyle = white; g.stroke();
+    P.text('시작하기', W / 2, by + bh / 2 - 30, { size: 48, weight: 700, color: white, align: 'center' });
+    P.buttons.push({ id: 'go', x: bx, y: by, w: bw, h: bh });
   }
   openMenu(view = 'main') {
     this.initMenu();
     if (this.menuOpen && this.menuView === view) return;
+    this.menu.mesh.visible = false; this.menu = view === 'intro' ? this.menuIntro : this.menuMain;
     this.menuView = view; this.menuOpen = true; this.menu.redraw();
     const m = this.menu.mesh, f = this.viewFrame();
-    m.position.copy(this.viewFront(0.6, -0.04)); m.quaternion.copy(f.q); m.visible = true;
+    m.position.copy(this.viewFront(view === 'intro' ? 0.7 : 0.6, -0.04)); m.quaternion.copy(f.q); m.visible = true;
     this.menuGear.mesh.visible = false;
     this.sfx('click');
   }
@@ -3064,7 +3132,7 @@ export class Flow {
     const v = this.vol;
     if (id === 'resume') return this.closeMenu();
     if (id === 'go') { this.closeMenu(); return this.beginOpening(); }
-    if (id === 'settings') { this.menuView = 'settings'; return this.menu.redraw(); }
+    if (id === 'settings') { this.menu.mesh.visible = false; this.menu = this.menuMain; this.menu.mesh.visible = true; this.menuView = 'settings'; return this.menu.redraw(); }
     if (id === 'back') { this.menuView = 'main'; return this.menu.redraw(); }
     if (/^(bgm|sfx)[+-]$/.test(id)) { const k = id.slice(0, 3); v[k] = THREE.MathUtils.clamp(v[k] + (id.endsWith('+') ? 1 : -1), 0, 5); this.applyVolumes(); return this.menu.redraw(); }
     if (id === 'restart') { try { sessionStorage.setItem('v2-autostart', '1'); } catch (e) {} this.closeMenu(); return this.fadeOut(1.2); }
