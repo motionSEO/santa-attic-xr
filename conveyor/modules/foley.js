@@ -11,6 +11,7 @@
 //   squish(p)  a fruit half squeezed: a juicy squelch and drips
 //   stone(p)   the stone mortar / pestle handled or pounded
 //   metal(p)   the knife picked up: a light metallic ring
+//   sheath(p, out)  the knife drawn out of (out = true) / slid back into the knife block: a steel-on-wood scrape
 //   powder(p)  something dropped into the mortar: a soft powdery puff
 let ctx = null;
 const ac = () => {
@@ -107,6 +108,12 @@ export const Foley = {
     const d = out(c, p, 0.7), t = c.currentTime;
     for (const f of [R(3100, 3300), R(5200, 5600), R(7400, 7900)]) tone(c, d, t, f, R(0.3, 0.5), 0.035);
     burst(c, d, t, [[0.004, 0.2], [0.06, 0.0001]], 'highpass', 4000, 0.7);
+  }); },
+  sheath(p, outward = true) { play('sheath', 0.25, c => {
+    const d = out(c, p, 0.8), t = c.currentTime;
+    burst(c, d, t, [[0.03, 0.22], [0.16, 0.14], [0.24, 0.0001]], 'bandpass', outward ? 2600 : 4200, 4, outward ? 5200 : 2400);   // scrape along the slot
+    if (outward) for (const f of [R(3300, 3500), R(6100, 6500)]) tone(c, d, t + 0.2, f, 0.45, 0.03);                          // 칭: the blade rings free
+    else tone(c, d, t + 0.22, R(480, 560), 0.08, 0.18, 'triangle', 380);                                                       // tock: home in the wood
   }); },
   // a quick swish of the hand when something is picked up
   whoosh(p) { play('whoosh', 0.15, c => {

@@ -143,8 +143,10 @@ const L = {
   book:    new THREE.Vector3(0.354, DESK_Y, -0.081),           // where 정서 marked it (behind the mortar, right of the drawer chest)
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
   pestle:  new THREE.Vector3(0.72, DESK_Y + 0.012, 0.13),
-  board:   new THREE.Vector3(0.647, DESK_Y, -0.512),           // board 1.5x (about 33 x 20 cm), in front of the bottle rack where 정서 marked it; the knife lies on it
-  knife:   new THREE.Vector3(0.597, DESK_Y + 0.025, -0.557),   // on the back half of the board
+  board:   new THREE.Vector3(0.647, DESK_Y, -0.512),           // board 1.5x (about 33 x 20 cm), in front of the bottle rack where 정서 marked it; the knife block stands right of it
+  // knife block (assets/models/knife_block.glb) right of the cutting board, between it and the desk's right edge: its thin side
+  // across the desk (z), the slot running toward the player so the knife's handle leans out toward you. The knife lives in it.
+  knifeBlock: { pos: new THREE.Vector3(0.645, DESK_Y, -0.742), yaw: Math.PI },
   mold:    new THREE.Vector3(0.66, DESK_Y, -0.20),             // between the mortar and the cutting board (the fruit basket took its old spot)
   basket:  new THREE.Vector3(0.682, DESK_Y, 0.384),            // where 정서 marked it (between the drawer chest and the pestle)
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
@@ -217,7 +219,9 @@ class Panel {
 Panel.all = [];
 
 // bubbly foam for the basin (canvas: lots of small soft rings, white in the middle, thinner toward the edge)
+let _foamTex = null;
 function foamTexture() {
+  if (_foamTex) return _foamTex;
   const c = document.createElement('canvas'); c.width = c.height = 512; const g = c.getContext('2d');
   for (let i = 0; i < 900; i++) {
     const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 250, x = 256 + Math.cos(a) * r, y = 256 + Math.sin(a) * r, s = 3 + Math.random() * 12 * (1 - r / 300);
@@ -225,7 +229,7 @@ function foamTexture() {
     g.fillStyle = `rgba(255,255,255,${0.25 + 0.5 * (1 - r / 256)})`; g.fill();
     g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,0.9)'; g.stroke();
   }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  const t = _foamTex = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
 // ------------------------------------------------------------------ particles
@@ -556,6 +560,11 @@ export class Flow {
     this.build();
     this.bindInput();
     this.setHint('', '');
+    this.prewarmWhenReady();
+    // the headset draws with other settings (no shadows, straight to the display): warm up again under the VR logo
+    const rewarm = () => { this.warmDone = null; setTimeout(() => this.prewarm(), 300); };
+    this.renderer.xr.addEventListener('sessionstart', rewarm);
+    this.renderer.xr.addEventListener('sessionend', rewarm);
   }
 
   // ---------------------------------------------------------------- asset overrides (assets/manifest.json)
@@ -643,7 +652,8 @@ export class Flow {
     this.pestle = this.make('pestle', PH.pestle); this.pestle.position.copy(L.pestle); this.pestle.rotation.z = Math.PI / 2; G.add(this.pestle);
     this.board = this.make('board', PH.board); this.board.position.copy(L.board); this.board.rotation.y = Math.PI / 2; G.add(this.board);
     this.zones.board = { obj: this.board, off: V(0, 0.02, 0), r: 0.19, hover: 0.07 };
-    this.knife = this.make('knife', PH.knife); this.knife.position.copy(L.knife); this.knife.rotation.y = Math.PI / 2; G.add(this.knife);
+    this.knife = this.make('knife', PH.knife); G.add(this.knife);
+    this.buildKnifeBlock();                                                  // the knife starts in its block (pose set there)
     // real models for the cutting board and the knife (assets/models); the placeholders stay until they have loaded
     this.swapModel(this.board, 'assets/models/doma.glb', (m) => {              // board: long side on x, lying on y = 0; scaled down to the placeholder's footprint
       m.scale.setScalar(1.5 * Math.min(0.22 / 0.464, 0.15 / 0.268, 0.016 / 0.034));   // 1.5x the old placeholder size
@@ -756,7 +766,7 @@ export class Flow {
       this.conv.live(rack.root); this.conv.clip(rack.root);
       rack.update(0);
       this.rack = rack;
-    } catch (e) { console.warn('[paper rack] not loaded, the paper unrolls by itself instead', e); }
+    } catch (e) { this.rackFailed = true; console.warn('[paper rack] not loaded, the paper unrolls by itself instead', e); }
   }
   // Quest: the rack is ~35 small meshes. The parts that never move (frame, cutters, dowels, caps) become one mesh per material
   // (35 -> ~13 draw calls); the rolls' paper and cores stay as they are (the module spins and patterns them).
@@ -798,9 +808,11 @@ export class Flow {
     const g = this.garden?.addGrabbable({
       object: obj, modes, reach, enabled,
       distance: (p) => new THREE.Box3().setFromObject(obj).distanceToPoint(p),
-      onGrab: (anchor, slot) => { this.stopTween(obj); this.unfloat(obj); obj.userData.holder = slot; anchor.attach(obj); this.snapGrip(obj, slot); this.onGrabbed(obj); },
+      onGrab: (anchor, slot) => { this.stopTween(obj); this.unfloat(obj); obj.userData.holder = slot;
+        if (obj === this.knife && this.knifeDocked) { this.startDraw(anchor, slot); return this.onGrabbed(obj); }   // pulled out of its block first
+        anchor.attach(obj); this.snapGrip(obj, slot); this.onGrabbed(obj); },
       onRelease: () => { this.scene.attach(obj); this.group.attach(obj); const h = obj.userData.holder; obj.userData.holder = null; this.onReleased(obj, h); },
-      onMouseDown: () => { this.stopTween(obj); this.unfloat(obj); this.group.attach(obj); obj.userData.holder = 'mouse'; this.mouseObj = obj; this.tiltAmt = 0; this.onGrabbed(obj); },
+      onMouseDown: () => { this.stopTween(obj); this.unfloat(obj); if (obj === this.knife) this.knifeOut(); this.group.attach(obj); obj.userData.holder = 'mouse'; this.mouseObj = obj; this.tiltAmt = 0; this.onGrabbed(obj); },
       onMouseUp: () => { if (this.mouseObj === obj) this.mouseObj = null; obj.userData.holder = null; this.onReleased(obj, 'mouse'); }
     });
     obj.userData.g = g; this.grabs.push(obj);
@@ -902,6 +914,61 @@ export class Flow {
       const anchor = h.pinch ? h.pinchAnchor : h.fistAnchor; anchor.attach(to);
       to.userData.holder = h; to.userData.g.held = h; h.held = { type: 'ext', g: to.userData.g };
     }
+  }
+  // ---------------------------------------------------------------- knife block
+  // The knife stands in its block, blade down the slot. In VR the hand that takes the handle first draws it out ALONG the slot
+  // (the knife only slides on the slot's line, following the hand), and once the blade is clear it jumps into the cutting grip.
+  // Let go of it anywhere (or before it is out) and it flies back over the block and slides home. PC: a click takes it straight out.
+  buildKnifeBlock() {
+    const B = L.knifeBlock, blk = new THREE.Group(); blk.name = 'KnifeBlock';
+    blk.position.copy(B.pos); blk.rotation.y = B.yaw; this.group.add(blk); this.knifeBlock = blk;
+    (this.modelLoader ||= new GLTFLoader()).load('assets/models/knife_block.glb', (g) => {
+      g.scene.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
+      blk.add(g.scene);
+    }, undefined, (e) => console.warn('model knife_block', e));
+    // the slot in the block's own space (measured from knife_block.glb): its mouth on the slanted top and the way in (down, back)
+    const d = V(0.356, -0.934, 0).normalize(), e = V(-d.y, d.x, 0), mouth = V(-0.0395, 0.218, 0);
+    // the knife holder's axes (flow code: blade on local -x, edge on local -z; the model sits 4 mm up its local y): blade down
+    // the slot, edge toward the low side of the block, spine on the high side, the bolster just above the mouth
+    const X = d.clone().negate(), Z = e.clone(), Y = Z.clone().cross(X);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
+    const pos = mouth.clone().addScaledVector(e, 0.0185).addScaledVector(d, -0.004).addScaledVector(Y, -0.004);
+    blk.updateMatrix();
+    new THREE.Matrix4().compose(pos, q, V(1, 1, 1)).premultiply(blk.matrix).decompose(this.knife.position, this.knife.quaternion, V());
+    this.knifeOutDir = X.clone().applyQuaternion(blk.quaternion);           // out of the slot (group space = world here)
+    this.knifeDocked = true;
+  }
+  knifeOut(ring = true) {
+    if (!this.knifeDocked) return;
+    this.knifeDocked = false; this.draw = null;
+    if (ring) Foley.sheath(wp(this.knife), true);
+  }
+  startDraw(anchor, slot) {
+    this.group.attach(this.knife);                                           // stays in the slot until the hand pulls it out
+    this.draw = { anchor, slot, h0: wp(anchor) };
+    Foley.sheath(wp(this.knife), true);
+  }
+  updateDraw() {
+    const D = this.draw, k = this.knife, hm = k.userData.home;
+    if (k.userData.holder !== D.slot) { this.draw = null; return; }          // let go (onReleased slides it home)
+    const dh = wp(D.anchor).sub(D.h0), along = dh.dot(this.knifeOutDir), side = dh.addScaledVector(this.knifeOutDir, -along).length();
+    const OUT = 0.17;                                                         // the blade is 19 cm long; the last bit flicks out
+    const t = THREE.MathUtils.clamp(along, 0, OUT);
+    k.position.copy(this.group.worldToLocal(hm.pos.clone().addScaledVector(this.knifeOutDir, t)));
+    if (along >= OUT || side > 0.14 || (side > 0.06 && along > 0.08)) {    // clear of the slot (or yanked out sideways): into the hand
+      this.knifeOut(false);
+      const anchor = D.anchor; anchor.attach(k); this.snapGrip(k, D.slot);
+    }
+  }
+  sheathKnife() {
+    this.draw = null; this.knifeDocked = false;
+    const hm = this.knife.userData.home; if (!hm) return;
+    this.group.attach(this.knife);
+    const above = hm.pos.clone().addScaledVector(this.knifeOutDir, 0.2);
+    this.tweenTo(this.knife, above, hm.quat, 0.4, () => {
+      Foley.sheath(hm.pos, false);
+      this.tweenTo(this.knife, hm.pos, hm.quat, 0.22, () => { this.knifeDocked = true; });
+    });
   }
   goHome(obj, dur = 0.6) {
     const hm = obj.userData.home; if (!hm) return;
@@ -1523,6 +1590,7 @@ export class Flow {
     const e = EMOTIONS.find(x => x.id === id);
     this.s.emotion = e; this.s.recipeId = e.recipe; this.s.recipe = RECIPES[e.recipe]; this.s.step = 'recipe';
     this.bombModel = bathBomb(this.s.recipe.shape);                          // starts downloading now; used when the mold opens
+    this.bombModel.then(m => m && this.warm([m]));                           // and its shaders / textures are ready before it appears
     this.pages.set({ selected: id });
     this.fx.emit(wp(this.book), { color: e.color, count: 30, speed: 0.35, life: 0.8 });
     if (this.rb) {                                                           // the book shows the recipe itself; then it goes back to the desk
@@ -1877,7 +1945,14 @@ export class Flow {
   // the wrap pattern as a texture tiled for a surface `size` metres across (null while it is still loading: plain red paper)
   wrapTexFor(size, key = this.s.wrapKey || RECIPE_WRAP[this.s.recipeId] || 'trees') {
     const b = this.wrapBase[key]; if (!b) return null;
-    const t = b.clone(); t.needsUpdate = true; t.repeat.setScalar(size / WRAPS[key].tile); return t;
+    // one texture per pattern and size, sharing the pattern's picture on the GPU. (Texture.clone() marks the picture as
+    // changed, so every clone uploaded the whole image again, on Quest a stall right when the paper / gift box appeared.)
+    const id = key + '@' + size, cache = this.wrapTexCache ||= {};
+    if (cache[id]) return cache[id];
+    const t = new THREE.Texture(); t.source = b.source;
+    for (const k of ['colorSpace', 'wrapS', 'wrapT', 'anisotropy', 'flipY', 'magFilter', 'minFilter', 'generateMipmaps', 'premultiplyAlpha']) t[k] = b[k];
+    t.repeat.setScalar(size / WRAPS[key].tile); t.version = Math.max(1, b.version);
+    return cache[id] = t;
   }
   otherWrapKey() { const mine = this.s.wrapKey || RECIPE_WRAP[this.s.recipeId] || 'trees'; return Object.keys(WRAPS).find(k => k !== mine); }
 
@@ -1887,6 +1962,7 @@ export class Flow {
     this.zones.bomb = { obj: this.bomb, off: V(0, 0.06, 0), r: 0.09, hover: 0.12 };
     this.setHint('배쓰밤 완성!', '이제 선물을 포장하러 가볼까요?');
     this.setMarkers([]);
+    this.warmStage();                                    // anything new on the desk since the title screen: ready before the belt runs
     this.later(1.8, () => this.toWrap());
   }
 
@@ -1916,6 +1992,7 @@ export class Flow {
     this.fx.emit(wp(this.bomb, V(0, 0.05, 0)), { color: '#fff3b0', count: 50, speed: 0.4, life: 1.0 });
     this.setHint('배쓰밤 완성!', '이제 선물을 포장하러 가볼까요?');
     this.setMarkers([]);
+    this.warmStage();                                    // anything new on the desk since the title screen: ready before the belt runs
     this.later(1.8, () => this.toWrap());
   }
   sprinkleOn(n) {
@@ -1926,6 +2003,90 @@ export class Flow {
       s.position.set(Math.cos(a) * r, 0.04 + Math.random() * 0.04, Math.sin(a) * r);
       this.bomb.add(s);
     }
+  }
+
+  // ================================================================ pre-warm: no freeze when the next table rides in
+  // The first time WebGL draws a material with given settings it compiles a shader program, and the first time it draws a
+  // geometry / texture it uploads it. On Quest that is tens to hundreds of ms inside one frame, which was the freeze each
+  // time a table came in: tables 2 and 3 with the rolls and the basin, every object on the outgoing table (cut off at the
+  // wall = a new program variant), then the wrapping paper, gift box, hand letter, foam, ...
+  // So all of it is drawn once ahead of time, during the title screen (PC) and under the VR logo (headset): a stand-in
+  // that shares each mesh's geometry and textures, with a copy of its material (as is and with the wall clipping), drawn
+  // for one frame, tiny and under the floor. three.js keeps compiled programs and uploaded data, so later the real object
+  // finds everything ready.
+  warm(objs) {
+    const kit = this.warmKit ||= Object.assign(new THREE.Group(), { name: 'WarmUp' });
+    const done = this.warmDone ||= [new WeakSet(), new WeakSet()];
+    const planes = this.conv?.planes;
+    for (const r of objs) r?.traverse?.(o => {
+      if (!(o.isMesh || o.isPoints || o.isLine) || !o.geometry) return;
+      const src = [].concat(o.material);
+      if (src.some(m => m?.isShaderMaterial)) return;      // (cloning those would re-upload their textures)
+      for (const [vi, clip] of [[0, null], [1, planes]]) {
+        if (vi && !clip) continue;
+        const todo = src.filter(m => m && !done[vi].has(m) && !(vi === 0 && m.clippingPlanes?.length));
+        if (!todo.length) continue;
+        todo.forEach(m => done[vi].add(m));
+        const mats = src.map(m => { if (!m) return m; const n = m.clone(); n.onBeforeCompile = m.onBeforeCompile; n.customProgramCacheKey = m.customProgramCacheKey; n.clippingPlanes = clip; return n; });
+        const mm = Array.isArray(o.material) ? mats : mats[0];
+        let p;
+        if (o.isSkinnedMesh) { p = new THREE.SkinnedMesh(o.geometry, mm); p.bindMode = o.bindMode; p.bind(o.skeleton, o.bindMatrix); }
+        else if (o.isInstancedMesh) { p = new THREE.InstancedMesh(o.geometry, mm, o.count); p.instanceMatrix = o.instanceMatrix; p.instanceColor = o.instanceColor; }
+        else if (o.isPoints) p = new THREE.Points(o.geometry, mm);
+        else if (o.isLine) p = new (o.isLineSegments ? THREE.LineSegments : o.isLineLoop ? THREE.LineLoop : THREE.Line)(o.geometry, mm);
+        else p = new THREE.Mesh(o.geometry, mm);
+        p.frustumCulled = false; p.castShadow = o.castShadow; p.receiveShadow = o.receiveShadow;
+        kit.add(p);
+      }
+    });
+    this.warmPending ||= kit.children.length > 0;
+  }
+  // called from update(): the kit is in the scene for exactly one rendered frame
+  warmTick() {
+    const kit = this.warmKit; if (!kit) return;
+    if (kit.parent) { kit.removeFromParent(); kit.clear(); }            // drawn last frame: done (the programs stay cached)
+    if (!this.warmPending) return;
+    this.warmPending = false;
+    kit.position.set((LANE.x0 + LANE.x1) / 2, -3, LANE.stopZ); kit.scale.setScalar(0.001);   // under the floor, inside the lane
+    this.scene.add(kit);
+  }
+  // the things that only appear later, built now (kept for when their step comes)
+  warmExtras() {
+    const g = new THREE.Group();
+    for (const k of Object.keys(WRAPS)) {
+      g.add(PH.wrapPaper(this.wrapTexFor(0.3, k)), PH.giftBox(this.wrapTexFor(0.11, k)), PH.giftBox(this.wrapTexFor(0.11, k), '#bfe6ff'));
+      g.add(new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.03), new THREE.MeshStandardMaterial({ map: this.wrapTexFor(1, k), roughness: 0.8, side: THREE.DoubleSide })));   // torn paper
+    }
+    g.add(PH.envelope());
+    for (const shape of new Set(Object.values(RECIPES).map(r => r.shape))) g.add(PH.bathbomb(shape, '#ffffff'));
+    const ft = foamTexture();
+    g.add(new THREE.Mesh(new THREE.CircleGeometry(0.19, 8), new THREE.MeshStandardMaterial({ map: ft, emissiveMap: ft, transparent: true, opacity: 0.5, roughness: 0.9, depthWrite: false })));
+    g.add(new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.03), mat('#bfe6ff', { metalness: 0.3, roughness: 0.4 })));
+    return g;
+  }
+  // everything of the coming steps; once on the title screen, again (for the headset's settings) when VR starts / ends
+  prewarm() {
+    try {
+      const hl = this.ensureHandLetter();
+      this.warmX ||= this.warmExtras();
+      this.warm([this.table2, this.table3, this.group, this.book, hl?.anchor, this.warmX,
+        ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n)),
+        ...(this.garden?.items || []).map(it => it.mesh || it.obj)]);
+    } catch (e) { console.warn('prewarm', e); }
+  }
+  // just before a table moves: whatever was added since (the bath bomb, the gift, herbs left on the desk, models that
+  // finished loading late, ...). Only materials not warmed yet are drawn, so this is cheap.
+  warmStage() {
+    try { this.warm([this.table2, this.table3, this.group, this.book, ...(this.garden?.items || []).map(it => it.mesh || it.obj)]); } catch (e) { console.warn('warm', e); }
+  }
+  // title screen: wait (up to 20 s) for the wrap patterns, the paper roll rack and the recipe book, then warm up
+  prewarmWhenReady() {
+    const t0 = performance.now();
+    const go = () => {
+      const ready = Object.keys(WRAPS).every(k => this.wrapBase[k]) && (this.rack || this.rackFailed) && (this.rb || this.rbFailed);
+      if (ready || performance.now() - t0 > 20000) this.prewarm(); else setTimeout(go, 300);
+    };
+    go();
   }
 
   // ================================================================ conveyor: one table out to the left, the next one in from the right
@@ -1943,8 +2104,12 @@ export class Flow {
   beltSound(dur) {
     try {
       const ac = this.actx ||= new AudioContext(); if (ac.state === 'suspended') ac.resume();
-      const n = ac.sampleRate * dur, buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
-      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (0.5 + 0.5 * Math.sin(i / ac.sampleRate * 40));
+      const bufs = this.beltBufs ||= {};                 // made once (filling 6.5 s of noise took a frame on Quest)
+      let buf = bufs[dur];
+      if (!buf) {
+        const n = ac.sampleRate * dur, d = (buf = bufs[dur] = ac.createBuffer(1, n, ac.sampleRate)).getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (0.5 + 0.5 * Math.sin(i / ac.sampleRate * 40));
+      }
       const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
       f.type = 'lowpass'; f.frequency.value = 220; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.05, t + 0.8);
       g.gain.setValueAtTime(0.05, t + dur - 1); g.gain.linearRampToValueAtTime(0, t + dur);
@@ -2142,6 +2307,14 @@ export class Flow {
     this.s.step = 'letter';
     // the gift moves out of the way, to the table's left end (the letter takes the middle of the table)
     const gp = V(L.letterGift.x, wp(this.gift).y, L.letterGift.z); this.tweenTo(this.gift, gp, null, 0.8, () => this.restBelow(this.gift));
+    this.ensureHandLetter();
+    this.letterImage = null;
+    this.handLetter.show(); this.layLetter(true); this.stageSay('letter', 7);
+    this.setHint('09 손편지', '깃펜을 집어(꼬집거나 쥐어서) 이름 모를 산타에게 그림편지를 그려보세요. 왼쪽 물감 통에 펜 끝을 담그면 색이 바뀌어요. 다 그리면 오른쪽 맨 아래 [보내기]를 잠시 누르고 있어요. (PC: 종이 위에서 왼쪽 버튼을 누른 채 끌어서 그리기)');
+    this.setMarkers([]);
+  }
+  // the hand letter is built during the title screen (prewarm), not when its step starts
+  ensureHandLetter() {
     if (!this.handLetter) {
       const hl = this.handLetter = createHandLetter({
         renderer: this.renderer, scene: this.scene, camera: this.camera,
@@ -2156,11 +2329,9 @@ export class Flow {
       hl.onSend = () => this.sfx('letter');
       hl.onDone = () => this.finishLetter();
       hl.onColor = () => Foley.press?.(wp(hl.letter.paper));   // a soft tap when a paint pot is picked
+      hl.hide();                                           // made early now: nothing of it shows until its step (stand / shadow too)
     }
-    this.letterImage = null;
-    this.handLetter.show(); this.layLetter(true); this.stageSay('letter', 7);
-    this.setHint('09 손편지', '깃펜을 집어(꼬집거나 쥐어서) 이름 모를 산타에게 그림편지를 그려보세요. 왼쪽 물감 통에 펜 끝을 담그면 색이 바뀌어요. 다 그리면 오른쪽 맨 아래 [보내기]를 잠시 누르고 있어요. (PC: 종이 위에서 왼쪽 버튼을 누른 채 끌어서 그리기)');
-    this.setMarkers([]);
+    return this.handLetter;
   }
   // The letter lies flat and level on the wrapping table, the whole sheet with its paint pots (left) and buttons (right)
   // on the table top, its top edge away from the player. (The module would float it in front of the eyes, tilted, and on
@@ -2268,7 +2439,7 @@ export class Flow {
       const p0 = wp(this.recvBox);
       this.tween(0.8, k => { const e = ease.inOut(k); this.recvBox.position.copy(this.group.worldToLocal(p0.clone().lerp(wp(S.anchors.hands, V(0, -0.03, 0)), e))); this.recvBox.scale.setScalar(0.3 + 0.7 * e); },
         () => {
-          this.s.step = 'receive'; this.sfx('arrive');
+          this.s.step = 'receive'; this.sfx('arrive'); this.warmStage();
           this.setHint('다른 산타의 선물이 도착했어요!', '니콜라스가 내민 선물 상자를 손으로 만지거나 잡아서 받아주세요. (PC: 클릭)');
           this.setMarkers([this.recvBox]);
         });
@@ -2453,6 +2624,7 @@ export class Flow {
   }
   onReleased(o, holder) {
     const st = this.s.step, id = o.userData.ing;
+    if (o === this.knife) return this.sheathKnife();                         // let go anywhere: the knife slides back into its block
     // ingredients that go to the board first
     if ((ING[id]?.action === 'cutSqueeze' && (o === this.fruits[id])) || (id === 'ginger' && !o.userData.squeeze)) {
       if (this.over(o, this.zones.board)) {
@@ -2460,7 +2632,7 @@ export class Flow {
         if (this.board.userData.item && this.board.userData.item !== o) { this.toast('도마 위에 이미 재료가 있어요'); return this.homeOrFloat(o); }
         this.board.userData.item = o; o.userData.onBoard = true;
         this.tweenTo(o, wp(this.board, V(0, 0.024, 0)), new THREE.Quaternion(), 0.3);
-        this.setHint('04 손질 · 자르기', `칼을 집어 ${ING[id].name} 위로 한 번 내려주세요. (PC: 칼을 클릭한 채 Space)`);
+        this.setHint('04 손질 · 자르기', `칼꽂이에서 칼을 뽑아 ${ING[id].name} 위로 한 번 내려주세요. (PC: 칼을 클릭한 채 Space)`);
         this.setMarkers([this.knife]);
         return;
       }
@@ -2586,6 +2758,7 @@ export class Flow {
     for (const x of [...this.timers]) { x.t -= dt; if (x.t <= 0) { this.timers.splice(this.timers.indexOf(x), 1); x.fn(); } }
     for (const x of [...this.tweens]) { x.t += dt; const k = Math.min(1, x.t / x.dur); x.upd(k); if (k >= 1) { this.tweens.splice(this.tweens.indexOf(x), 1); x.done?.(); } }
     this.conv?.update(dt);
+    this.warmTick();
     for (const d of this.drawers) {
       if (d.ds && d.ds.t > 0.12 && !(d.item && d.item.parent)) this.spawnDrawerItem(d);   // an open drawer holds its ingredient
       if (d.item?.userData.inDrawer) d.item.visible = d.ds.t > 0.1;                     // tucked away while the drawer is shut
@@ -2674,6 +2847,7 @@ export class Flow {
         if (b.userData.pourT > 1.0) { b.userData.pourT = 0; if (this.addToMortar(null, id)) { /* bottle stays in hand */ } }
       } else b.userData.pourT = 0;
     }
+    if (this.draw) this.updateDraw();                                        // a hand drawing the knife out of its block
     // knife touching what lies on the board (XR)
     if (this.held(this.knife) && this.knife.userData.holder !== 'mouse' && this.board.userData.item) {
       if (this.bladeTouches(this.board.userData.item)) this.tryCut();         // only the blade cuts, not the hand holding the knife
