@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // chalkboard UI kit (rush-xr-ui): Santa's dialogue board, the ingredient marker (ring + arrow) and the hand-motion guide
 import { DialoguePanel, GuidePanel, Marker } from './rush-xr-ui.js';
 // the LUSH recipe book module (modules/recipe-book, used as it came): opening animation, emotion page, recipe page + quests
@@ -376,14 +377,44 @@ const PH = {
     handle.position.set(0, 0.006, 0.15); g.add(handle);
     g.userData.handle = handle; return g;
   },
+  // v2: a nicer wrapped box: softly rounded edges, satin ribbon with a sheen, a two-loop bow with tails, paper creases at the edges
   giftBox(tex, ribbon = '#ffd34d') {
-    const g = new THREE.Group();
-    const box = mesh(new THREE.BoxGeometry(0.11, 0.09, 0.11), new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0xc8333a, roughness: 0.8 })); box.position.y = 0.045; g.add(box);
-    const rm = mat(ribbon, { metalness: 0.3, roughness: 0.4 });
-    const r1 = mesh(new THREE.BoxGeometry(0.115, 0.092, 0.018), rm); r1.position.y = 0.045; g.add(r1);
-    const r2 = mesh(new THREE.BoxGeometry(0.018, 0.092, 0.115), rm); r2.position.y = 0.045; g.add(r2);
-    const bow = mesh(new THREE.TorusKnotGeometry(0.012, 0.004, 40, 6, 2, 3), rm); bow.position.y = 0.097; g.add(bow);
-    g.userData.lidParts = [bow]; return g;
+    const g = new THREE.Group(), B = 0.11, H = 0.09;
+    const box = mesh(new RoundedBoxGeometry(B, H, B, 2, 0.006), new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0xc8333a, roughness: 0.62, metalness: 0.02 }));
+    box.position.y = H / 2; g.add(box);
+    const rm = new THREE.MeshPhysicalMaterial({ color: ribbon, roughness: 0.38, metalness: 0.15, sheen: 1, sheenColor: new THREE.Color('#fff6dc'), sheenRoughness: 0.35, clearcoat: 0.3, clearcoatRoughness: 0.4 });
+    const r1 = mesh(new RoundedBoxGeometry(B + 0.004, H + 0.003, 0.02, 1, 0.0015), rm); r1.position.y = H / 2; g.add(r1);
+    const r2 = mesh(new RoundedBoxGeometry(0.02, H + 0.003, B + 0.004, 1, 0.0015), rm); r2.position.y = H / 2; g.add(r2);
+    const bow = new THREE.Group(); bow.position.y = H + 0.004; g.add(bow);
+    for (const sg of [-1, 1]) {
+      const loop = mesh(new THREE.TorusGeometry(0.019, 0.005, 8, 22), rm); loop.scale.set(1.25, 0.75, 0.55);
+      loop.position.set(sg * 0.02, 0.012, 0); loop.rotation.set(0, 0, sg * 0.45); bow.add(loop);
+      const tail = mesh(new THREE.BoxGeometry(0.012, 0.0015, 0.045), rm); tail.position.set(sg * 0.012, 0.002, 0.022); tail.rotation.set(0.25, sg * 0.5, 0); bow.add(tail);
+    }
+    const knot = mesh(new THREE.SphereGeometry(0.008, 12, 8), rm); knot.scale.set(1, 0.8, 0.9); knot.position.y = 0.008; bow.add(knot);
+    g.userData.lidParts = [bow]; g.userData.ribbons = [r1, r2]; g.userData.bow = bow; return g;
+  },
+  // v2: the wrapping paper you fold yourself: a base square under the bath bomb and four flaps (a wall + a top half each) that
+  // fold up one by one when you touch their tab
+  foldWrap(tex) {
+    const g = new THREE.Group(), B = 0.112, Hh = 0.092, T = 0.06;
+    const m = new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0xc8333a, roughness: 0.7, side: THREE.DoubleSide });
+    const base = mesh(new THREE.PlaneGeometry(B, B).rotateX(-Math.PI / 2), m); base.position.y = 0.002; g.add(base);
+    const flaps = [];
+    [0, Math.PI / 2, Math.PI, Math.PI * 1.5].forEach((a, i) => {
+      const piv = new THREE.Group(); piv.rotation.y = a; piv.position.set(Math.cos(a) * B / 2, 0.002 + i * 0.0004, -Math.sin(a) * B / 2); g.add(piv);
+      const wall = mesh(new THREE.PlaneGeometry(Hh, B).rotateX(-Math.PI / 2).translate(Hh / 2, 0, 0), m); piv.add(wall);
+      const hinge = new THREE.Group(); hinge.position.x = Hh + i * 0.0014; piv.add(hinge);
+      const top = mesh(new THREE.PlaneGeometry(T, B).rotateX(-Math.PI / 2).translate(T / 2, 0, 0), m); hinge.add(top);
+      const tab = mesh(new THREE.BoxGeometry(0.018, 0.008, 0.05), mat(0xffd34d, { emissive: new THREE.Color(0x664400) }), 'FoldTab');
+      tab.position.set(T - 0.006, 0.004, 0); tab.visible = false; hinge.add(tab);
+      flaps.push({ piv, hinge, tab });
+    });
+    g.userData.flaps = flaps;
+    const spool = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.03, 16).rotateZ(Math.PI / 2), mat(0xd8a63a, { metalness: 0.4, roughness: 0.35, emissive: new THREE.Color(0x332200) }), 'RibbonSpool');
+    spool.position.set(0, Hh + 0.03, 0); spool.visible = false; g.add(spool);
+    g.userData.spool = spool;
+    return g;
   },
   envelope() {
     const g = new THREE.Group();
@@ -1049,6 +1080,7 @@ export class Flow {
       for (const d of this.drawers) list.push(d.obj, d.tag);
       if (this.lid && this.lid.visible) list.push(this.lid);
       if (this.wrapHandle && this.wrapHandle.visible) list.push(this.wrapHandle);
+      if (this.foldTab?.visible && ['wrapFold', 'wrapRibbon'].includes(this.s.step)) list.push(this.foldTab);
     }
     if (this.rack && this.s.step === 'wrapPull' && !this.paperDrag) this.rack.rolls.forEach((r, i) => list.push(...this.rack.getRollMeshes(i)));   // paper rolls: press and pull
     if (this.recvBox && this.recvBox.visible && this.s.step === 'receive') list.push(this.recvBox);   // later it is grabbed, not clicked
@@ -1067,7 +1099,7 @@ export class Flow {
   clickHit(h, who = 'mouse') {
     const o = h.object;
     const owner = (x) => { for (let q = x; q; q = q.parent) { if (q.userData.panel) return { panel: q.userData.panel }; if (this.drawers.some(d => d.obj === q || d.tag === q)) return { drawer: this.drawers.find(d => d.obj === q || d.tag === q) };
-      if (q === this.lid) return { lid: true }; if (q === this.wrapHandle) return { wrap: true }; if (q === this.recvBox) return { recv: true }; } return {}; };
+      if (q === this.lid) return { lid: true }; if (q === this.wrapHandle) return { wrap: true }; if (q === this.foldTab) return { fold: true }; if (q === this.recvBox) return { recv: true }; } return {}; };
     if (this.s.step === 'wrapPull' && this.rollOfMesh(o) >= 0) {             // a paper roll: pull it (mouse: drag on a plane facing the view)
       const i = this.rollOfMesh(o);
       if (who === 'mouse') {
@@ -1086,6 +1118,7 @@ export class Flow {
     } else if (w.drawer) this.toggleDrawer(w.drawer);
     else if (w.lid) this.lidClick();
     else if (w.wrap) this.coverWrap();
+    else if (w.fold) this.s.step === 'wrapRibbon' ? this.tieRibbon() : this.foldFlap();
     else if (w.recv) this.takeGift();
     else return false;
     return true;
@@ -1119,6 +1152,7 @@ export class Flow {
       if (this.recvBox?.visible && this.s.step === 'receive' && f.p.distanceTo(wp(this.recvBox, V(0, 0.05, 0))) < 0.12) this.takeGift();
       // wrap handle: pinch it and lay it over the bath bomb (or just touch it)
       if (this.wrapHandle?.visible && this.s.step === 'wrapCover' && f.p.distanceTo(wp(this.wrapHandle)) < 0.05) this.coverWrap();
+      if (this.foldTab?.visible && f.p.distanceTo(wp(this.foldTab)) < 0.045) { if (this.s.step === 'wrapFold') this.foldFlap(); else if (this.s.step === 'wrapRibbon') this.tieRibbon(); }
     }
     // pressing the mold lid: hands (palms or fingers, one or both) over the mold push the lid down; at the bottom it closes
     if (this.s.step === 'press' && this.lid && !this.held(this.lid)) {
@@ -2347,25 +2381,69 @@ export class Flow {
     });
   }
   wrapPlaced() {
-    this.s.step = 'wrapCover';
+    this.s.step = 'wrapFold';
     this.forceRelease(this.bomb); this.ungrab(this.bomb); this.unfloat(this.bomb);
     this.tweenTo(this.bomb, wp(this.wrap, V(0, 0.003, 0)), new THREE.Quaternion(), 0.3);
-    this.wrapHandle.visible = true;
-    this.setHint('08 포장 · 감싸기', '포장지 앞쪽 끝(노란 손잡이)을 잡고 배쓰밤 위로 덮어주세요. 리본은 자동으로 묶여요. (PC: 노란 손잡이 클릭)');
-    this.setMarkers([this.wrapHandle]); this.stageSay('wrapCover');
+    // v2: the flat sheet becomes a foldable one (same paper): fold the four flaps up yourself, then tie the ribbon
+    const fw = this.foldW = PH.foldWrap(this.wrapTexFor(0.11));
+    fw.position.copy(this.wrap.position); fw.quaternion.copy(this.wrap.quaternion); this.group.add(fw); this.conv.clip?.(fw);
+    const sheet = this.wrap.userData.placeholder; this.tween(0.35, k => sheet.scale.setScalar(Math.max(0.001, 1 - k)), () => { sheet.visible = false; });
+    fw.scale.setScalar(0.001); this.tween(0.35, k => fw.scale.setScalar(Math.max(0.001, ease.out(k))));
+    this.foldI = 0; this.later(0.4, () => this.nextFold());
   }
-  coverWrap() {
-    if (this.s.step !== 'wrapCover') return;
+  nextFold() {
+    const F = this.foldW.userData.flaps;
+    if (this.foldI >= F.length) return this.toRibbon();
+    const tab = this.foldTab = F[this.foldI].tab; tab.visible = true;
+    this.setHint('08 포장 · 접기', `노란 탭을 손가락으로 톡 건드리거나 잡으면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 탭 클릭)`);
+    this.setMarkers([tab]); if (this.foldI === 0) this.stageSay('wrapCover');
+  }
+  foldFlap() {
+    if (this.s.step !== 'wrapFold' || this.folding) return;
+    const f = this.foldW.userData.flaps[this.foldI]; this.folding = true; f.tab.visible = false; this.setMarkers([]);
+    Foley.rustle(wp(f.piv)); this.sfx('wrap');
+    this.tween(0.42, k => { f.piv.rotation.z = Math.PI / 2 * ease.inOut(k); }, () => {
+      this.tween(0.32, k => { f.hinge.rotation.z = Math.PI / 2 * ease.inOut(k); }, () => {
+        Foley.rustle(wp(f.hinge)); this.fx.emit(wp(f.hinge, V(0.02, 0, 0)), { color: '#fff3c4', count: 8, speed: 0.15, life: 0.6, kind: 'spark', size: 0.8 });
+        this.folding = false; this.foldI++; this.nextFold();
+      });
+    });
+  }
+  toRibbon() {
+    this.s.step = 'wrapRibbon';
+    const sp = this.foldW.userData.spool; sp.visible = true; sp.scale.setScalar(0.01); this.tween(0.4, k => sp.scale.setScalar(Math.max(0.01, ease.back(k))));
+    this.foldTab = sp;
+    this.setHint('08 포장 · 리본', '금색 리본 실패를 건드리면 리본이 감기고 매듭이 묶여요. (PC: 클릭)');
+    this.setMarkers([sp]);
+  }
+  tieRibbon() {
+    if (this.s.step !== 'wrapRibbon') return;
+    this.foldW.userData.spool.visible = false; this.setMarkers([]);
+    this.coverWrap(true);
+  }
+  coverWrap(tied = false) {
+    if (this.s.step !== 'wrapCover' && !(tied && this.s.step === 'wrapRibbon')) return;
     this.s.step = 'wrapped'; this.sfx('wrap');
     const c = wp(this.wrap);
-    this.fx.emit(c.clone().add(V(0, 0.06, 0)), { color: '#ffd34d', count: 50, speed: 0.4, life: 0.9, kind: 'spark' });
     this.wrap.visible = false; this.bomb.visible = false; this.wrapHandle.visible = false;
+    if (this.foldW) { const fw = this.foldW; this.later(0.05, () => { fw.visible = false; }); }
     this.gift = this.make('giftBox', () => PH.giftBox(this.wrapTexFor(0.11)));
-    this.gift.position.copy(this.group.worldToLocal(c.clone())); this.gift.scale.setScalar(0.01); this.group.add(this.gift);
-    this.tween(0.6, k => this.gift.scale.setScalar(Math.max(0.01, ease.back(k))));
+    this.gift.position.copy(this.group.worldToLocal(c.clone())); this.group.add(this.gift);
+    const ph = this.gift.userData.placeholder, rb = ph?.userData.ribbons || [], bow = ph?.userData.bow;
+    if (tied && rb.length) {
+      // the ribbon runs round the box (bands grow out from the top), then the bow pops up
+      rb.forEach(r => r.scale.set(1, 0.01, 1)); if (bow) bow.scale.setScalar(0.01);
+      this.tween(0.6, k => rb.forEach(r => r.scale.set(1, Math.max(0.01, ease.out(k)), 1)), () => {
+        Foley.rustle(c); if (bow) this.tween(0.45, k => bow.scale.setScalar(Math.max(0.01, ease.back(k))));
+        this.fx.emit(c.clone().add(V(0, 0.1, 0)), { color: '#ffd34d', count: 40, speed: 0.4, life: 0.9, kind: 'spark' });
+      });
+    } else {
+      this.fx.emit(c.clone().add(V(0, 0.06, 0)), { color: '#ffd34d', count: 50, speed: 0.4, life: 0.9, kind: 'spark' });
+      this.gift.scale.setScalar(0.01); this.tween(0.6, k => this.gift.scale.setScalar(Math.max(0.01, ease.back(k))));
+    }
     this.setHint('포장 완료!', '리본까지 예쁘게 묶였어요.');
     this.setMarkers([]);
-    this.later(1.6, () => this.toLetter());
+    this.later(tied ? 2.0 : 1.6, () => this.toLetter());
   }
 
   // ================================================================ 09 hand letter (modules/hand-letter.js, used as it came)
