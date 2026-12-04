@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 // chalkboard UI kit (rush-xr-ui): Santa's dialogue board, the ingredient marker (ring + arrow) and the hand-motion guide
 import { DialoguePanel, GuidePanel, Marker } from './rush-xr-ui.js';
 // the LUSH recipe book module (modules/recipe-book, used as it came): opening animation, emotion page, recipe page + quests
@@ -24,6 +25,8 @@ import { createConveyor, LANE } from './conveyor.js';
 import { Foley, grabSound } from './foley.js';
 // LUSH bath bomb models (LUSH_BathBombs_module): the real bath bomb that comes out of the mold
 import { createBathBombs } from './bathbombs/BathBombs.js';
+// the paper roll rack from PaperRollRack_Share (web/src/wrapping-paper.js, used as it came): pull a roll, the paper comes off it
+import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
 const BOMB_OF_SHAPE = { tree: 'tree', santa: 'santa', gingerbread: 'ginger', snowflake: 'drift', round: 'silent', snowman: 'snowman' };
 let bathBombs = null;
 const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: the model for a recipe's mold shape
@@ -102,19 +105,27 @@ export const STAGE_LINES = {
   open:    'Now let’s lift the lid. How exciting!',
   decorPlace: 'Pick up the decoration and place it on the bath bomb.',
   decorSprinkle: 'Tilt the shaker and sprinkle it over the bath bomb.',
-  wrap:    'Here comes the wrapping table! Put the bath bomb on the wrapping paper.',
+  wrapPull: 'Here comes the wrapping table! Pick a paper you like and pull it off the roll.',
+  wrap:    'Lovely paper! Now put the bath bomb on it.',
   wrapCover: 'Grab the yellow handle and fold the paper over.',
   letter:  'Shall we write a letter to an unknown Santa? Press Send when you’re done!',
   basin:   'Place the gift you received over the basin.'
 };
 // gift-wrap papers (PaperRollRack_Share/web/textures): tile = metres one image covers, as in its paper-config.json
-let _paperWhite = null; const PAPER_WHITE = () => _paperWhite || (_paperWhite = Object.assign(new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1), { needsUpdate: true }));
 const WRAPS = {
   trees:       { file: 'assets/wrap/T_GiftWrap_Trees.jpg', tile: 0.1257 },
   gingerbread: { file: 'assets/wrap/T_GiftWrap_Gingerbread.jpg', tile: 0.2513 },
   stripes:     { file: 'assets/wrap/T_GiftWrap_Stripes.jpg', tile: 0.10 }
 };
 const RECIPE_WRAP = { christmasTree: 'trees', magicalSanta: 'stripes', gingerbread: 'gingerbread', snowdrift: 'trees', silentNight: 'stripes', snowmanDreaming: 'gingerbread' };
+// The paper roll rack on the wrapping table (PaperRollRack_Share: its own glb, textures shrunk for Quest). One roll per pattern,
+// top to bottom; pull one toward you and at `pull` metres (rack units) it tears off on its own and lands flat on the table.
+const RACK = {
+  model: 'assets/models/PaperRollRack.glb', scale: 0.73,      // the same size the rack had in room.glb
+  pull: 0.34,                                                 // how far to pull (rack units = 0.25 m in the room) before it tears
+  tear: 0.45,                                                 // seconds for the tear to run across the paper
+  rolls: [['Roll_01', 'trees', 0.305], ['Roll_02', 'gingerbread', 0.381], ['Roll_03', 'stripes', 0.457]]   // name, pattern, paper width
+};
 const LID_UP = 0.09;           // how high the mold lid hovers before the hands press it down
 // hand-motion guide board: fixed on the far edge of the making desk (x = far edge, z = across the desk), leaning back `tilt` degrees
 const GUIDE = { x: 0.19, z: -0.32, lift: 0.04, tilt: 45, scale: 0.9, stageComp: 1 };
@@ -142,14 +153,15 @@ const L = {
   firPot:  new THREE.Vector3(0.40, DESK_Y + 0.241, 0.43),       // the eucalyptus pot, on top of the drawer chest (chest top = desk + 0.241)
   drawers: ['cedarwood', 'rosewood', 'ginger', 'cinnamon', 'vanilla', 'fir'],   // the chest's drawers, top row left to right, then the bottom row
   drawerOut: new THREE.Vector3(0.46, DESK_Y + 0.06, 0.33),    // drawer items fly over from the cabinet (back-left of the desk) and land here
-  wrap:    new THREE.Vector3(0.62, DESK_Y, 0.02),
+  wrap:    new THREE.Vector3(0.67, DESK_Y, 0.02),               // the cut paper lands here, in front of the roll rack
   letter:  new THREE.Vector3(0.58, DESK_Y, 0.02),              // centre of the letter + paint pots + buttons, flat on the wrapping table
   letterGift: new THREE.Vector3(0.55, DESK_Y, 0.52),          // the wrapped gift waits at the table's left end while you write
   santa:   new THREE.Vector3(-0.45, 0, -0.55),               // where Nicolas stops to greet you (across the desk, left of the door)
   santaAside: new THREE.Vector3(-0.72, 0, -1.25),            // where he stands and watches once the recipe book is open
   // CONVEYOR: the bath bomb / received gift float here while the tables change (above the passing tables, in front of the player)
   hold:    new THREE.Vector3(0.64, 1.30, 0.02),
-  rolls:   new THREE.Vector3(0.30, DESK_Y, 0.02),               // the paper rolls on the wrapping table (back, middle)
+  holdWrap: new THREE.Vector3(0.62, 1.24, -0.40),             // while you pick a paper the bath bomb waits to your right, clear of the roll rack
+  rolls:   new THREE.Vector3(0.40, DESK_Y, 0.02),               // the paper roll rack on the wrapping table (middle, its front toward the player, in reach)
   santaGive: new THREE.Vector3(1.22, 0, -1.15),               // Nicolas stands here (player's right, past the side desk) to take / give
   basin:   new THREE.Vector3(0.58, DESK_Y, -0.065),            // the basin in the middle of the basin table
   chimney: new THREE.Vector3(-0.42, 0.45, 0.50)              // index.html sets it from the fireplace logs
@@ -694,17 +706,9 @@ export class Flow {
     // table 3 = a water basin. Tables 2 and 3 wait behind the right wall. The fireplace no longer takes part: it just glows.
     this.conv = createConveyor({ scene: this.scene, root: this.root, colliders: this.colliders || [], garden: this.garden });
     this.table2 = this.conv.deskCopy('Table2_Wrapping');
-    const rolls = this.root.getObjectByName('PaperRollRack');
-    if (rolls) {
-      rolls.visible = true; this.root.updateMatrixWorld(true);
-      const bb = new THREE.Box3().setFromObject(rolls), sz = bb.getSize(V());
-      const piv = new THREE.Group(); this.root.add(piv); piv.position.copy(bb.getCenter(V())).setY(bb.min.y); piv.updateMatrixWorld(true); piv.attach(rolls);
-      piv.rotation.y = (sz.x > sz.z ? Math.PI / 2 : 0) + Math.PI;  // rolls lie along the table, the open front toward the player
-      piv.position.set(L.rolls.x, DESK_Y + 0.002, L.rolls.z + this.table2.position.z);   // the table waits behind the wall
-      piv.updateMatrixWorld(true); this.table2.attach(rolls); piv.removeFromParent();
-      this.conv.live(rolls); this.conv.clip(rolls);
-      this.rollPatterns(rolls);
-    }
+    // the old paper rolls of room.glb are replaced by the interactive rack (loadPaperRack)
+    this.root.getObjectByName('PaperRollRack')?.removeFromParent();
+    this.loadPaperRack();
     this.table3 = this.conv.deskCopy('Table3_Basin');
     this.basin = this.make('basin', PH.basinBowl); this.basin.position.copy(L.basin); this.table3.add(this.basin); this.conv.clip(this.basin);
     this.zones.basin = { obj: this.basin, off: V(0, 0.13, 0), r: 0.22, hover: 0.12 };
@@ -742,57 +746,56 @@ export class Flow {
     return f;
   }
 
-  // The paper on the three rolls of the rack: room.glb only has the baked light on plain paper (the PaperRollRack pack puts
-  // its patterns on at run time). Wrap each roll's paper in its pattern from the pack (Trees / Gingerbread / Stripes, same
-  // tile sizes as its paper-config.json), around the roll's axis, on top of the baked shading.
-  rollPatterns(rack) {
-    const CFG = [['Roll_01', 'trees'], ['Roll_02', 'gingerbread'], ['Roll_03', 'stripes']];
-    rack.updateMatrixWorld(true);
-    for (const [name, key] of CFG) {
-      const ctrl = rack.getObjectByName(name), paper = rack.getObjectByName(name + '_Paper'); if (!ctrl || !paper) continue;
-      const w2c = new THREE.Matrix4().copy(ctrl.matrixWorld).invert();
-      // the roll axis = the longest side of the paper in the roll's own space; radius = distance from that axis
-      const meshes = []; paper.traverse(m => { if (m.isMesh) meshes.push(m); });
-      const bb = new THREE.Box3(), v = V();
-      for (const m of meshes) { const P = m.geometry.attributes.position; for (let i = 0; i < P.count; i++) bb.expandByPoint(v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld).applyMatrix4(w2c)); }
-      const sz = bb.getSize(V()), c = bb.getCenter(V()), ax = sz.x >= sz.y && sz.x >= sz.z ? 0 : sz.y >= sz.z ? 1 : 2;
-      const R = Math.max(...[0, 1, 2].filter(i => i !== ax).map(i => sz.getComponent(i))) / 2;
-      const uni = { uPat: { value: PAPER_WHITE() }, uW2C: { value: new THREE.Matrix4() }, uC: { value: c }, uR: { value: R }, uTu: { value: WRAPS[key].tile }, uTv: { value: WRAPS[key].tile }, uAx: { value: ax } };
-      this.rollTexTotal = (this.rollTexTotal || 0) + 1;
-      new THREE.TextureLoader().load(WRAPS[key].file, t => {
-        this.rollTexLoaded = (this.rollTexLoaded || 0) + 1;
-        t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
-        uni.uPat.value = t; uni.uTv.value = WRAPS[key].tile * t.image.height / t.image.width;
-        for (const m of meshes) { [].concat(m.material).forEach(mt => { if (mt) mt.needsUpdate = true; }); }
+  // The paper roll rack (PaperRollRack_Share): its glb (textures shrunk to 512 px, the small parts' normal maps dropped) and
+  // its WrappingPaperRack module, which makes the paper come off a roll as it is pulled and tears it off. Loaded in the
+  // background while the player makes the bath bomb; it stands on the wrapping table, which waits behind the right wall.
+  async loadPaperRack() {
+    try {
+      const rack = new WrappingPaperRack({
+        model: RACK.model,
+        rolls: RACK.rolls.map(([name, key, w]) => ({ name, image: WRAPS[key].file, tileWidth: WRAPS[key].tile, paperWidth: w, offsetU: 0, backColor: '#f3f0e8' })),
+        interaction: { maxPull: 0.9, retractOnRelease: true, retractSpeed: 1.6, maxPieces: 2 }
+      }, { renderer: this.renderer });
+      await rack.load();
+      this.mergeRackParts(rack);
+      rack.root.scale.setScalar(RACK.scale);
+      rack.root.rotation.y = Math.PI / 2;                          // the rolls lie along the table, their front (+z) toward the player
+      rack.root.position.set(L.rolls.x, DESK_Y + 0.002, L.rolls.z);
+      this.table2.add(rack.root);
+      rack.root.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
+      this.conv.live(rack.root); this.conv.clip(rack.root);
+      rack.update(0);
+      this.rack = rack;
+    } catch (e) { this.rackFailed = true; console.warn('[paper rack] not loaded, the paper unrolls by itself instead', e); }
+  }
+  // Quest: the rack is ~35 small meshes. The parts that never move (frame, cutters, dowels, caps) become one mesh per material
+  // (35 -> ~13 draw calls); the rolls' paper and cores stay as they are (the module spins and patterns them).
+  mergeRackParts(rack) {
+    const root = rack.root; root.updateMatrixWorld(true);
+    const inv = root.matrixWorld.clone().invert(), moving = new Set();
+    for (const r of rack.rolls) for (const n of [r.spin, r.paperNode, r.coreNode, r.pivot]) n?.traverse(o => moving.add(o));
+    const byMat = new Map();
+    rack.model.traverse(o => {
+      if (!o.isMesh || moving.has(o) || Array.isArray(o.material)) return;
+      const k = o.material.uuid; if (!byMat.has(k)) byMat.set(k, []); byMat.get(k).push(o);
+    });
+    for (const list of byMat.values()) {
+      if (list.length < 2) continue;
+      const geos = list.map(m => {
+        // plain float copies (the glb's attributes differ in layout, which mergeGeometries refuses)
+        const src = m.geometry, g = new THREE.BufferGeometry();
+        for (const [a, n] of [['position', 3], ['normal', 3], ['uv', 2]]) {
+          const A = src.attributes[a], out = new Float32Array(src.attributes.position.count * n);
+          if (A) for (let i = 0; i < A.count; i++) for (let c = 0; c < n; c++) out[i * n + c] = c === 0 ? A.getX(i) : c === 1 ? A.getY(i) : A.getZ(i);
+          g.setAttribute(a, new THREE.BufferAttribute(out, n));
+        }
+        g.setIndex(src.index ? Array.from(src.index.array) : [...Array(src.attributes.position.count).keys()]);
+        return g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
       });
-      for (const m of meshes) {
-        m.material = [].concat(m.material).map(mt => {
-          const n = mt.clone(); n.name = (mt.name || '') + '_Pattern';
-          n.customProgramCacheKey = () => 'rollpattern';
-          n.onBeforeCompile = sh => {
-            Object.assign(sh.uniforms, uni);
-            const decl = 'uniform sampler2D uPat; uniform mat4 uW2C; uniform vec3 uC; uniform float uR, uTu, uTv; uniform int uAx; varying vec3 vRP;';
-            sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\n' + decl)
-              .replace('#include <begin_vertex>', '#include <begin_vertex>\n vRP = (uW2C * modelMatrix * vec4(transformed, 1.0)).xyz - uC;');
-            sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + decl)
-              .replace('#include <map_fragment>', `#include <map_fragment>
-                {
-                  float along = uAx == 0 ? vRP.x : uAx == 1 ? vRP.y : vRP.z;
-                  vec2 q = uAx == 0 ? vRP.yz : uAx == 1 ? vRP.zx : vRP.xy;
-                  float a = atan(q.x, q.y), a2 = a < 0.0 ? a + 6.28318530718 : a;
-                  vec2 uv = vec2(along / uTu, a * uR / uTv), uv2 = vec2(uv.x, a2 * uR / uTv);
-                  vec2 dx = dFdx(uv), dy = dFdy(uv), dx2 = dFdx(uv2), dy2 = dFdy(uv2);
-                  if (dot(dx2, dx2) + dot(dy2, dy2) < dot(dx, dx) + dot(dy, dy)) { dx = dx2; dy = dy2; }
-                  vec4 pat = textureGrad(uPat, uv, dx, dy);
-                  float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-                  diffuseColor.rgb = pat.rgb * clamp(lum * 1.35, 0.0, 1.25);   // the pattern, lit by the baked paper shading
-                }`);
-          };
-          return n;
-        });
-        if (m.material.length === 1) m.material = m.material[0];
-        m.onBeforeRender = () => { uni.uW2C.value.copy(ctrl.matrixWorld).invert(); };
-      }
+      const merged = mergeGeometries(geos, false); if (!merged) continue;
+      const m = new THREE.Mesh(merged, list[0].material); m.name = 'Rack_' + (list[0].material.name || 'Merged');
+      root.add(m);
+      for (const o of list) { o.visible = false; o.removeFromParent(); }
     }
   }
 
@@ -1022,7 +1025,7 @@ export class Flow {
       this.onClick(ray);
     });
     addEventListener('pointerup', (e) => {
-      if (e.button === 0) this.pressHold = null;
+      if (e.button === 0) { this.pressHold = null; this.releasePull('mouse'); }
     });
     c.addEventListener('wheel', (e) => { if (this.mouseObj) this.mouseDepth = THREE.MathUtils.clamp(this.mouseDepth - e.deltaY * 0.0006, 0.25, 1.0); }, { passive: true });
     // VR: the Dear Stranger logo stays in front of the eyes for 2 s on black, fades out, then the experience begins
@@ -1043,6 +1046,7 @@ export class Flow {
       if (this.lid && this.lid.visible) list.push(this.lid);
       if (this.wrapHandle && this.wrapHandle.visible) list.push(this.wrapHandle);
     }
+    if (this.rack && this.s.step === 'wrapPull' && !this.paperDrag) this.rack.rolls.forEach((r, i) => list.push(...this.rack.getRollMeshes(i)));   // paper rolls: press and pull
     if (this.recvBox && this.recvBox.visible && this.s.step === 'receive') list.push(this.recvBox);   // later it is grabbed, not clicked
     return list;
   }
@@ -1060,6 +1064,15 @@ export class Flow {
     const o = h.object;
     const owner = (x) => { for (let q = x; q; q = q.parent) { if (q.userData.panel) return { panel: q.userData.panel }; if (this.drawers.some(d => d.obj === q || d.tag === q)) return { drawer: this.drawers.find(d => d.obj === q || d.tag === q) };
       if (q === this.lid) return { lid: true }; if (q === this.wrapHandle) return { wrap: true }; if (q === this.recvBox) return { recv: true }; } return {}; };
+    if (this.s.step === 'wrapPull' && this.rollOfMesh(o) >= 0) {             // a paper roll: pull it (mouse: drag on a plane facing the view)
+      const i = this.rollOfMesh(o);
+      if (who === 'mouse') {
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(this.camera.getWorldDirection(V()).negate(), h.point.clone());
+        return this.startPull(i, 'mouse', () => { const r = this.mouseRay(); return r ? r.intersectPlane(plane, V()) : null; });
+      }
+      const slot = who;
+      return this.startPull(i, slot, () => slot.connected && (slot.pinch || slot.fist) ? (slot.pinch ? slot.point : slot.palm || slot.point).clone() : null);
+    }
     if (this.rb && this.rb.pageMeshes.includes(o)) {                         // VR hand ray on the book's emotion page
       if (h.uv && this.rb.pick(h.uv.x, h.uv.y)) { this.sfx('click'); return true; } return false;
     }
@@ -1930,7 +1943,7 @@ export class Flow {
   }
 
   // the wrap pattern as a texture tiled for a surface `size` metres across (null while it is still loading: plain red paper)
-  wrapTexFor(size, key = RECIPE_WRAP[this.s.recipeId] || 'trees') {
+  wrapTexFor(size, key = this.s.wrapKey || RECIPE_WRAP[this.s.recipeId] || 'trees') {
     const b = this.wrapBase[key]; if (!b) return null;
     // one texture per pattern and size, sharing the pattern's picture on the GPU. (Texture.clone() marks the picture as
     // changed, so every clone uploaded the whole image again, on Quest a stall right when the paper / gift box appeared.)
@@ -1941,7 +1954,7 @@ export class Flow {
     t.repeat.setScalar(size / WRAPS[key].tile); t.version = Math.max(1, b.version);
     return cache[id] = t;
   }
-  otherWrapKey() { const mine = RECIPE_WRAP[this.s.recipeId] || 'trees'; return Object.keys(WRAPS).find(k => k !== mine); }
+  otherWrapKey() { const mine = this.s.wrapKey || RECIPE_WRAP[this.s.recipeId] || 'trees'; return Object.keys(WRAPS).find(k => k !== mine); }
 
   // the bath bomb is finished as it comes out of the mold (the topping step was removed): straight on to wrapping
   bombDone() {
@@ -2066,11 +2079,11 @@ export class Flow {
   warmStage() {
     try { this.warm([this.table2, this.table3, this.group, this.book, ...(this.garden?.items || []).map(it => it.mesh || it.obj)]); } catch (e) { console.warn('warm', e); }
   }
-  // title screen: wait (up to 20 s) for the wrap patterns, the roll patterns and the recipe book, then warm up
+  // title screen: wait (up to 20 s) for the wrap patterns, the paper roll rack and the recipe book, then warm up
   prewarmWhenReady() {
     const t0 = performance.now();
     const go = () => {
-      const ready = Object.keys(WRAPS).every(k => this.wrapBase[k]) && (this.rollTexLoaded || 0) >= (this.rollTexTotal || 0) && (this.rb || this.rbFailed);
+      const ready = Object.keys(WRAPS).every(k => this.wrapBase[k]) && (this.rack || this.rackFailed) && (this.rb || this.rbFailed);
       if (ready || performance.now() - t0 > 20000) this.prewarm(); else setTimeout(go, 300);
     };
     go();
@@ -2119,20 +2132,146 @@ export class Flow {
       this.runBelt(this.conv.t1, this.table2).then(() => this.unrollWrap());
     });
   }
-  // the paper is pulled off the roll on the wrapping table and spreads out in the middle of it
+  // The wrapping table has come in with the paper roll rack on it and no paper on the table. Take a roll (pinch or fist, or
+  // point at it and pinch) and pull it toward you: the paper comes off the roll as you pull. Past RACK.pull it tears off by
+  // itself, right to left, flies onto the table and lies flat there at the wrapping size. Let go too early and it rolls back.
+  // PC: press a roll and drag down. (No rack, e.g. its glb failed to load: the paper unrolls by itself as before.)
   unrollWrap() {
+    if (!this.rack) return this.layWrap(true);
+    this.s.step = 'wrapPull';
+    const bomb = this.bomb; this.unfloat(bomb);                      // the bath bomb moves aside, clear of the rack
+    this.tweenTo(bomb, L.holdWrap.clone(), new THREE.Quaternion(), 0.7, () => this.float(bomb, L.holdWrap));
+    this.setHint('08 포장지 고르기', '나무 랙에서 마음에 드는 포장지 롤을 잡고(핀치) 내 쪽으로 당겨주세요. 충분히 당기면 알맞은 크기로 잘려 테이블에 놓여요. (PC: 롤을 누른 채 아래로 드래그)');
+    this.setMarkers([this.rack.root]); this.stageSay('wrapPull');
+  }
+  // the roll (index) a hand at world point p is touching, or -1
+  rollAt(p, reach = 0.06) {
+    if (!p || !this.rack) return -1;
+    let best = -1, bd = reach;
+    this.rack.rolls.forEach((r, i) => { const d = this.rack.rollDistance(i, p) * RACK.scale; if (d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  rollOfMesh(o) {
+    if (!this.rack) return -1;
+    for (let i = 0; i < this.rack.rolls.length; i++) { const ms = this.rack.getRollMeshes(i); for (let q = o; q; q = q.parent) if (ms.includes(q)) return i; }
+    return -1;
+  }
+  // start pulling roll i; getPoint() = where the hand / mouse is now (world), null once it lets go
+  startPull(i, who, getPoint) {
+    if (this.s.step !== 'wrapPull' || this.paperDrag || !this.rack) return false;
+    const p0 = getPoint(); if (!p0) return false;
+    const rack = this.rack, end0 = rack.sheetEnd(i, V());
+    if (!this.pullProxy) { this.pullProxy = new THREE.Object3D(); this.pullProxy.name = 'PaperPullHand'; this.scene.add(this.pullProxy); }
+    this.pullProxy.position.copy(end0); this.pullProxy.updateMatrixWorld();
+    rack.grabSheet(i, this.pullProxy);
+    this.paperDrag = { i, who, getPoint, p0: p0.clone(), end0, tick: rack.rolls[i].pull };
+    Foley.rustle(end0);
+    this.setMarkers([]);
+    return true;
+  }
+  releasePull(who) {
+    const d = this.paperDrag; if (!d || (who && d.who !== who)) return;
+    this.rack.release(this.pullProxy); this.paperDrag = null;      // the paper rolls back up
+    if (this.s.step === 'wrapPull') this.setMarkers([this.rack.root]);
+  }
+  updatePull() {
+    const d = this.paperDrag, rack = this.rack, p = d.getPoint();
+    if (!p) return this.releasePull();
+    // the paper end follows the hand's movement (also when the roll was taken by pointing at it from afar)
+    const w = d.end0.clone().add(p.sub(d.p0));
+    this.clearPullPath(d.i, w);
+    this.pullProxy.position.copy(w); this.pullProxy.updateMatrixWorld();
+    const r = rack.rolls[d.i], got = r.pull - rack.restPull(d.i);
+    if (r.pull - d.tick > 0.04) { d.tick = r.pull; Foley.rustle(w); }
+    if (got >= RACK.pull) this.tearPaper(d.i);
+  }
+  // keeps the straight paper from the roll to the hand out of the rack's front edge and the table: the pulled length stays,
+  // the direction is lifted toward the player (as the pack's wrap-flow.js does)
+  clearPullPath(i, w) {
+    const r = this.rack.rolls[i], lp = r.pivot.worldToLocal(w.clone());
+    const D = Math.max(Math.hypot(lp.y, lp.z), r.Rs + 1e-3);
+    let phi = Math.atan2(lp.z, -lp.y);
+    phi = Math.max(phi, (r.tiltEdge ?? 0) + 0.03 + Math.asin(Math.min(1, r.Rs / D)));
+    const tableY = r.pivot.worldToLocal(V(w.x, DESK_Y + 0.012, w.z)).y;
+    if (D > -tableY) phi = Math.max(phi, Math.acos(THREE.MathUtils.clamp(-tableY / D, -1, 1)));
+    phi = Math.min(phi, 2.3);
+    lp.y = -D * Math.cos(phi); lp.z = D * Math.sin(phi);
+    return w.copy(r.pivot.localToWorld(lp));
+  }
+  // pulled far enough: the paper tears off below the cutter, right to left as you see it
+  tearPaper(i) {
+    this.paperDrag = null; this.s.step = 'wrapTear';
+    this.s.wrapKey = RACK.rolls[i][1];
+    const pc = this.rack.tearOff(i); if (!pc) { this.s.step = 'wrapPull'; return; }
+    const m = pc.mesh, W = pc.width, Lp = pc.length;
+    m.geometry.dispose(); m.geometry = new THREE.PlaneGeometry(W, Lp, 16, 2);
+    this.group.attach(m);
+    m.updateMatrixWorld(true);
+    const xr = V(1, 0, 0).transformDirection(m.matrixWorld), right = V(1, 0, 0).transformDirection(this.camera.matrixWorld);
+    this.tearing = { m, pc, W, L: Lp, s: xr.dot(right) >= 0 ? 1 : -1, t: 0, base: m.geometry.attributes.position.array.slice() };
+    Foley.tear(wp(m));
+  }
+  // the torn part hangs down around the tear front (frontX) and curls a little; k = how much
+  deformTorn(frontX, k) {
+    const T = this.tearing, P = T.m.geometry.attributes.position, A = P.array, B = T.base;
+    const slope = 0.42 * k, curl = 0.5 * k, topY = T.L / 2;
+    for (let j = 0; j < P.count; j++) {
+      const x = B[j * 3], y = B[j * 3 + 1], u = (x - frontX) * T.s;
+      if (u <= 0 || k <= 0) { A[j * 3] = x; A[j * 3 + 1] = y; A[j * 3 + 2] = 0; continue; }
+      const a = -T.s * slope * Math.min(1, u / 0.04), dx = x - frontX, dy = y - topY;
+      A[j * 3] = frontX + dx * Math.cos(a) - dy * Math.sin(a);
+      A[j * 3 + 1] = topY + dx * Math.sin(a) + dy * Math.cos(a);
+      A[j * 3 + 2] = u * u * curl * (0.4 + 0.6 * (topY - y) / T.L);
+    }
+    P.needsUpdate = true; T.m.geometry.computeVertexNormals();
+  }
+  updateTear(dt) {
+    const T = this.tearing, m = T.m;
+    if (!T.fly) {
+      T.t = Math.min(1, T.t + dt / RACK.tear);
+      const e = T.t * (0.85 + 0.15 * T.t);
+      this.deformTorn(T.s * (T.W / 2 - T.W * e), 1);
+      if (T.t < 1) return;
+      // torn off: fly onto the table, pattern up, at the wrapping size (0.3 m square), turning the short way
+      const gq = this.group.getWorldQuaternion(new THREE.Quaternion()), gs = this.group.getWorldScale(V()).x;
+      const flat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, 1), V(1, 0, 0), V(0, 1, 0)));
+      let to = gq.clone().invert().multiply(flat);
+      const alt = gq.clone().invert().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), Math.PI).multiply(flat));
+      if (m.quaternion.angleTo(alt) < m.quaternion.angleTo(to)) to = alt;
+      T.fly = { t: 0, dur: 0.8, p0: m.position.clone(), q0: m.quaternion.clone(), s0: m.scale.clone(),
+                p1: this.group.worldToLocal(L.wrap.clone().setY(DESK_Y + 0.003)), q1: to, s1: V(0.3 / (T.W * gs), 0.3 / (T.L * gs), 1) };
+      this.s.step = 'wrapFly'; Foley.whoosh(wp(m));
+      return;
+    }
+    const f = T.fly; f.t = Math.min(1, f.t + dt / f.dur);
+    const t = f.t, e = ease.inOut(t), eh = ease.out(Math.min(1, t * 1.1));
+    m.position.set(f.p0.x + (f.p1.x - f.p0.x) * eh, f.p0.y + (f.p1.y - f.p0.y) * e + Math.sin(Math.PI * t) * 0.1, f.p0.z + (f.p1.z - f.p0.z) * eh);
+    m.quaternion.slerpQuaternions(f.q0, f.q1, ease.inOut(Math.min(1, t * 1.15)));
+    m.scale.lerpVectors(f.s0, f.s1, ease.out(Math.min(1, t * 1.4)));
+    this.deformTorn(-T.s * T.W / 2, Math.max(0, 1 - t / 0.45));       // the hanging part flattens out on the way
+    if (t >= 1) {
+      m.removeFromParent(); m.geometry.dispose(); m.material.dispose(); this.tearing = null;
+      Foley.rustle(L.wrap);
+      this.layWrap(false);
+    }
+  }
+  // the wrapping paper on the table (anim: it unrolls from the rack's spot, used only when there is no rack)
+  layWrap(anim) {
     this.wrap = this.make('wrapPaper', () => PH.wrapPaper(this.wrapTexFor(0.3))); this.wrap.rotation.y = Math.PI / 2; this.group.add(this.wrap);
-    const from = L.rolls.clone().setY(DESK_Y), to = L.wrap.clone();
-    this.wrap.position.copy(from); this.wrap.scale.set(1, 1, 0.05);
-    this.sfx('wrap');
-    this.tween(0.9, k => { const e = ease.out(k); this.wrap.position.lerpVectors(from, to, e); this.wrap.scale.set(1, 1, 0.05 + 0.95 * e); });
+    this.wrap.position.copy(L.wrap);
+    if (anim) {
+      const from = L.rolls.clone().setY(DESK_Y), to = L.wrap.clone();
+      this.wrap.position.copy(from); this.wrap.scale.set(1, 1, 0.05);
+      this.sfx('wrap');
+      this.tween(0.9, k => { const e = ease.out(k); this.wrap.position.lerpVectors(from, to, e); this.wrap.scale.set(1, 1, 0.05 + 0.95 * e); });
+    }
     this.wrapHandle = this.wrap.userData.placeholder.userData.handle;
     this.wrapHandle.visible = false;
     this.zones.wrap = { obj: this.wrap, off: V(0, 0.01, 0), r: 0.14, hover: 0.1 };
-    this.later(1.0, () => {
+    this.later(anim ? 1.0 : 0.3, () => {
       this.s.step = 'wrap';
       const bomb = this.bomb;
-      this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.05 }); bomb.userData.home = { pos: L.hold.clone(), quat: new THREE.Quaternion() };
+      this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.05 }); bomb.userData.home = { pos: (this.rack ? L.holdWrap : L.hold).clone(), quat: new THREE.Quaternion() };
       this.setHint('08 포장', '떠 있는 배쓰밤을 잡아 포장 테이블의 포장지 위에 올려주세요.');
       this.setMarkers([bomb]); this.stageSay('wrap');
     });
@@ -2757,6 +2896,22 @@ export class Flow {
         if (Math.random() < 0.3) this.sprinkleOn(1);
         if (this.sprinkleT > 1.4) { this.sprinkleOn(20); this.decorDone(); }
       }
+    }
+    // paper rolls (XR): pinch or make a fist on a roll to take its paper end
+    if (st === 'wrapPull' && this.rack) {
+      for (const s of this.garden?.hands || []) {
+        const on = !!(s.connected && (s.pinch || s.fist)), was = s._rollOn; s._rollOn = on;
+        if (!on || was || this.paperDrag) continue;
+        const pt = () => s.connected && (s.pinch || s.fist) ? (s.pinch ? s.point : s.palm || s.point).clone() : null;
+        const i = this.rollAt(pt()); if (i >= 0) this.startPull(i, s, pt);
+      }
+    }
+    if (this.paperDrag) this.updatePull();
+    if (this.tearing) this.updateTear(dt);
+    // the rack: full update while its paper can move; otherwise only its pattern follows the table as it slides
+    if (this.rack && this.table2?.visible) {
+      if (this.paperDrag || ['wrapPrep', 'wrapPull', 'wrapTear'].includes(st) || this.rack.rolls.some(r => r.retracting)) this.rack.update(dt);
+      else for (const r of this.rack.rolls) r.rollMat.userData.uniforms.uWorldToCtrl.value.copy(r.ctrl.matrixWorld).invert();
     }
     // wrap handle (XR): pinched handle moved over the bath bomb
     if (st === 'wrapCover' && this.wrapHandle?.visible) {
