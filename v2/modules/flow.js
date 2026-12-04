@@ -273,8 +273,10 @@ const PH = {
     const g = new THREE.Group();
     const m = mesh(new THREE.SphereGeometry(0.03, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat(ING[id].color, { side: THREE.DoubleSide })); g.add(m);
     const cut = mesh(new THREE.CircleGeometry(0.029, 18).rotateX(Math.PI / 2), mat(new THREE.Color(ING[id].color).lerp(new THREE.Color('#fffbe0'), 0.5))); cut.position.y = 0.0005; g.add(cut);
-    g.rotation.x = Math.PI; g.position.y = 0;   // flat side down
-    const w = new THREE.Group(); w.add(g); g.position.y = 0.0; return w;
+    // cut face up, dome underneath. v2 fix: the flipped dome used to hang below y = 0, i.e. inside the cutting board, so the
+    // bergamot halves vanished right after the cut. Lift it by its radius so it rests on the board.
+    g.rotation.x = Math.PI; g.position.y = 0.03;
+    const w = new THREE.Group(); w.add(g); return w;
   },
   bottle(id) {
     const g = new THREE.Group(); const c = ING[id].color;
