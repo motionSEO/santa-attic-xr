@@ -10,7 +10,6 @@
    santa.update(dt, camera);
 
    await santa.walkTo(new THREE.Vector3(0, 0, -2), { speed: 0.6 });
-   await santa.walkPath([a, b, c], { speed: 0.6 });   // smooth walk through several floor points
    await santa.turnTo(camera.position);
    santa.wave(true);
    santa.talk(true);              // mouth flaps until talk(false)
@@ -143,20 +142,6 @@ function createSanta(THREE, opts = {}) {
       st.walking = true;
     });
   }
-  // walk along a list of floor points (e.g. a route around the furniture): one smooth curve through them at a steady
-  // pace, easing in at the start and out at the end only (no stop at each corner)
-  function walkPath(points, { speed = 0.6 } = {}) {
-    const pts = points.map((p) => p.clone());
-    if (pts.length < 2) return walkTo(pts[0] || root.position, { speed });
-    if (pts.length === 2) return walkTo(pts[1], { speed, via: pts[0].clone().lerp(pts[1], 0.5) });
-    const curve = new THREE.CatmullRomCurve3(pts, false, "centripetal");
-    const len = curve.getLength();
-    st.walkTask?.resolve();
-    return new Promise((resolve) => {
-      st.walkTask = { curve, t: 0, dur: Math.max(0.3, len / speed), resolve };
-      st.walking = true;
-    });
-  }
   function turnTo(point, duration = 0.6) {
     const goal = angleTo(point);
     st.turnTask?.resolve();
@@ -182,9 +167,7 @@ function createSanta(THREE, opts = {}) {
     if (w) {
       w.t = Math.min(1, w.t + dt / w.dur);
       const e = ease(w.t);
-      let p;
-      if (w.curve) p = w.curve.getPointAt(e);
-      else { const a = w.from.clone().lerp(w.mid, e), b = w.mid.clone().lerp(w.to, e); p = a.lerp(b, e); }
+      const a = w.from.clone().lerp(w.mid, e), b = w.mid.clone().lerp(w.to, e), p = a.lerp(b, e);
       tmp.subVectors(p, root.position);
       if (tmp.lengthSq() > 1e-8) {
         const goal = Math.atan2(tmp.x, tmp.z);
@@ -265,7 +248,7 @@ function createSanta(THREE, opts = {}) {
     parts: { body, head, legs, arms, eyes, pupils, brows, mouth },
     expressions: Object.keys(EXPR),
     anchors: { hands: handsAnchor, pocket: pocketAnchor },
-    walkTo, walkPath, turnTo, talk, wave, pose, setExpression, stop, update, dispose,
+    walkTo, turnTo, talk, wave, pose, setExpression, stop, update, dispose,
     get isWalking() { return st.walking; },
   };
 }
