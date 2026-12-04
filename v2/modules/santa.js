@@ -172,6 +172,7 @@ function createSanta(THREE, opts = {}) {
   // arm poses: "offer" = both hands held out in front (giving / taking something), "pocket" = right hand reaching into the
   // back pocket, null = arms down
   function pose(name = null) { st.pose = name; }
+  function lookUp(a = 0) { st.lookUp = a; }                                   // v2: tilt the head up (radians, + = up)
   function stop() { st.walkTask?.resolve(); st.walkTask = null; st.walking = false; }
 
   function update(dt, lookTarget = null) {
@@ -231,6 +232,7 @@ function createSanta(THREE, opts = {}) {
     let armGoal = st.waving ? 0.5 + Math.sin(t * 8) * 0.35 : -AD, armGoal0 = AD, yGoal0 = 0, yGoal1 = 0;
     if (st.pose === "offer") { armGoal0 = -0.3; yGoal0 = 1.3; armGoal = 0.3; yGoal1 = -1.3; }
     else if (st.pose === "pocket") { armGoal = -0.75; yGoal1 = 1.1; }
+    else if (st.pose === "ponder") { armGoal = 2.0 + Math.sin(t * 7) * 0.12; yGoal1 = -0.9; }     // v2: hand up to the head, scratching
     const ka = Math.min(1, dt * 8);
     arms[1].rotation.z += (armGoal - arms[1].rotation.z) * ka;
     arms[1].rotation.y += (yGoal1 - arms[1].rotation.y) * ka;
@@ -240,7 +242,8 @@ function createSanta(THREE, opts = {}) {
     arms[0].rotation.y += (yGoal0 - arms[0].rotation.y) * ka;
 
     // head sway + look at target
-    head.rotation.z = Math.sin(t * 1.5) * (st.talking ? 0.05 : 0.02);
+    head.rotation.z = Math.sin(t * 1.5) * (st.talking ? 0.05 : 0.02) + (st.pose === "ponder" ? 0.12 : 0);
+    head.rotation.x += ((st.lookUp || 0) - head.rotation.x) * Math.min(1, dt * 3);
     if (lookTarget) {
       root.updateMatrixWorld();
       const local = head.parent.worldToLocal(tmp.copy(lookTarget));
@@ -276,7 +279,7 @@ function createSanta(THREE, opts = {}) {
     expressions: Object.keys(EXPR),
     anchors: { hands: handsAnchor, pocket: pocketAnchor },
     setSqueeze(k, faceTo = null) { st.squeeze = k; st.faceTo = faceTo; },
-    walkTo, walkPath, turnTo, talk, wave, pose, setExpression, stop, update, dispose,
+    walkTo, walkPath, turnTo, talk, wave, pose, lookUp, setExpression, stop, update, dispose,
     get isWalking() { return st.walking; },
   };
 }

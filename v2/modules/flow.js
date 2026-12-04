@@ -164,7 +164,7 @@ const L = {
   drawerOut: new THREE.Vector3(0.46, DESK_Y + 0.06, 0.33),    // drawer items fly over from the cabinet (back-left of the desk) and land here
   wrap:    new THREE.Vector3(0.60, DESK_Y, 0.02),               // the cut paper lands here, in front of the roll rack (0.3 m square: x 0.45..0.75, well inside the table's near edge at 0.818)
   letter:  new THREE.Vector3(0.58, DESK_Y, 0.02),              // centre of the letter + paint pots + buttons, flat on the wrapping table
-  letterGift: new THREE.Vector3(0.55, DESK_Y, 0.52),          // the wrapped gift waits at the table's left end while you write
+  letterGift: new THREE.Vector3(0.5, DESK_Y, 0.42),           // the wrapped gift waits on the table's left side while you write (v2: well inside the edges)
   santa:   new THREE.Vector3(-0.45, 0, -0.55),               // where Nicolas stops to greet you (across the desk, left of the door)
   santaAside: new THREE.Vector3(-0.72, 0, -1.25),            // where he stands and watches once the recipe book is open
   // CONVEYOR: the bath bomb / received gift float here while the tables change (above the passing tables, in front of the player)
@@ -1520,7 +1520,7 @@ export class Flow {
       S.setSqueeze(this.santaWalking ? THREE.MathUtils.smoothstep(0.75 - d, 0, 0.35) : 0, head);
     }
     // head follows the player once he is inside (during the walk he looks where he goes)
-    S.update(dt, this.santaWalking ? null : head);
+    S.update(dt, this.santaWalking ? null : (this.santaLook || head));
   }
 
   // ================================================================ 01–02 recipe book
@@ -2566,7 +2566,11 @@ export class Flow {
     // while you hold the gift and the letter, nor after he hands you the other Santa's gift)
     if (this.santa && !this.santaWalking) this.later(1.5, () => { if (!this.santaWalking) this.santaWalk(L.santaGive); });
     // the gift moves out of the way, to the table's left end (the letter takes the middle of the table)
-    const gp = V(L.letterGift.x, wp(this.gift).y, L.letterGift.z); this.tweenTo(this.gift, gp, null, 0.8, () => this.restBelow(this.gift));
+    // v2: set it down ON the table top (it used to hang in the air past the table's end)
+    { const g = this.gift; this.unfloat(g); this.group.attach(g); g.updateWorldMatrix(true, true);
+      const px = g.userData.hitProxy; if (px) g.remove(px); const bb = new THREE.Box3().setFromObject(g); if (px) g.add(px);
+      const up = wp(g).y - bb.min.y, yaw = new THREE.Euler().setFromQuaternion(g.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
+      this.tweenTo(g, V(L.letterGift.x, DESK_Y + up + 0.001, L.letterGift.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), 0.8); }
     this.ensureHandLetter();
     this.letterImage = null;
     // the paper rolls are done: the rack dissolves from the top down into rising golden glitter, clearing the table for the letter
@@ -3023,17 +3027,28 @@ export class Flow {
     S.wave(true);
     this.santaSay('Goodbye! I have gifts to deliver now. Merry Christmas!', 5);
     const P = this.santaPath;
-    this.later(1.6, () => {
+    // v2: on the way out he stops at the fireplace and wonders about the chimney (the Santa way out) ... then thinks better
+    // of it and takes the door after all
+    const fire = L.chimney.clone(), spot = V(fire.x + 0.55, 0, fire.z);
+    const pause = (s) => new Promise(res => this.later(s, res));
+    this.later(4.2, () => {
       S.wave(false);
       this.santaWalking = true;
-      this.santaGo(P.via[1]).then(() => {
+      this.santaGo(spot, 0.55)
+        .then(() => { this.santaWalking = false; this.santaLook = fire.clone().add(V(0, 0.6, 0)); return S.turnTo(fire, 0.6); })
+        .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); this.santaSay('Hmm... the chimney would be the quickest way out, wouldn’t it?', 3.6); return pause(3.8); })
+        .then(() => { S.lookUp?.(0.5); this.fx.emit(fire.clone().add(V(0, 0.25, 0)), { color: '#bfb7ad', count: 14, speed: 0.12, gravity: -0.25, life: 1.4, kind: 'dust', size: 1.6 }); return pause(1.4); })
+        .then(() => { S.pose(null); S.lookUp?.(0); this.santaLook = null; S.setExpression?.('happy'); return S.turnTo(this.headPos(), 0.5); })
+        .then(() => { this.santaSay('Ho ho... no, no. Not with this belly! The door it is.', 3.6); return pause(3.8); })
+        .then(() => { this.santaWalking = true; return this.santaGo(P.via[1]); })
+        .then(() => {
         this.creak();
         const d = this.door;
         if (d) { const q0 = this.doorQ0, q1 = q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), this.doorOpen));
           this.tween(1.1, k => d.quaternion.slerpQuaternions(q0, q1, ease.inOut(k))); }
         return new Promise(res => this.later(0.9, res));
       }).then(() => S.walkTo(P.start, { via: P.via[0], speed: 0.6 }))
-        .then(() => { S.object.visible = false; this.santaWalking = false; this.closeDoor(); this.later(1.4, () => this.fadeOut()); });
+        .then(() => { S.object.visible = false; this.santaWalking = false; this.closeDoor(); this.later(7, () => this.fadeOut()); });   // v2: the room stays a while after he has gone
     });
   }
   // fade to black (PC: a full-screen layer; VR: a black shell around the head), then back to the title screen
