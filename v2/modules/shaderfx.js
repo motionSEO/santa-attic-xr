@@ -44,7 +44,7 @@ uniform float uTime, uScale, uSize;
 attribute vec3 aVel, aCol;
 attribute vec4 aLife;      // birth, life, gravity, kind
 attribute vec2 aSeed;      // size factor, random
-varying vec3 vCol; varying float vA, vKind, vRnd, vT;
+varying vec3 vCol; varying float vA, vKind, vRnd, vT, vStr; varying vec2 vDir;
 void main() {
   float age = uTime - aLife.x, T = age / aLife.y;
   if (T < 0.0 || T > 1.0 || aLife.y <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
@@ -58,6 +58,13 @@ void main() {
   p.x += sin(age * 7.0 + aSeed.y * 40.0) * sw * T; p.z += cos(age * 6.0 + aSeed.y * 31.0) * sw * T;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
+  // motion streak: the on-screen direction it is moving in (sparks and droplets are drawn stretched along it)
+  vec3 vel = aVel * exp(-k * age) - vec3(0.0, aLife.z * age, 0.0);
+  vec4 c2 = projectionMatrix * modelViewMatrix * vec4(p + vel * 0.03, 1.0);
+  vec2 sd = (c2.xy / c2.w - gl_Position.xy / gl_Position.w) * vec2(projectionMatrix[1][1] / projectionMatrix[0][0], 1.0);
+  float sl = length(sd);
+  vDir = sl > 1e-5 ? sd / sl : vec2(1.0, 0.0);
+  vStr = kind > 2.5 && kind < 3.5 ? clamp(sl * 60.0, 0.0, 1.0) : 0.0;
   float s = uSize * aSeed.x;
   if (kind < 0.5) s *= mix(1.0, 0.35, T);                          // glow: shrinks as it cools
   else if (kind < 1.5) s *= 1.6 * (smoothstep(0.0, 0.08, T)) * mix(1.0, 0.2, T);   // spark: pops then shrinks
@@ -66,27 +73,36 @@ void main() {
   else s *= 1.3;
   gl_PointSize = max(1.0, s * uScale / -mv.z);
   vA = smoothstep(0.0, 0.06, T) * (1.0 - smoothstep(kind > 3.5 ? 0.4 : 0.6, 1.0, T));
+  vA *= smoothstep(0.07, 0.18, -mv.z);                               // never a big blob right in front of the eyes
   vCol = aCol; vKind = kind; vRnd = aSeed.y; vT = T;
 }`;
 const P_FRAG = /* glsl */`
 uniform float uTime;
-varying vec3 vCol; varying float vA, vKind, vRnd, vT;
+varying vec3 vCol; varying float vA, vKind, vRnd, vT, vStr; varying vec2 vDir;
 void main() {
-  vec2 q = gl_PointCoord * 2.0 - 1.0; float r = length(q);
+  vec2 q = gl_PointCoord * 2.0 - 1.0; q.y = -q.y;
+  // stretch along the motion: squeeze across it so the shape becomes a streak inside the point sprite
+  vec2 dq = vec2(dot(q, vDir), dot(q, vec2(-vDir.y, vDir.x)) * (1.0 + vStr * 2.2));
+  q = mix(q, dq, step(0.01, vStr));
+  float r = length(q);
   if (r > 1.0) discard;
   float a; vec3 c = vCol;
+  // colour over life: born white-hot, settles into its colour, dims a little at the end
+  c = mix(vec3(1.0), c, smoothstep(0.0, vKind > 1.5 && vKind < 3.5 ? 0.01 : 0.22, vT)) * mix(1.0, 0.75, vT * vT);
+  vec3 iri = 0.75 + 0.35 * cos(6.283 * (vec3(0.0, 0.33, 0.67) + vRnd + uTime * 0.4 + r * 0.6));   // thin-film rainbow shimmer
   if (vKind < 0.5) {                                   // glow
-    a = exp(-r * r * 4.0); c = mix(c, vec3(1.0), exp(-r * r * 18.0) * 0.6);
+    a = exp(-r * r * 4.0) + exp(-r * r * 1.2) * 0.18; c = mix(c, vec3(1.0), exp(-r * r * 18.0) * 0.6);
   } else if (vKind < 1.5) {                            // spark: rotated star + core, twinkling
     float an = vRnd * 6.283 + uTime * (1.0 + vRnd);
     vec2 w = mat2(cos(an), -sin(an), sin(an), cos(an)) * q;
     float star = max(exp(-abs(w.x) * 14.0) * (1.0 - abs(w.y)), exp(-abs(w.y) * 14.0) * (1.0 - abs(w.x)));
     float tw = 0.6 + 0.4 * sin(uTime * 18.0 + vRnd * 50.0);
-    a = (star * tw + exp(-r * r * 9.0)) ; c = mix(c, vec3(1.0), exp(-r * r * 14.0));
+    a = (star * tw * (1.0 - vStr * 0.7) + exp(-r * r * 9.0) + exp(-r * r * 2.2) * 0.25);
+    c = mix(c * mix(vec3(1.0), iri, 0.35), vec3(1.0), exp(-r * r * 14.0));
   } else if (vKind < 2.5) {                            // bubble: rim + specular dot, see-through middle
     float rim = smoothstep(0.62, 0.86, r) * (1.0 - smoothstep(0.86, 1.0, r));
     float hi = exp(-dot(q - vec2(-0.35, 0.35), q - vec2(-0.35, 0.35)) * 40.0);
-    a = rim * 0.9 + hi + 0.06; c = mix(c, vec3(1.0), 0.5 * hi + 0.3);
+    a = rim * 0.9 + hi + 0.06; c = mix(c * mix(vec3(1.0), iri, rim * 0.6), vec3(1.0), 0.5 * hi + 0.25);
     a *= 1.0 + 1.5 * smoothstep(0.9, 1.0, vT);         // flash as it pops
   } else if (vKind < 3.5) {                            // droplet
     a = smoothstep(1.0, 0.55, r) * 0.55 + smoothstep(0.55, 0.8, r) * (1.0 - smoothstep(0.8, 1.0, r)) * 0.6;
@@ -125,7 +141,8 @@ export class GpuParticles {
       const s = speed * (0.4 + Math.random() * 0.6);
       this.aPos.array.set([p.x, p.y, p.z], k * 3);
       this.aVel.array.set([vx * s, vy * s, vz * s], k * 3);
-      this.aCol.array.set([c.r, c.g, c.b], k * 3);
+      const br = 0.85 + Math.random() * 0.3, wh = Math.random() * 0.15;   // each one a slightly different shade
+      this.aCol.array.set([(c.r * br) * (1 - wh) + wh, (c.g * br) * (1 - wh) + wh, (c.b * br) * (1 - wh) + wh], k * 3);
       this.aLife.array.set([t, life * (0.6 + Math.random() * 0.5), gravity, kd], k * 4);
       this.aSeed.array.set([size * (0.6 + Math.random() * 0.8), Math.random()], k * 2);
     }
