@@ -505,3 +505,49 @@ export function dissolveUniforms(color) {
   return { uTime: SFX_TIME, uMelt: { value: 0 }, uMeltScale: { value: 60 }, uMeltCol: { value: new THREE.Color(color) }, uMeltY: { value: new THREE.Vector2(0, 0.08) },
     uMeltInv: { value: new THREE.Matrix4() } };
 }
+
+// ============================================================================ v2: twinkling halos around the Christmas lights
+// In VR three.js draws straight to the headset (no EffectComposer, so no bloom): the bulbs looked flat there. Every bulb gets a
+// soft additive halo in its own colour that breathes on its own clock, and now and then flashes a small four-point star.
+// Works the same on PC and in VR (one draw call for all of them).
+const H_VERT = /* glsl */`
+uniform float uTime, uScale, uSize;
+attribute vec3 aCol; attribute vec3 aTw;   // phase, speed, size factor
+varying vec3 vCol; varying float vK, vF, vR;
+void main() {
+  float b = 0.5 + 0.5 * sin(uTime * aTw.y + aTw.x);
+  float flash = pow(max(0.0, sin(uTime * aTw.y * 0.37 + aTw.x * 3.1)), 18.0);
+  vK = 0.45 + 0.55 * b; vF = flash; vCol = aCol; vR = aTw.x;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = max(1.0, uSize * aTw.z * (0.8 + 0.35 * b + 0.6 * flash) * uScale / -mv.z);
+}`;
+const H_FRAG = /* glsl */`
+uniform float uTime, uGain;
+varying vec3 vCol; varying float vK, vF, vR;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0; float r2 = dot(q, q);
+  if (r2 > 1.0) discard;
+  float halo = exp(-r2 * 5.0) * 0.55 + exp(-r2 * 22.0) * 0.6;
+  float an = vR + uTime * 0.3; vec2 w = mat2(cos(an), -sin(an), sin(an), cos(an)) * q;
+  float star = max(exp(-abs(w.x) * 22.0) * (1.0 - abs(w.y)), exp(-abs(w.y) * 22.0) * (1.0 - abs(w.x))) * vF;
+  vec3 c = mix(vCol, vec3(1.0), exp(-r2 * 30.0) * 0.5);
+  gl_FragColor = vec4(c * (halo * vK + star * 1.2) * uGain, 1.0);
+}`;
+export function lightHalos(points, { size = 0.05, gain = 0.8 } = {}) {   // points: [{ p: Vector3, c: Color, s?: size factor }]
+  const N = points.length, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), tw = new Float32Array(N * 3);
+  points.forEach((x, i) => {
+    pos.set([x.p.x, x.p.y, x.p.z], i * 3); col.set([x.c.r, x.c.g, x.c.b], i * 3);
+    tw.set([Math.random() * 6.283, 0.8 + Math.random() * 2.2, x.s ?? 1], i * 3);
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('aCol', new THREE.BufferAttribute(col, 3)); geo.setAttribute('aTw', new THREE.BufferAttribute(tw, 3));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: SFX_TIME, uScale: { value: 400 }, uSize: { value: size }, uGain: { value: gain } },
+    vertexShader: H_VERT, fragmentShader: H_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false
+  });
+  mat.userData.warmShare = true;
+  const pts = new THREE.Points(geo, mat); pts.name = 'LightHalos'; pts.frustumCulled = false; pts.renderOrder = 4; pts.raycast = () => {};
+  pts.onBeforeRender = sizeScale(mat);
+  return pts;
+}

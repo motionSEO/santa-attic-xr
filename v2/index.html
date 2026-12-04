@@ -141,7 +141,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 // GPU (GLSL) effects: snow, embers, flame tongues — the same clock as the flow's particles / basin water
-import { snowPoints, emberPoints, flameShader, tickShaderFX } from './modules/shaderfx.js';
+import { snowPoints, emberPoints, flameShader, tickShaderFX, lightHalos } from './modules/shaderfx.js';
 
 const showErr = (m) => { const e = document.getElementById('err'); e.style.display='block'; e.textContent += m + '\n'; };
 window.addEventListener('error', e => showErr('⚠ ' + e.message));
@@ -1204,6 +1204,31 @@ function onRoom(gltf) {
   window.__dbg = { THREE, scene, root, camera, renderer, composer, box, lights, P, colliders, setLook: (y, p = 0) => { yaw = y; pitch = p; },
     sim: (y, sec, key = 'KeyW') => { yaw = y; keys.add(key); for (let i = 0; i < sec * 60; i++) moveStep(1 / 60); keys.delete(key); return [P.feet.x, P.feet.y, P.feet.z, P.eye].map(v => +v.toFixed(2)); } };
   buildColliders(root);
+  // v2: twinkling halos around the Christmas lights (bloom is PC-only; this shows in VR too). Static lights only: the ceiling
+  // string, the two garlands, the window garland and the tree. The tree's merged bulbs are sampled.
+  try {
+    root.updateMatrixWorld(true);
+    const pts = [], v = new THREE.Vector3(), m4 = new THREE.Matrix4();
+    const colOf = (m) => (m.emissive && m.emissive.getHex() ? m.emissive.clone() : new THREE.Color('#ffdd99'));
+    root.traverse(o => {
+      if (!o.isMesh || !o.visible) return;
+      const mt = [].concat(o.material)[0];
+      if (/Tree_Star_StarGold$/.test(o.name)) { new THREE.Box3().setFromObject(o).getCenter(v); pts.push({ p: v.clone(), c: new THREE.Color('#ffd76a'), s: 2.2 }); return; }
+      if (/^(XmasBulb_|GarN_bulb|GarS_bulb)/.test(o.name)) {          // one bulb per mesh
+        new THREE.Box3().setFromObject(o).getCenter(v); pts.push({ p: v.clone(), c: colOf(mt), s: 1 });
+      } else if (/^(GLB_tree_ChristmasTree_Tree_Lights|GLBWIN_garland_Garland_Lights_Bulb|GLB_garland_Garland_Lights_Bulb)/.test(o.name)) {
+        const lite = o.isInstancedMesh, n = lite ? o.count : o.geometry.attributes.position.count;
+        const want = lite ? 260 : /tree/i.test(o.name) ? 160 : 60, step = Math.max(1, Math.floor(n / want));
+        const P = o.geometry.attributes.position, warm = ['#ffd27a', '#ffe9b0', '#ffb860', '#fff3d6'];
+        for (let i = 0; i < n; i += step) {
+          if (lite) { o.getMatrixAt(i, m4); v.setFromMatrixPosition(m4).applyMatrix4(o.matrixWorld); }
+          else v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld);
+          pts.push({ p: v.clone(), c: new THREE.Color(warm[(Math.random() * warm.length) | 0]).multiplyScalar(0.8), s: 0.42 });
+        }
+      }
+    });
+    if (pts.length) { const h = lightHalos(pts, { size: 0.2, gain: 0.9 }); scene.add(h); window.__halos = h; }
+  } catch (e) { console.warn('light halos', e); }
   applyStand();    // stand on the real floor now that it exists
   document.getElementById('loading').classList.add('done');
   // the experience: Nicolas comes in through the door and greets you -> recipe book -> make a bath bomb -> wrap -> letter -> send
