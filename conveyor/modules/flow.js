@@ -2001,9 +2001,10 @@ export class Flow {
         ...(this.garden?.items || []).map(it => it.mesh || it.obj)]);
     } catch (e) { console.warn('prewarm', e); }
   }
-  // just before a table moves: whatever was added since (the bath bomb, the gift, herbs left on the desk, ...)
+  // just before a table moves: whatever was added since (the bath bomb, the gift, herbs left on the desk, models that
+  // finished loading late, ...). Only materials not warmed yet are drawn, so this is cheap.
   warmStage() {
-    try { this.warm([this.group, this.book, ...(this.garden?.items || []).map(it => it.mesh || it.obj)]); } catch (e) { console.warn('warm', e); }
+    try { this.warm([this.table2, this.table3, this.group, this.book, ...(this.garden?.items || []).map(it => it.mesh || it.obj)]); } catch (e) { console.warn('warm', e); }
   }
   // title screen: wait (up to 20 s) for the wrap patterns, the roll patterns and the recipe book, then warm up
   prewarmWhenReady() {
