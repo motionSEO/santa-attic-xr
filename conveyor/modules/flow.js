@@ -31,6 +31,7 @@ import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
 import { GpuParticles, glitterPoints, waterMaterial, waterRipple, dissolveMaterial, dissolveUniforms, candleFlicker, tickShaderFX } from './shaderfx.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { createRollVanish } from './roll-vanish.js';
 const BOMB_OF_SHAPE = { tree: 'tree', santa: 'santa', gingerbread: 'ginger', snowflake: 'drift', round: 'silent', snowman: 'snowman' };
 let bathBombs = null;
 const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: the model for a recipe's mold shape
@@ -163,10 +164,13 @@ const L = {
   santa:   new THREE.Vector3(-0.45, 0, -0.55),               // where Nicolas stops to greet you (across the desk, left of the door)
   santaAside: new THREE.Vector3(-0.72, 0, -1.25),            // where he stands and watches once the recipe book is open
   // CONVEYOR: the bath bomb / received gift float here while the tables change (above the passing tables, in front of the player)
-  hold:    new THREE.Vector3(0.64, 1.30, 0.02),
+  hold:    new THREE.Vector3(0.57, 1.26, 0.02),                // 50 cm ahead of the standing spot (x 1.07), same ~30° below the 1.55 m eye line as before
   holdWrap: new THREE.Vector3(0.62, 1.24, -0.40),             // while you pick a paper the bath bomb waits to your right, clear of the roll rack
   rolls:   new THREE.Vector3(0.27, DESK_Y, 0.02),               // the paper roll rack near the wrapping table's far edge (x 0.161), its front toward the player
-  santaGive: new THREE.Vector3(1.22, 0, -1.15),               // Nicolas stands here (player's right, past the side desk) to take / give
+  // Nicolas takes / gives here: across the table from the player, facing them. A little to the right of the table's middle:
+  // the fireplace mantel reaches the table on the left (z > 0.04) and the paper roll rack stands at the far edge (z -0.18..0.22),
+  // so his body clears the mantel and his held-out hands (turned toward the player) come over the table right of the rack.
+  santaGive: new THREE.Vector3(-0.15, 0, -0.45),
   basin:   new THREE.Vector3(0.58, DESK_Y, -0.065),            // the basin in the middle of the basin table
   chimney: new THREE.Vector3(-0.42, 0.45, 0.50)              // index.html sets it from the fireplace logs
 };
@@ -474,7 +478,9 @@ function guideFor(title = '') {
 // ================================================================== the flow
 export class Flow {
   constructor(ctx) {
-    Object.assign(this, ctx);        // scene, root, camera, renderer, rig, garden, canvas, fire, toast, hintEl, P, cast
+    Object.assign(this, ctx);        // scene, root, camera, renderer, rig, garden, canvas, fire, toast, hintEl, P, cast, onRestart
+    // every listener of this flow is removable, so the game can restart in place (dispose(), then a new Flow) without a reload
+    this.ac = new AbortController(); this.xrL = [];
     this.toast = () => {};
     if (this.garden) { const h = this.garden.onHarvest; this.garden.onHarvest = (...a) => { h?.(...a); Foley.pluck(a[2]?.mesh ? wp(a[2].mesh) : null); }; }   // plucking leaves / petals (푝푝)           // no plain text notices ("…넣기 완료" etc.); only the red wrong-ingredient card is kept
     this.group = new THREE.Group(); this.group.name = 'Flow'; this.scene.add(this.group);
@@ -497,9 +503,11 @@ export class Flow {
     this.prewarmWhenReady();
     // the headset draws with other settings (no shadows, straight to the display): warm up again under the VR logo
     const rewarm = () => { this.warmDone = null; setTimeout(() => this.prewarm(), 300); };
-    this.renderer.xr.addEventListener('sessionstart', rewarm);
-    this.renderer.xr.addEventListener('sessionend', rewarm);
+    this.xrOn(this.renderer.xr, 'sessionstart', rewarm);
+    this.xrOn(this.renderer.xr, 'sessionend', rewarm);
   }
+  // a listener on a three.js event target (renderer.xr, controllers), taken off again in dispose()
+  xrOn(target, type, fn) { target.addEventListener(type, fn); this.xrL.push([target, type, fn]); }
 
   // ---------------------------------------------------------------- asset overrides (assets/manifest.json)
   async loadManifest() {
@@ -756,6 +764,8 @@ export class Flow {
       this.conv.live(rack.root); this.conv.clip(rack.root);
       rack.update(0);
       this.rack = rack;
+      // once the gift is wrapped the rack melts away into golden glitter (GLSL dissolve, modules/roll-vanish.js)
+      try { this.rollVanish = createRollVanish(rack.root, { renderer: this.renderer, camera: this.camera }); } catch (e) { console.warn('[roll vanish]', e); }
     } catch (e) { this.rackFailed = true; console.warn('[paper rack] not loaded, the paper unrolls by itself instead', e); }
   }
   // Quest: the rack is ~35 small meshes. The parts that never move (frame, cutters, dowels, caps) become one mesh per material
@@ -997,14 +1007,14 @@ export class Flow {
 
   // ---------------------------------------------------------------- input: keys, clicks, fingertips
   bindInput() {
-    const c = this.canvas;
+    const c = this.canvas, signal = this.ac.signal;
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' || e.repeat) return;
       if (e.code === 'Space') { e.preventDefault(); this.action(); }
       if (e.code === 'KeyR') this.tiltKey = true;
       if (e.code === 'Enter' && this.s.step === 'intro') this.advanceTalk();   // the game itself starts only from the title screen's button
-    });
-    addEventListener('keyup', (e) => { if (e.code === 'KeyR') this.tiltKey = false; });
+    }, { signal });
+    addEventListener('keyup', (e) => { if (e.code === 'KeyR') this.tiltKey = false; }, { signal });
     c.addEventListener('pointerdown', (e) => {
       if (this.renderer.xr.isPresenting) return;
       if (this.s.step === 'dark') return;                                // waiting on the title screen
@@ -1013,18 +1023,19 @@ export class Flow {
       const r = c.getBoundingClientRect(), ndc = new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1);
       const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, this.camera); ray.far = 3.5;
       this.onClick(ray);
-    });
+    }, { signal });
     addEventListener('pointerup', (e) => {
       if (e.button === 0) { this.pressHold = null; this.releasePull('mouse'); }
-    });
-    c.addEventListener('wheel', (e) => { if (this.mouseObj) this.mouseDepth = THREE.MathUtils.clamp(this.mouseDepth - e.deltaY * 0.0006, 0.25, 1.0); }, { passive: true });
+    }, { signal });
+    c.addEventListener('wheel', (e) => { if (this.mouseObj) this.mouseDepth = THREE.MathUtils.clamp(this.mouseDepth - e.deltaY * 0.0006, 0.25, 1.0); }, { passive: true, signal });
     // VR: the Dear Stranger logo stays in front of the eyes for 2 s on black, fades out, then the experience begins
-    this.renderer.xr.addEventListener('sessionstart', () => { if (this.s.step === 'dark') this.vrLogo(() => this.begin()); });
+    this.xrOn(this.renderer.xr, 'sessionstart', () => { if (this.s.step === 'dark') { this.hideVrTitle(); this.vrLogo(() => this.begin()); } });
+    this.xrOn(this.renderer.xr, 'sessionend', () => this.hideVrTitle());   // left VR on the in-VR title: the page's title screen takes over
     // the hand letter puts itself in front of the eyes when VR starts / ends: lay it back on the table
-    this.renderer.xr.addEventListener('sessionstart', () => setTimeout(() => this.layLetter(), 450));
-    this.renderer.xr.addEventListener('sessionend', () => setTimeout(() => this.layLetter(true), 50));
+    this.xrOn(this.renderer.xr, 'sessionstart', () => setTimeout(() => this.layLetter(), 450));
+    this.xrOn(this.renderer.xr, 'sessionend', () => setTimeout(() => this.layLetter(true), 50));
     // VR: trigger (controller) or pinch (hand) anywhere = Nicolas's next line
-    for (let i = 0; i < 2; i++) this.renderer.xr.getController(i).addEventListener('select', () => { if (this.s.step === 'intro') this.advanceTalk(); });
+    for (let i = 0; i < 2; i++) this.xrOn(this.renderer.xr.getController(i), 'select', () => { if (this.s.step === 'intro') this.advanceTalk(); });
   }
   clickables() {
     const list = [];
@@ -1379,7 +1390,7 @@ export class Flow {
       this.setHint('산타마을 촌장 니콜라스', '');
       this.santaWalking = true;
       S.walkTo(P.via[1], { via: P.via[0], speed: 0.6 })                  // through the door (curved path via the threshold)
-        .then(() => S.walkTo(P.stop, { speed: 0.6 }))
+        .then(() => this.santaGo(P.stop))                                  // then around the furniture to his spot
         .then(() => { this.santaWalking = false; this.closeDoor(); return S.turnTo(this.headPos(), 0.7); })
         .then(() => this.startTalk());
     });
@@ -1453,14 +1464,8 @@ export class Flow {
       if (T.said !== T.i) { T.said = T.i; B.say(OPENING.lines[T.i] || ''); }
       B.update(dt);
       if (!cues?.length) S.talk(!B.done);                                    // no voice: santa.js makes the talking blips itself
-      const m = T.panel.mesh, p = S.object.position;
-      // beside his face, on the player's right: the board's near edge just clears his head (head radius ~0.25 m)
-      const face = S.parts?.head ? wp(S.parts.head) : V(p.x, p.y + 1.6, p.z);
-      const toHead = V(head.x - face.x, 0, head.z - face.z).normalize();
-      const right = V(toHead.z, 0, -toHead.x);                               // the player's right, seen from the player
-      const half = T.panel.w * m.scale.x / 2;
-      m.position.copy(face).addScaledVector(right, 0.28 + half).addScaledVector(toHead, 0.15);
-      m.lookAt(head);
+      // beside his face, on the player's right if that spot is clear of the room (else the left, above him, or nearer you)
+      this.placeBoard(T.panel, 1, dt);
     }
     // head follows the player once he is inside (during the walk he looks where he goes)
     S.update(dt, this.santaWalking ? null : head);
@@ -1593,7 +1598,7 @@ export class Flow {
     this.pages.set({ view: 'choose', selected: null });
     this.scene.attach(this.book);
     const s0 = this.book.scale.x; this.tween(1.0, k => this.book.scale.setScalar(s0 + (1.0 - s0) * k));
-    this.follow(this.book, { dist: 0.44, yOff: -0.11, speed: 6, tiltBook: true });
+    this.follow(this.book, { dist: 0.50, yOff: -0.125, speed: 6, tiltBook: true });   // ~50 cm ahead; yOff scaled with dist so it sits at the same angle below the eyes (~14°)
     this.rb?.open();                                                          // the book's own opening animation
     this.fx.emit(wp(this.book), { color: '#ffe28a', count: 30, speed: 0.5, life: 1, kind: 'spark' }); this.fx.emit(wp(this.book), { color: '#ffd9a0', count: 16, speed: 0.25, life: 1.4, kind: 'glow', size: 1.2 });
     this.setHint('01 마음 고르기', '테이블의 레시피북이 떠올랐어요. 첫 장에서 전하고 싶은 마음을 손가락으로 눌러 골라주세요. (PC: 클릭)');
@@ -1606,7 +1611,8 @@ export class Flow {
       if (id === 'back' && this.s.step === 'recipe') { this.s.step = 'emotion'; this.pages.set({ view: 'choose', selected: null }); this.setHint('01 마음 고르기', '전하고 싶은 마음을 다시 골라주세요.'); }
     }
     if (panel === this.talk?.panel && id === 'next') return this.advanceTalk();
-    if (panel && panel === this.restartPanel && id === 'restart') location.reload();
+    if (panel && panel === this.restartPanel && id === 'restart') this.backToTitle();
+    if (panel && panel === this.titlePanel && id === 'start') this.startFromVrTitle();
   }
   chooseEmotion(id) {
     const e = EMOTIONS.find(x => x.id === id);
@@ -2093,6 +2099,7 @@ export class Flow {
   }
   // everything of the coming steps; once on the title screen, again (for the headset's settings) when VR starts / ends
   prewarm() {
+    if (this.dead) return;
     try {
       const hl = this.ensureHandLetter();
       this.warmX ||= this.warmExtras();
@@ -2111,7 +2118,8 @@ export class Flow {
     const t0 = performance.now();
     const go = () => {
       const ready = Object.keys(WRAPS).every(k => this.wrapBase[k]) && (this.rack || this.rackFailed) && (this.rb || this.rbFailed) && (this.vanity || this.vanityFailed);
-      if (ready || performance.now() - t0 > 20000) this.prewarm(); else setTimeout(go, 300);
+      if (this.dead) return;
+      if (ready || performance.now() - t0 > 20000) { this.prewarm(); this.warmed = true; } else setTimeout(go, 300);
     };
     go();
   }
@@ -2337,6 +2345,11 @@ export class Flow {
     const gp = V(L.letterGift.x, wp(this.gift).y, L.letterGift.z); this.tweenTo(this.gift, gp, null, 0.8, () => this.restBelow(this.gift));
     this.ensureHandLetter();
     this.letterImage = null;
+    // the paper rolls are done: the rack dissolves from the top down into rising golden glitter, clearing the table for the letter
+    if (this.rack?.root.visible) this.later(0.35, () => {
+      if (this.rollVanish) { this.rollVanish.start({ duration: 2.4 }); Foley.chime?.(wp(this.rack.root)); }
+      else this.rack.root.visible = false;
+    });
     this.handLetter.show(); this.layLetter(true); this.stageSay('letter', 7);
     this.setHint('09 손편지', '깃펜을 집어(꼬집거나 쥐어서) 이름 모를 산타에게 그림편지를 그려보세요. 왼쪽 물감 통에 펜 끝을 담그면 색이 바뀌어요. 다 그리면 오른쪽 맨 아래 [보내기]를 잠시 누르고 있어요. (PC: 종이 위에서 왼쪽 버튼을 누른 채 끌어서 그리기)');
     this.setMarkers([]);
@@ -2378,7 +2391,7 @@ export class Flow {
   // PC pull it up toward the camera, which let it hang over the table edge with the buttons cut off.) Re-done after the
   // module's own placement when VR starts or ends. PC: the view turns down onto the letter.
   layLetter(aimView = false) {
-    const hl = this.handLetter; if (!hl || this.s.step !== 'letter') return;
+    const hl = this.handLetter; if (!hl || this.dead || this.s.step !== 'letter') return;
     const lt = hl.letter, an = hl.anchor;
     lt.setViewTilt(Math.PI / 2);                                             // flat (the module's own default pose)
     an.rotation.set(0, Math.PI / 2, 0); an.position.set(L.letter.x, DESK_Y, L.letter.z); an.updateMatrixWorld(true);
@@ -2410,7 +2423,7 @@ export class Flow {
   }
 
   // ================================================================ 10 hand the gift and the letter to Nicolas
-  // He comes over to the player's right (across the empty side desk) and holds out his hands. Each thing let go over his hands goes
+  // He comes round to the table, right across from the player (around the furniture, never through it), and holds out his hands. Each thing let go over his hands goes
   // into his hands, then into his back pocket.
   santaSay(text, secs = 4) {
     const S = this.santa; if (!S) return;
@@ -2422,20 +2435,156 @@ export class Flow {
     const B = this.bubble, S = this.santa; if (!B || !S || !B.panel.mesh.visible) return;
     B.panel.board.update(dt);
     if (B.panel.board.done) S.talk(false);
-    B.until -= dt; if (B.until <= 0) { B.panel.mesh.visible = false; S.talk(false); return; }
-    const m = B.panel.mesh; m.position.copy(this.bubbleSpot()); m.lookAt(this.headPos());
+    B.until -= dt; if (B.until <= 0) { B.panel.mesh.visible = false; B.panel.place = null; S.talk(false); return; }
+    this.placeBoard(B.panel, -1, dt);                                       // beside his face on the player's left first
   }
-  // where Nicolas's bubble hangs: beside his face on his other side (the shelf is on the right), a little above
-  bubbleSpot() {
-    const S = this.santa, head = this.headPos(), p = S.object.position;
+
+  // ---------------------------------------------------------------- Nicolas's chalk boards never overlap the room
+  // Candidate spots around his face, in order: beside it on the preferred side, the other side, above his head, each also
+  // pulled toward the player. A spot is free when no room mesh, table, prop or Nicolas himself cuts through the board,
+  // nothing stands between the player's eyes and the board (the board draws on top of everything, so a board behind a
+  // shelf would look stuck in it), and the board does not cover his face or his held-out hands. The first free spot wins;
+  // the current one is kept while it stays free (checked a few times a second), so the board does not jump around.
+  uiObstacles() {
+    const dyn = [this.santa?.object, this.table2, this.table3, this.rack?.root, this.group, this.basin].filter(Boolean);
+    return [...(this.colliders || []), ...dyn];
+  }
+  uiRayHit(from, to, objs) {
+    const r = this.uiRay ||= new THREE.Raycaster(), d = V().subVectors(to, from), len = d.length(); if (len < 1e-4) return null;
+    r.set(from, d.divideScalar(len)); r.near = 0; r.far = len; r.firstHitOnly = true;
+    const isUI = (o) => { for (let q = o; q; q = q.parent) { if (!q.visible || q.userData?.panel || q === this.guide || q === this.hint?.mesh) return true; } return false; };
+    for (const h of r.intersectObjects(objs, true)) {
+      const o = h.object; if (!o.isMesh) continue;
+      if ([].concat(o.material).every(m => m && (m.depthTest === false || m.transparent && m.opacity < 0.2))) continue;
+      if (this.markers.some(m => { for (let q = o; q; q = q.parent) if (q === m.obj) return true; return false; })) continue;
+      if (isUI(o)) continue;
+      return h;
+    }
+    return null;
+  }
+  boardSpots(panel, side) {
+    const S = this.santa, head = this.headPos(), p = S.object.position, m = panel.mesh;
     const face = S.parts?.head ? wp(S.parts.head) : V(p.x, p.y + 1.6, p.z);
     const toHead = V(head.x - face.x, 0, head.z - face.z).normalize(), right = V(toHead.z, 0, -toHead.x);
-    return face.addScaledVector(right, -(0.28 + 0.46 / 2)).addScaledVector(toHead, 0.15).add(V(0, 0.1, 0));
+    const w = panel.w * m.scale.x, h = panel.h * m.scale.y, out = [];
+    for (const pull of [0.15, 0.35, 0.55]) {
+      for (const s of [side, -side]) for (const up of [0.1, 0.3]) out.push(face.clone().addScaledVector(right, s * (0.3 + w / 2)).addScaledVector(toHead, pull).add(V(0, up, 0)));
+      out.push(face.clone().addScaledVector(toHead, pull).add(V(0, 0.32 + h / 2, 0)));             // above his hat
+    }
+    return out;
+  }
+  boardFree(panel, c, objs) {
+    const head = this.headPos(), m = panel.mesh, w = panel.w * m.scale.x, h = panel.h * m.scale.y;
+    const fwd = V().subVectors(head, c).normalize(), r = V().crossVectors(V(0, 1, 0), fwd).normalize(), u = V().crossVectors(fwd, r);
+    const P = (a, b) => c.clone().addScaledVector(r, a * w / 2).addScaledVector(u, b * h / 2);
+    // 1 nothing cuts through the board: its outline, its middle lines and its diagonals (2 cm in front of / behind it too)
+    const segs = [[P(-1, -1), P(1, -1)], [P(-1, 1), P(1, 1)], [P(-1, 0), P(1, 0)], [P(-1, -1), P(-1, 1)], [P(1, -1), P(1, 1)], [P(0, -1), P(0, 1)], [P(-1, -1), P(1, 1)], [P(-1, 1), P(1, -1)]];
+    for (const off of [0, 0.02, -0.02]) for (const [a, b] of segs) if (this.uiRayHit(a.clone().addScaledVector(fwd, off), b.clone().addScaledVector(fwd, off), objs)) return false;
+    // 2 nothing between the eyes and the board
+    for (const [a, b] of [[0, 0], [-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) { const q = P(a, b); if (this.uiRayHit(head, q.addScaledVector(fwd, 0.03), objs)) return false; }
+    // 3 his face and held-out hands stay in sight
+    const S = this.santa, keep = [S.parts?.head && wp(S.parts.head), S.anchors && wp(S.anchors.hands)].filter(Boolean);
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(fwd, c), hit = V();
+    for (const k of keep) {
+      if (!plane.intersectLine(new THREE.Line3(head, k), hit)) continue;
+      const d = hit.sub(c); if (Math.abs(d.dot(r)) < w / 2 + 0.03 && Math.abs(d.dot(u)) < h / 2 + 0.03) return false;
+    }
+    return true;
+  }
+  placeBoard(panel, side, dt) {
+    const m = panel.mesh, st = panel.place ||= { t: 0, i: -1, at: null, scan: -1 }, head = this.headPos();
+    st.t -= dt;
+    const spots = this.boardSpots(panel, side), objs = this.uiObstacles();
+    const first = st.i < 0;                                                  // first showing: look through every spot at once
+    if (st.scan < 0 && (first || st.t <= 0)) { st.t = 0.3; if (first || !this.boardFree(panel, spots[st.i], objs)) st.scan = 0; }
+    // the current spot got blocked: try the others in order, a few per frame (keeps each frame cheap on Quest)
+    for (let n = 0; st.scan >= 0 && (first || n < 3); n++) {
+      const i = st.scan++;
+      if (i !== st.i && this.boardFree(panel, spots[i], objs)) { st.i = i; st.scan = -1; }
+      else if (st.scan >= spots.length) { if (st.i < 0) st.i = 0; st.scan = -1; }   // nowhere fully free (rare): stay put
+    }
+    const goal = spots[st.i];
+    if (!st.at) st.at = goal.clone(); else st.at.lerp(goal, 1 - Math.exp(-dt * 8));
+    m.position.copy(st.at); m.lookAt(head);
+  }
+
+  // ---------------------------------------------------------------- Nicolas walks around the furniture, never through it
+  // A floor map of the room on his side of the conveyor (5 cm cells, made once): a cell is blocked when something stands
+  // in it below his height (looking straight down from 1.5 m, the first thing hit is above the floor) or it is on the
+  // conveyor lane; blocked cells grow by his body's radius. A route is the shortest path over the free cells (A*), pulled
+  // straight wherever the way is clear, and he walks it as one smooth curve.
+  navGrid() {
+    if (this.nav) return this.nav;
+    const C = 0.05, x0 = -1.2, x1 = LANE.x0, z0 = -2.05, z1 = 1.12, R = 0.28;
+    const nx = Math.ceil((x1 - x0) / C), nz = Math.ceil((z1 - z0) / C), solid = new Uint8Array(nx * nz);
+    const skip = /^(DecoVine_|Mistletoe_|GLBWIN_|XmasLights|Rug_|DoorLeaf|DoorPanel|DoorThreshold|Table\d)/;
+    const objs = (this.colliders || []).filter(o => !skip.test(o.name));
+    const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+      ray.set(V(x0 + (i + 0.5) * C, 1.5, z0 + (k + 0.5) * C), V(0, -1, 0)); ray.far = 1.5;
+      const h = ray.intersectObjects(objs, false)[0];
+      if (h && h.point.y > 0.1) solid[i * nz + k] = 1;
+    }
+    const n = Math.ceil(R / C), free = new Uint8Array(nx * nz);
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+      let ok = i < nx - n;                                                  // the lane edge (x1) counts as a wall
+      for (let a = -n; ok && a <= n; a++) for (let b = -n; ok && b <= n; b++) {
+        if (a * a + b * b > n * n) continue;
+        const ii = i + a, kk = k + b;
+        if (ii < 0 || kk < 0 || kk >= nz || ii < nx && solid[ii * nz + kk]) ok = false;   // the map's edges are the room's walls
+      }
+      free[i * nz + k] = ok ? 1 : 0;
+    }
+    return (this.nav = { C, x0, z0, nx, nz, free });
+  }
+  santaRoute(from, to) {
+    const N = this.navGrid(), { C, x0, z0, nx, nz, free } = N;
+    const cell = (p) => [Math.floor((p.x - x0) / C), Math.floor((p.z - z0) / C)];
+    const ok = (i, k) => i >= 0 && k >= 0 && i < nx && k < nz && free[i * nz + k];
+    const nearest = ([i, k]) => {                                         // the closest free cell (he may stand closer, e.g. at the table)
+      if (ok(i, k)) return [i, k];
+      for (let r = 1; r < 30; r++) { let best = null, bd = 1e9;
+        for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) if (Math.max(Math.abs(a), Math.abs(b)) === r && ok(i + a, k + b) && a * a + b * b < bd) { bd = a * a + b * b; best = [i + a, k + b]; }
+        if (best) return best; }
+      return null;
+    };
+    const s = nearest(cell(from)), g = nearest(cell(to));
+    if (!s || !g) return [from.clone(), to.clone()];
+    const id = (i, k) => i * nz + k, G = new Float32Array(nx * nz).fill(Infinity), prev = new Int32Array(nx * nz).fill(-1), done = new Uint8Array(nx * nz);
+    const hf = (i, k) => { const dx = Math.abs(i - g[0]), dz = Math.abs(k - g[1]); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
+    const open = [[hf(...s), id(...s)]]; G[id(...s)] = 0;
+    while (open.length) {
+      let bi = 0; for (let q = 1; q < open.length; q++) if (open[q][0] < open[bi][0]) bi = q;
+      const [, c] = open.splice(bi, 1)[0]; if (done[c]) continue; done[c] = 1;
+      const ci = Math.floor(c / nz), ck = c % nz; if (ci === g[0] && ck === g[1]) break;
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        if (!a && !b) continue; const i = ci + a, k = ck + b; if (!ok(i, k) || (a && b && (!ok(ci + a, ck) || !ok(ci, ck + b)))) continue;
+        const ng = G[c] + (a && b ? 1.414 : 1), j = id(i, k);
+        if (ng < G[j]) { G[j] = ng; prev[j] = c; open.push([ng + hf(i, k), j]); }
+      }
+    }
+    if (!done[id(...g)]) return [from.clone(), to.clone()];
+    const cells = []; for (let c = id(...g); c >= 0; c = prev[c]) cells.unshift(c);
+    const pt = (c) => V(x0 + (Math.floor(c / nz) + 0.5) * C, to.y, z0 + (c % nz + 0.5) * C);
+    const clear = (a, b) => { const d = a.distanceTo(b), n = Math.ceil(d / (C / 2)); for (let q = 0; q <= n; q++) { const p = a.clone().lerp(b, q / n), [i, k] = cell(p); if (!ok(i, k)) return false; } return true; };
+    const raw = cells.map(pt), out = [from.clone().setY(to.y)];
+    let a = raw[0]; out.push(a);
+    for (let q = 1; q < raw.length; ) {                                    // pull the route straight where the way is clear
+      let far = q; while (far + 1 < raw.length && clear(a, raw[far + 1])) far++;
+      a = raw[far]; out.push(a); q = far + 1;
+    }
+    if (out.length > 1 && out[out.length - 1].distanceTo(to) < 0.06) out.pop();   // ends exactly on the spot asked for
+    out.push(to.clone());
+    return out.filter((p, q) => q === 0 || p.distanceTo(out[q - 1]) > 0.04);
+  }
+  santaGo(to, speed = 0.6) {
+    const S = this.santa; this.santaWalking = true;
+    let pts; try { pts = this.santaRoute(S.object.position, to); } catch (e) { console.warn('santaRoute', e); pts = [S.object.position.clone(), to.clone()]; }
+    return (S.walkPath ? S.walkPath(pts, { speed }) : S.walkTo(to, { speed }));
   }
   stageSay(key, secs = 6) { const t = STAGE_LINES[key]; if (t) this.santaSay(t, secs); }
   santaWalk(to, opts = {}) {
-    this.santaWalking = true;
-    return this.santa.walkTo(to, { speed: 0.6, ...opts }).then(() => { this.santaWalking = false; return this.santa.turnTo(this.headPos(), 0.6); });
+    return this.santaGo(to, opts.speed || 0.6).then(() => { this.santaWalking = false; return this.santa.turnTo(this.headPos(), 0.6); });
   }
   toGive() {
     this.s.step = 'give'; this.given = 0;
@@ -2632,7 +2781,7 @@ export class Flow {
     this.later(1.6, () => {
       S.wave(false);
       this.santaWalking = true;
-      S.walkTo(P.via[1], { speed: 0.6 }).then(() => {
+      this.santaGo(P.via[1]).then(() => {
         this.creak();
         const d = this.door;
         if (d) { const q0 = this.doorQ0, q1 = q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), this.doorOpen));
@@ -2646,7 +2795,7 @@ export class Flow {
   fadeOut(dur = 3) {
     this.s.step = 'fin';
     this.setHint('', ''); this.setMarkers([]);
-    const el = document.createElement('div');
+    const el = this.fadeEl = document.createElement('div');
     el.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:9998;transition:opacity ' + dur + 's ease';
     document.body.appendChild(el); requestAnimationFrame(() => requestAnimationFrame(() => el.style.opacity = '1'));
     const shell = new THREE.Mesh(new THREE.SphereGeometry(0.25, 16, 12), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
@@ -2655,9 +2804,11 @@ export class Flow {
     this.later(dur, () => { if (this.bgm) this.tween(1.5, k => this.bgm.volume = 0.5 * (1 - k)); try { window.jukebox?.stop?.(); } catch (e) {} });
     this.later(dur + 1.2, () => this.backToTitle());
   }
-  // after the fade: leave VR (if in it) and reload, which lands on the very first screen
-  // (Dear Stranger logo on black while the room loads, then the START button)
+  // after the fade: back to the very first screen WITHOUT leaving VR. index.html (onRestart) throws this flow away, puts the
+  // room back as it was before the game and makes a new flow; in the headset the title (logo + START) then shows in VR.
+  // Only if that fails: the old way (leave VR and reload the page).
   backToTitle() {
+    if (this.onRestart) { try { this.onRestart(); return; } catch (e) { console.error('restart in place failed, reloading', e); } }
     const go = () => location.reload();
     const sess = this.renderer.xr?.getSession?.();
     if (sess) { let done = false; const once = () => { if (!done) { done = true; go(); } };
@@ -2672,7 +2823,7 @@ export class Flow {
     b.style.cssText = `position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9999;font-family:${FONT},system-ui,sans-serif;font-size:clamp(34px,6vw,56px);` +
       'padding:14px 48px;color:#fff;background:transparent;border:2px solid rgba(255,255,255,.85);border-radius:999px;cursor:pointer;letter-spacing:.02em;opacity:0;transition:opacity 1s ease';
     b.onmouseenter = () => b.style.background = 'rgba(255,255,255,.12)'; b.onmouseleave = () => b.style.background = 'transparent';
-    b.onclick = () => location.reload();
+    b.onclick = () => { b.remove(); this.backToTitle(); };
     document.body.appendChild(b); requestAnimationFrame(() => requestAnimationFrame(() => b.style.opacity = '1'));
     // VR: the same button floating in front of the eyes, drawn over the black shell; press it with a finger or point and pinch
     const pnl = this.restartPanel = new Panel({ w: 0.36, h: 0.12, px: 900, name: 'RestartPanel', draw: (g, P) => {
@@ -2686,6 +2837,84 @@ export class Flow {
     this.follow(m, { dist: 0.7, yOff: 0, speed: 3 });
     this.panels.push(pnl); this.garden?.blockers.push(m);
     for (const s of this.garden?.hands || []) for (const r of [s.rayLine, s.rayDot]) if (r) { r.renderOrder = 10001; [].concat(r.material).forEach(x => { x.depthTest = false; }); }
+  }
+
+  // ---------------------------------------------------------------- title screen inside VR (after the ending, the headset stays on)
+  // The room dims behind a black shell around the head (like the page's title screen), the Dear Stranger logo floats ahead and the
+  // START button below it, within reach: press it with a fingertip, or point at it and pinch / pull the trigger.
+  showVrTitle() {
+    if (this.vrTitle || this.dead) return;
+    const T = this.vrTitle = { rays: [] };
+    T.shell = new THREE.Mesh(new THREE.SphereGeometry(1.6, 24, 16), new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 1, depthTest: false, depthWrite: false, toneMapped: false }));
+    T.shell.renderOrder = 9000; T.shell.frustumCulled = false; this.camera.add(T.shell);
+    const ui = (m, order) => { m.material.depthTest = false; m.material.depthWrite = false; m.renderOrder = order; m.frustumCulled = false; return m; };
+    T.tex = new THREE.TextureLoader().load('assets/ui/dear-stranger-logo.png', t => { T.logo.scale.set(t.image.width / t.image.height, 1, 1); });
+    T.tex.colorSpace = THREE.SRGBColorSpace;
+    T.logo = ui(new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.42), new THREE.MeshBasicMaterial({ map: T.tex, transparent: true, opacity: 0, toneMapped: false })), 9001);
+    T.logo.name = 'VRTitleLogo';
+    const img = new Image();
+    const pnl = this.titlePanel = new Panel({ w: 0.2, h: 0.2 * 150 / 420, px: 840, name: 'VRTitleStart', draw: (g, P) => {
+      if (img.complete && img.naturalWidth) {                                 // the page's START button picture, fitted in the middle
+        const k = Math.min(P.W / img.naturalWidth, P.H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
+        g.drawImage(img, (P.W - w) / 2, (P.H - h) / 2, w, h);
+      } else { g.font = '700 120px system-ui, sans-serif'; g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('START', P.W / 2, P.H / 2); }
+      P.buttons.push({ id: 'start', x: 0, y: 0, w: P.W, h: P.H });
+    } });
+    img.onload = () => { const a = img.naturalWidth / img.naturalHeight; pnl.mesh.scale.set(1, (pnl.w / a) / pnl.h, 1); pnl.redraw(); };
+    img.src = 'assets/ui/start-button.png';
+    const btn = ui(pnl.mesh, 9002); btn.material.opacity = 0; btn.visible = false;
+    for (const [m, dist, yOff] of [[T.logo, 1.0, 0.12], [btn, 0.5, -0.12]]) {
+      m.position.copy(this.viewFront(dist, yOff)); m.quaternion.copy(this.viewFrame().q); this.scene.add(m);
+      this.follow(m, { dist, yOff, speed: 1.5 });
+    }
+    this.garden?.blockers.push(btn);
+    // the hand rays are drawn over the dimmed room too
+    for (const h of this.garden?.hands || []) for (const r of [h.rayLine, h.rayDot]) if (r) {
+      T.rays.push([r, r.renderOrder, [].concat(r.material).map(x => x.depthTest)]);
+      r.renderOrder = 9003; [].concat(r.material).forEach(x => { x.depthTest = false; });
+    }
+    // black -> the room dimly behind, the logo in; START once the new room is warmed up (as on the page)
+    this.tween(1.4, k => { const e = ease.inOut(k); T.shell.material.opacity = 1 - 0.45 * e; T.logo.material.opacity = e; }, null, T);
+    const showBtn = () => { if (this.vrTitle !== T) return; if (!this.warmed) return this.later(0.3, showBtn);
+      btn.visible = true; this.panels.push(pnl); this.tween(0.8, k => { btn.material.opacity = k; }, null, T); };
+    this.later(1.2, showBtn);
+  }
+  startFromVrTitle() {
+    const T = this.vrTitle; if (!T || T.leaving || this.s.step !== 'dark') return;
+    T.leaving = true;
+    this.panels = this.panels.filter(p => p !== this.titlePanel);              // pressed once
+    const o0 = T.shell.material.opacity;
+    this.tween(0.9, k => { const e = 1 - ease.inOut(k); T.logo.material.opacity = e; this.titlePanel.mesh.material.opacity = e; T.shell.material.opacity = o0 * e; }, () => {
+      this.hideVrTitle(); this.begin();
+    }, T);
+  }
+  hideVrTitle() {
+    const T = this.vrTitle; if (!T) return; this.vrTitle = null;
+    this.stopTween(T);
+    for (const [r, order, dts] of T.rays) { r.renderOrder = order; [].concat(r.material).forEach((x, i) => { x.depthTest = dts[i]; }); }
+    const btn = this.titlePanel?.mesh;
+    for (const m of [T.shell, T.logo, btn]) { if (!m) continue; this.unfollow(m); m.removeFromParent(); }
+    if (btn && this.garden) this.garden.blockers = this.garden.blockers.filter(b => b !== btn);
+    this.panels = this.panels.filter(p => p !== this.titlePanel); this.titlePanel = null;
+    T.shell.geometry.dispose(); T.shell.material.dispose(); T.logo.geometry.dispose(); T.logo.material.dispose(); T.tex.dispose();
+  }
+
+  // ---------------------------------------------------------------- restart in place: throw this flow away (index.html then
+  // puts the room back as it was before the game and makes a new Flow). Stops its timers, sounds and listeners and takes
+  // every object it made out of the scene, wherever it ended up (a hand, a drawer, a table).
+  dispose() {
+    if (this.dead) return; this.dead = true;
+    this.hideVrTitle();
+    this.ac.abort();
+    for (const [t, type, fn] of this.xrL) t.removeEventListener(type, fn); this.xrL = [];
+    this.timers = []; this.tweens = []; this.follows = []; this.floaters = []; this.markers = [];
+    for (const a of [this.bgm, this.talk?.voice]) try { a?.pause(); } catch (e) {}
+    this.fadeEl?.remove(); document.getElementById('restartBtn')?.remove();
+    try { this.handLetter?.dispose(); } catch (e) { console.warn('letter dispose', e); } this.handLetter = null;
+    for (const o of [...this.grabs, ...(this.made || [])]) { if (o.userData.g) this.garden?.removeGrabbable(o.userData.g); o.userData.g = null; o.removeFromParent(); }
+    this.santa?.object.removeFromParent();
+    this.group.removeFromParent(); this.hint?.mesh.removeFromParent(); this.book?.removeFromParent();
+    for (const p of Panel.all) p.mesh.removeFromParent(); Panel.all.length = 0;
   }
 
   // ---------------------------------------------------------------- grab / release rules
@@ -3017,6 +3246,7 @@ export class Flow {
         const i = this.rollAt(pt()); if (i >= 0) this.startPull(i, s, pt);
       }
     }
+    this.rollVanish?.update(dt);
     if (this.paperDrag) this.updatePull();
     if (this.tearing) this.updateTear(dt);
     // the rack: full update while its paper can move; otherwise only its pattern follows the table as it slides
