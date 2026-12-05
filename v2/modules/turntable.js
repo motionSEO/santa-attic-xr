@@ -41,7 +41,7 @@ class Turntable {
   /** @param opt {position:Vector3, scale:number, rotationY:number, jukebox:Jukebox} */
   constructor(scene, opt) {
     this.scene = scene; this.jukebox = opt.jukebox; this.speed = 0; this.root = new THREE.Group(); this.root.name = 'Turntable';
-    this.ready = new Promise(res => new GLTFLoader().parse(Uint8Array.from(atob(window.TURNTABLE_GLB_B64), c => c.charCodeAt(0)).buffer, '', g => { this._build(g); res(this); }, e => { console.error(e); res(this); }));
+    this.ready = new Promise(res => (window.BIN?.turntable || fetch('modules/turntable.glb').then(r => r.arrayBuffer())).then(buf => new GLTFLoader().parse(buf, '', g => { this._build(g); res(this); }, e => { console.error(e); res(this); })).catch(e => { console.error(e); res(this); }));
     this.root.position.copy(opt.position); this.root.scale.setScalar(opt.scale); this.root.rotation.y = opt.rotationY || 0;
     scene.add(this.root);
   }

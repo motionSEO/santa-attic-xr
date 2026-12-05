@@ -43,3 +43,9 @@ https://motionseo.github.io/santa-attic-xr/conveyor/
 - 포장: 노란 탭을 손으로 잡고 접히는 선(빛나는 점선)을 따라 선물 위까지 넘겨야 접혀요. 중간에 놓으면 다시 펼쳐져요.
 - 손편지를 쓰는 동안 선물은 테이블 왼쪽 안쪽, 테이블 위에 놓여요.
 - 작별: 니콜라스가 벽난로 앞에서 굴뚝으로 나갈까 고민하다가 문으로 나가요. 문이 닫히고 7초 뒤에 페이드아웃해요.
+
+## 로딩 최적화 · 조명 (12월)
+- 큰 모델은 base64 스크립트(`../room.glb.js`, `../trees.glb.js`, `modules/turntable.glb.js`) 대신 바이너리 .glb를 페이지 시작과 동시에 병렬로 받아요: `assets/bin/room.glb`, `assets/bin/trees.glb`, `modules/turntable.glb`. 메인 스레드에서 수십 MB 문자열을 해석·디코딩하던 시간이 없어졌어요.
+  - 루트의 `room.glb.js`/`trees.glb.js`를 다시 만들면 v2용 바이너리도 다시 뽑아야 해요: `node -e "global.window={};eval(require('fs').readFileSync('room.glb.js','utf8'));require('fs').writeFileSync('v2/assets/bin/room.glb',Buffer.from(window.ROOM_GLB_B64,'base64'))"` (trees도 같은 방식, `TREES_GLB_B64`).
+- 방의 셰이더는 로딩 화면 뒤에서 `renderer.compileAsync`로 미리 컴파일하고, 이후 단계용 예열도 백그라운드 컴파일 + 몇 개씩 나눠 그리기로 바꿔서 한 프레임이 몇 초씩 멈추던 현상을 없앴어요.
+- 천장·창문·트리 조명의 빛: 별 모양 반짝임을 없애고 은은하게 숨 쉬는 둥근 글로우로 바꿨어요.
