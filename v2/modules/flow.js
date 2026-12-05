@@ -2677,12 +2677,15 @@ export class Flow {
       hl.anchor.traverse((m) => { if (m.isMesh && m.material.isMeshBasicMaterial) m.material.toneMapped = false; });
       hl.onBeforeSend = (img) => {
         this.letterImage = img; this.setHint('09 손편지', '편지를 접어 봉투에 넣고 봉인하고 있어요.');
-        // the mortar and pestle step aside to the right half of the sheet (where the buttons were), so the envelope has room
-        const pp = hl.letter.paper; pp.updateMatrixWorld(true);
-        for (const [o, x, y, lift] of [[this.mortar, 0.135, 0.065, 0], [this.pestle, 0.15, -0.09, 0.02]]) {
+        // v2: the letter goes into its envelope in the middle of the table top, and the sealed envelope stays there
+        const top = new THREE.Box3(); for (const d of this.table2?.userData.surfaces || []) top.union(new THREE.Box3().setFromObject(d));
+        const mid = top.isEmpty() ? V(L.letter.x, DESK_Y, L.letter.z) : top.getCenter(V()).setY(DESK_Y);
+        hl.letter.envWorldAt = mid;
+        // the mortar and pestle step aside to the table's right end, so the envelope has room
+        const rz = top.isEmpty() ? mid.z - 0.3 : top.min.z + 0.12;
+        for (const [o, dx, dz, lift] of [[this.mortar, -0.04, 0, 0], [this.pestle, 0.08, 0.02, 0.02]]) {
           if (!o) continue;
-          const to = pp.localToWorld(V(x, y, 0)); to.y = DESK_Y + lift;
-          this.tweenTo(o, to, o === this.pestle ? this.pestleLying() : null, 0.6);
+          this.tweenTo(o, V(mid.x + dx, DESK_Y + lift, rz + dz), o === this.pestle ? this.pestleLying() : null, 0.6);
         }
       };
       hl.onSend = () => this.sfx('letter');
@@ -3022,7 +3025,6 @@ export class Flow {
       this.adoptBasinBomb(bomb);
       this.setMarkers([bomb]);
     });
-    this.fx.emit(wp(bomb), { color: r.powder, count: 30, speed: 0.3, life: 1.2, kind: 'spark', size: 1.1 });
     this.setHint(`${r.name}`, '');
   }
   // 12b the bath bomb joins the demo's basin (modules/basin/bath-bomb.js). Held in the water and stirred, it gives off its colour
