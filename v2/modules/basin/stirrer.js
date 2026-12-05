@@ -37,6 +37,7 @@ export class Stirrer {
       if (inside) {
         const k = Math.min(1, sp / 1.2);
         sim.addVel(u.x, u.y, 0.035, sim.len(vx) * 0.4, sim.len(vz) * 0.4);
+        audio?.stir?.(Math.hypot(sp, Math.abs(vy) * 0.5), dt);                 // v2: the sound of water moved by a hand
         bombs?.push(p, vx, vz);
         fx.agitate(Math.min(1.5, sp) * dt * 1.2);
         sim.addWave(u.x, u.y, 0.018, -0.004 * k - 0.0008);

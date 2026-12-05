@@ -75,36 +75,57 @@ export class BasinAudio {
       const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q;
       const gn = ctx.createGain(); gn.gain.value = g; s.connect(bp).connect(gn).connect(this.master); s.start(); return gn;
     };
-    this.fizzGain = loop(5200, 0.7, 0);          // 쉬익
-    this.crackGain = loop(2600, 2.5, 0);          // 톡톡 터지는 거품
-    this.trickle = loop(1300, 1.2, 0.035);        // 졸졸 물소리 (늘)
+    // v2: no fizz / crackle / constant trickle any more. Water moved by a hand: a low slosh (filtered noise) whose level follows
+    // the stirring speed, plus the tiny bubble 'blips' real water makes (each a sine whose pitch rises as it dies away,
+    // van den Doel's bubble model), as many as the hand is fast.
+    const slosh = ctx.createBufferSource(); slosh.buffer = buf; slosh.loop = true;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 650; lp.Q.value = 0.6;
+    const pk = ctx.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 260; pk.Q.value = 1.2; pk.gain.value = 6;
+    this.sloshLP = lp; this.sloshGain = ctx.createGain(); this.sloshGain.gain.value = 0;
+    slosh.connect(lp).connect(pk).connect(this.sloshGain).connect(this.master); slosh.start();
+    this.stirLevel = 0; this.blipAcc = 0;
   }
   unlock() { try { this._init(); } catch (e) { /* 소리 없이 진행 */ } }
+  // one bubble: a sine at f Hz rising ~60% while it dies away in d seconds
+  _blip(f, d, amp, t0 = 0) {
+    const ctx = this.ctx, t = ctx.currentTime + t0, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * (1.4 + Math.random() * 0.5), t + d);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(amp, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g).connect(this.master); o.start(t); o.stop(t + d + 0.02);
+  }
+  _wash(strength, dur, f0 = 1400, f1 = 300) {                  // a short rush of water (filtered noise, falling)
+    const ctx = this.ctx, t = ctx.currentTime, s = ctx.createBufferSource(); s.buffer = this.noise;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(f0, t); lp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(strength, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(lp).connect(g).connect(this.master); s.start(t, Math.random()); s.stop(t + dur + 0.05);
+  }
+  // the bath bomb drops in: a deep 'bloop' and a burst of bubbles
   plop(strength = 1) {
     if (!this.ctx || !this.enabled) return;
-    const ctx = this.ctx, t = ctx.currentTime;
-    const o = ctx.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(520, t); o.frequency.exponentialRampToValueAtTime(140, t + 0.12);
-    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5 * strength, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
-    o.connect(g).connect(this.master); o.start(t); o.stop(t + 0.3);
-    const s = ctx.createBufferSource(); s.buffer = this.noise;
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(3000, t); lp.frequency.exponentialRampToValueAtTime(400, t + 0.4);
-    const g2 = ctx.createGain(); g2.gain.setValueAtTime(0.35 * strength, t); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
-    s.connect(lp).connect(g2).connect(this.master); s.start(t); s.stop(t + 0.5);
+    this._blip(170 + Math.random() * 60, 0.22, 0.35 * strength);
+    this._wash(0.3 * strength, 0.4, 1800, 250);
+    for (let i = 0; i < 10 * strength + 4; i++) this._blip(500 + Math.random() * 1600, 0.03 + Math.random() * 0.05, 0.04 + Math.random() * 0.05 * strength, 0.02 + Math.random() * 0.25);
   }
+  // a hand (or the bath bomb in it) goes into the water
   splash(strength = 0.5) {
     if (!this.ctx || !this.enabled) return;
-    const ctx = this.ctx, t = ctx.currentTime, s = ctx.createBufferSource(); s.buffer = this.noise;
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900 + Math.random() * 600; bp.Q.value = 0.9;
-    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25 * strength + 0.01, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
-    s.connect(bp).connect(g).connect(this.master); s.start(t, Math.random()); s.stop(t + 0.35);
+    this._wash(0.18 * strength + 0.01, 0.28, 1600, 300);
+    for (let i = 0; i < 6 * strength + 2; i++) this._blip(350 + Math.random() * 1400, 0.025 + Math.random() * 0.05, 0.03 + Math.random() * 0.04 * strength, Math.random() * 0.15);
+  }
+  // stirring: called every frame with the hand's speed in the water (m/s)
+  stir(speed, dt) {
+    if (!this.ctx || !this.enabled) return;
+    const k = Math.min(1, speed / 1.0);
+    this.stirLevel = Math.max(this.stirLevel, k);
+    this.blipAcc += dt * (k > 0.08 ? 4 + 55 * k * k : 0);      // bubbles per second grow with the speed
+    while (this.blipAcc >= 1) { this.blipAcc -= 1; this._blip(300 + Math.random() * (900 + 1200 * k), 0.02 + Math.random() * 0.06, 0.015 + 0.05 * k * Math.random()); }
   }
   update(fizz, time) {
     if (!this.ctx) return;
-    const on = this.enabled ? 1 : 0, t = this.ctx.currentTime;
-    this.fizzGain.gain.setTargetAtTime(0.16 * fizz * on, t, 0.08);
-    this.crackGain.gain.setTargetAtTime((0.05 + 0.08 * Math.max(0, Math.sin(time * 37) * Math.sin(time * 23))) * fizz * on, t, 0.02);
-    this.trickle.gain.setTargetAtTime(0.035 * on, t, 0.2);
+    const on = this.enabled ? 1 : 0, t = this.ctx.currentTime, k = this.stirLevel;
+    this.sloshGain.gain.setTargetAtTime(0.32 * k * on, t, k > 0.02 ? 0.05 : 0.18);
+    this.sloshLP.frequency.setTargetAtTime(380 + 900 * k, t, 0.08);
+    this.stirLevel *= 0.8;                                        // fades unless stirring goes on
   }
 }
 
