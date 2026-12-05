@@ -3279,7 +3279,7 @@ export class Flow {
     // the first guide gets its own, larger chalkboard
     this.menuMain = pnl;
     const ip = this.menuIntro = new Panel({ w: 0.5, h: 0.56, px: 1000, name: 'GameMenuIntro', draw: (g, P) => this.drawIntroGuide(g, P) });
-    const im = ip.mesh; im.material.depthTest = true; im.material.depthWrite = true; im.renderOrder = 10000; im.visible = false; this.scene.add(im);   // v2: a real board in the room: your hands in front of it hide it
+    const im = ip.mesh; im.material.depthTest = false; im.material.depthWrite = true; im.renderOrder = 10000; im.visible = false; im.scale.setScalar(0.8); this.scene.add(im);   // v2: never hidden by the table; your hands are drawn over it (introHandsOnTop); 0.8x
     this.panels.push(ip); this.garden?.blockers.push(im);
     this.introHands = ['palmMenu', 'pinch', 'pointPull'].map((name, i) => {
       const g = new GuidePanel();
@@ -3373,12 +3373,11 @@ export class Flow {
     const m = this.menu.mesh, f = this.viewFrame();
     // v2: like the recipe book, the panel stays 50 cm in front of the eyes and follows the view (it used to stay where it opened,
     // which could be inside the table)
-    const dist = view === 'intro' ? 0.75 : 0.5;                              // v2: the first guide floats 75 cm ahead
+    const dist = 0.5;                                                         // v2: 50 cm ahead, following the view (up / down too)
     // the first guide is a real board in the room now (your hands in front of it hide it), so it never sinks into the table
-    const minY = view === 'intro' ? LANE.top + this.menuIntro.h / 2 + 0.03 : null;
-    m.position.copy(this.viewFront(dist, 0)); if (minY != null) m.position.y = Math.max(m.position.y, minY); m.quaternion.copy(f.q); m.visible = true;
+    m.position.copy(this.viewFront(dist, 0)); m.quaternion.copy(f.q); m.visible = true;
     for (const x of [this.menuIntro, this.menuMain]) if (x) this.unfollow(x.mesh);
-    this.follow(m, { dist, yOff: 0, speed: 5, minY });
+    this.follow(m, { dist, yOff: 0, speed: 6, strict: view === 'intro' });  // the first guide stays right in front of the eyes (no lazy re-centring)
     this.introDim(view === 'intro');
     this.menuGear.mesh.visible = false;
     this.sfx('click');
@@ -3403,6 +3402,44 @@ export class Flow {
     }
     this.dimTarget = on ? 0.5 : 0;
   }
+  // UI that follows the view (letter, recipe book, menus)
+  updateFollows(dt, head = this.headPos()) {
+    const vcam = this.camera;
+    const ve = new THREE.Euler().setFromQuaternion(vcam.getWorldQuaternion(new THREE.Quaternion()), 'YXZ'); ve.z = 0;
+    const vq = new THREE.Quaternion().setFromEuler(ve), vf = V(0, 0, -1).applyQuaternion(vq), vu = V(0, 1, 0).applyQuaternion(vq);
+    // v2 (motion sickness): things in front of you (recipe book, ...) are not glued to the head any more. They stay still in
+    // the room and only glide back in front of you once you have looked away from them by more than ~30° (or leaned far)
+    for (const f of this.follows) {
+      const a = 1 - Math.exp(-dt * f.speed);
+      const target = f.face === false ? this.viewTarget(f.dist, f.yOff) : head.clone().addScaledVector(vf, f.dist).addScaledVector(vu, f.yOff);
+      if (f.minY != null && target.y < f.minY) {                               // kept above the table top, still f.dist from the eyes
+        const h = target.clone().sub(head).setY(0), dy = f.minY - head.y, hd = Math.sqrt(Math.max(0.04, f.dist * f.dist - dy * dy));
+        if (h.lengthSq() < 1e-6) h.copy(vf).setY(0); h.setLength(hd); target.copy(head).add(h).setY(f.minY);
+      }
+      const qw = vq.clone();
+      if (f.tiltBook) qw.multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2 - BOOK_TILT));   // book: pages (local +Y) face the reader, leaning back 30° like on a stand
+      if (!f.anchor) { f.anchor = wp(f.obj); f.aq = f.obj.getWorldQuaternion(new THREE.Quaternion()); f.re = true; }
+      if (f.strict) f.re = true;
+      if (!f.re) {
+        const toA = f.anchor.clone().sub(head), d = toA.length();
+        if (toA.angleTo(vf) > LAZY_FOLLOW_DEG * Math.PI / 180 || Math.abs(d - f.dist) > 0.2) f.re = true;
+      }
+      if (f.re) {
+        f.anchor.lerp(target, a); f.aq.slerp(qw, a);
+        if (f.anchor.distanceTo(target) < 0.008) f.re = false;
+      }
+      f.obj.position.copy(f.obj.parent.worldToLocal(f.anchor.clone()));
+      if (f.face !== false) f.obj.quaternion.copy(f.aq).premultiply(f.obj.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
+    }
+  }
+  // while the first guide is up (drawn over the room), the player's own hands are drawn over the guide
+  introHandsOnTop(on) {
+    for (const s of this.garden?.hands || []) for (const root of [s.hand, s.grip]) root?.traverse(o => {
+      if (!o.isMesh) return;
+      if (on && !o.userData.onTop) { o.userData.onTop = { ro: o.renderOrder, dt: [o.material].flat().map(m => m.depthTest) }; o.renderOrder = 10003; [o.material].flat().forEach(m => { m.depthTest = false; }); }
+      else if (!on && o.userData.onTop) { const k = o.userData.onTop; o.renderOrder = k.ro; [o.material].flat().forEach((m, i) => { m.depthTest = k.dt[i]; }); o.userData.onTop = null; }
+    });
+  }
   // per frame: controller buttons, the wrist gear
   updateMenu(dt) {
     if (!this.menu && this.s.step === 'dark') return;
@@ -3411,6 +3448,7 @@ export class Flow {
       const d = this.dimSphere, mt = d.material; mt.opacity += (this.dimTarget - mt.opacity) * Math.min(1, dt * 4);
       d.visible = mt.opacity > 0.005; if (d.visible) d.position.copy(this.headPos());
     }
+    this.introHandsOnTop(this.menuOpen && this.menuView === 'intro');
     if (this.menuOpen && this.menuView === 'intro') for (const g of this.introHands || []) { g.update(dt); g.userData.fix(); }
     const sess = this.renderer.xr.isPresenting && this.renderer.xr.getSession();
     if (sess) for (const src of sess.inputSources) {
@@ -3643,6 +3681,7 @@ export class Flow {
     this.updateMenu(dt);
     if (this.menuOpen) {                                   // v2: the game waits while the menu is open
       if (this.renderer.xr.isPresenting) this.updateTouch(dt);
+      this.updateFollows(dt);                                // (the open menu still follows the view)
       this.fx.update(); return;
     }
     // timers & tweens
@@ -3658,33 +3697,7 @@ export class Flow {
     this.updateBubble(dt);
     // follow the view
     const head = this.headPos();
-    // UI that follows the view (letter, recipe book): straight in front of the eyes, square to the view, no roll
-    const vcam = this.camera;
-    const ve = new THREE.Euler().setFromQuaternion(vcam.getWorldQuaternion(new THREE.Quaternion()), 'YXZ'); ve.z = 0;
-    const vq = new THREE.Quaternion().setFromEuler(ve), vf = V(0, 0, -1).applyQuaternion(vq), vu = V(0, 1, 0).applyQuaternion(vq);
-    // v2 (motion sickness): things in front of you (recipe book, ...) are not glued to the head any more. They stay still in
-    // the room and only glide back in front of you once you have looked away from them by more than ~30° (or leaned far)
-    for (const f of this.follows) {
-      const a = 1 - Math.exp(-dt * f.speed);
-      const target = f.face === false ? this.viewTarget(f.dist, f.yOff) : head.clone().addScaledVector(vf, f.dist).addScaledVector(vu, f.yOff);
-      if (f.minY != null && target.y < f.minY) {                               // kept above the table top, still f.dist from the eyes
-        const h = target.clone().sub(head).setY(0), dy = f.minY - head.y, hd = Math.sqrt(Math.max(0.04, f.dist * f.dist - dy * dy));
-        if (h.lengthSq() < 1e-6) h.copy(vf).setY(0); h.setLength(hd); target.copy(head).add(h).setY(f.minY);
-      }
-      const qw = vq.clone();
-      if (f.tiltBook) qw.multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2 - BOOK_TILT));   // book: pages (local +Y) face the reader, leaning back 30° like on a stand
-      if (!f.anchor) { f.anchor = wp(f.obj); f.aq = f.obj.getWorldQuaternion(new THREE.Quaternion()); f.re = true; }
-      if (!f.re) {
-        const toA = f.anchor.clone().sub(head), d = toA.length();
-        if (toA.angleTo(vf) > LAZY_FOLLOW_DEG * Math.PI / 180 || Math.abs(d - f.dist) > 0.2) f.re = true;
-      }
-      if (f.re) {
-        f.anchor.lerp(target, a); f.aq.slerp(qw, a);
-        if (f.anchor.distanceTo(target) < 0.008) f.re = false;
-      }
-      f.obj.position.copy(f.obj.parent.worldToLocal(f.anchor.clone()));
-      if (f.face !== false) f.obj.quaternion.copy(f.aq).premultiply(f.obj.parent.getWorldQuaternion(new THREE.Quaternion()).invert());
-    }
+    this.updateFollows(dt, head);
     for (const f of this.floaters) {
       if (f.obj.userData.holder || !f.obj.parent) continue;
       const p = f.base.clone(); p.y += Math.sin(t * 2 + f.ph) * 0.012;
