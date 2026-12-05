@@ -764,7 +764,7 @@ export class Flow {
   basinWater() { return this.vanityWater || this.basin.userData.placeholder.userData.water; }
   // The demo's basin, as it is: BasinSim (waves + 2D fluid + dye/foam on the GPU) and BasinWaterFX (its water shader, bubbles,
   // sparkles), worked out in the vanity's own frame (= the demo's world; the vanity here stands turned and rides the belt).
-  // BathBombs melts the bath bomb, BasinAudio is its sound (plop, splash, fizz, trickle), Stirrer is the hand stirring.
+  // BathBombs melts the bath bomb, BasinAudio is its sound (plop, splash, the hand-stirring slosh and bubble blips), Stirrer is the hand stirring.
   setupBasin(v, water) {
     v.updateMatrixWorld(true);
     water.geometry.boundingBox || water.geometry.computeBoundingBox();
@@ -1749,7 +1749,15 @@ export class Flow {
   }
   press(panel, id) {
     this.sfx('click');
-    if (panel === this.menuGear && id === 'menu') return this.openMenu('main');
+    if (panel === this.menuGear && id === 'menu') {
+      // on the first guide the gear is there to try out: touching it ticks the menu row instead of opening the menu over the guide
+      if (this.menuOpen && this.menuView === 'intro') {
+        this.fx.emit(wp(this.menuGear.mesh), { color: '#ffd9a8', count: 18, speed: 0.25, life: 0.7, kind: 'spark' });
+        if (!this.introGearTried) { this.introGearTried = true; this.menu.redraw(); }
+        return;
+      }
+      return this.openMenu('main');
+    }
     if (this.menuOpen) { if (panel === this.menu) this.menuPress(id); return; }
     if (panel === this.pages) {
       if (this.s.step === 'emotion' && EMOTIONS.some(e => e.id === id)) return this.chooseEmotion(id);
@@ -2964,7 +2972,7 @@ export class Flow {
         this.s.step = 'basin'; this.basinLive = true; this.basinAudio?.unlock();
         this.grab(box, { modes: ['pinch', 'fist'], reach: 0.06 }); box.userData.home = { pos: L.hold.clone(), quat: new THREE.Quaternion() };
         this.setHint('12 수반', '선물 상자를 잡아 수반 위에서 놓아주세요. 포장이 풀리고 배쓰밤이 물에 녹아요.');
-        this.setMarkers([box, { obj: this.basinAnchor, off: V(0, 0.035, 0) }]); this.stageSay('basin');
+        this.setMarkers([box]); this.stageSay('basin');                          // v2: no marked spot on the basin: anywhere over the water
       });
     });
   }
@@ -2973,8 +2981,8 @@ export class Flow {
   unwrapInBasin(box) {
     this.s.step = 'melting';
     this.forceRelease(box); this.ungrab(box); this.unfloat(box); this.setMarkers([]);
-    const water = this.basinWater(), wc = wp(water);
-    this.tweenTo(box, wc.clone().add(V(0, 0.01, 0)), new THREE.Quaternion(), 0.4, () => this.later(0.35, () => this.tearOpen(box, wc)));
+    // v2: it opens right where it was let go (it used to slide to the middle of the water first)
+    this.later(0.2, () => this.tearOpen(box, wp(box)));
     this.setHint('포장을 여는 중…', '');
   }
   tearOpen(box, wc) {
@@ -3012,7 +3020,7 @@ export class Flow {
       this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.06 }); bomb.userData.home = { pos: L.hold.clone(), quat: new THREE.Quaternion() };
       this.setHint(`${r.name}`, '배쓰밤을 잡고 물에 넣어 저어보세요.');
       this.adoptBasinBomb(bomb);
-      this.setMarkers([bomb, { obj: this.basinAnchor, off: V(0, 0.035, 0) }]);
+      this.setMarkers([bomb]);
     });
     this.fx.emit(wp(bomb), { color: r.powder, count: 30, speed: 0.3, life: 1.2, kind: 'spark', size: 1.1 });
     this.setHint(`${r.name}`, '');
@@ -3239,15 +3247,16 @@ export class Flow {
     // the left of each row is left empty: the 3D chalk hands of the motion-guide panel loop the motion there (introHands)
     const rows = [['메뉴', '왼손 손바닥 보기 → 톱니 터치'], ['잡기', '엄지 + 검지로 집기'], ['멀리 잡기', '가리킨 채 집기']];
     let y = INTRO_ROW_Y0;
-    for (const [t, d] of rows) {
+    for (const [i, [t, d]] of rows.entries()) {
       P.text(t, 330, y + 10, { size: 54, weight: 700, color: white });
+      if (i === 0 && this.introGearTried) P.text('✓ 잘했어요', W - 70, y + 14, { size: 40, weight: 700, color: '#ffd9a8', align: 'right' });
       P.text(d, 330, y + 82, { size: 36, color: soft });
       y += INTRO_ROW_DY;
     }
-    // the start button: a chalk outline on the board
-    const bx = 230, bw = W - 460, by = H - 210, bh = 112;
-    P.round(bx, by, bw, bh, 26); g.fillStyle = 'rgba(255,255,255,.1)'; g.fill(); g.lineWidth = 5; g.strokeStyle = white; g.stroke();
-    P.text('시작하기', W / 2, by + bh / 2 - 30, { size: 48, weight: 700, color: white, align: 'center' });
+    // the start button: the same START image as under the title screen logo (assets/ui/start-button.png, 480 x 223)
+    const img = this._startImg ||= Object.assign(new Image(), { src: 'assets/ui/start-button.png', onload: () => this.menuIntro?.redraw() });
+    const bh = 170, bw = Math.round(bh * 480 / 223), bx = (W - bw) / 2, by = H - 215;
+    if (img.complete && img.naturalWidth) g.drawImage(img, bx, by, bw, bh);
     P.buttons.push({ id: 'go', x: bx, y: by, w: bw, h: bh });
   }
   openMenu(view = 'main') {
@@ -3289,7 +3298,7 @@ export class Flow {
     }
     // the wrist gear: left hand tracked, palm turned toward the face
     const gear = this.menuGear.mesh; let show = false;
-    if (sess && !this.menuOpen) {
+    if (sess && (!this.menuOpen || this.menuView === 'intro')) {          // v2: also on the first guide, so the menu motion can be tried there
       const s = this.garden?.hands?.find(h => h.connected && h.isHand && h.handedness === 'left'), J = s?.hand?.joints;
       const wr = J?.['wrist'], mid = J?.['middle-finger-metacarpal'];
       if (wr && mid) {
