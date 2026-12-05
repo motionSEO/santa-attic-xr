@@ -62,8 +62,9 @@ export const OPENING = {
   // v2 setting: the player is a fairy who runs the bath bomb shop in Santa's village; Santa comes to pick up bath bombs as
   // Christmas gifts for the children, and the player picks the feeling they want to give a child and makes one.
   lines: ['Ahem, ahem! Ho ho ho! Hello there, little fairy! It’s me, Santa. I’ve come to your shop for the children’s Christmas gifts.',
-    'Now then, what feeling would you like to give a child this Christmas? Pick one, and we’ll make a bath bomb full of it!',
-    'Ho ho! Grab the fairy sugar and star dust first, then gather up the rest.',
+    'Now then, what feeling would you like to give a child this Christmas? Pick one, and we’ll make a bath bomb full of it!'],
+  // said once the recipe is picked and the book has settled back on the table (before the base step's line)
+  afterBook: ['Ho ho! Grab the fairy sugar and star dust first, then gather up the rest.',
     'When it’s done, wrap it up nicely and pop it in the magic basin with your letter. Ho ho ho!'],
   // the recorded voice (Sound/Voice/santa_voice1.mp3) was for the old lines, so it is off until it is recorded again:
   // put the file back in voice and the start / end second of each line in cues
@@ -1782,7 +1783,10 @@ export class Flow {
     this.makeMold();
     this.setHint('03 재료 수집 · 공통 베이스', '작업대 오른쪽의 요정설탕과 별가루 병을 들고, 절구 위에서 병을 기울여 쏟아 넣어주세요. (PC: 병을 클릭한 채 절구 위로 끌어가 R 키를 누른 채 기울이기)');
     this.setMarkers([this.bottles[this.nextNeeded()]]);                     // one at a time, in recipe order
-    this.later(1.0, () => this.stageSay('base'));
+    // the book is back on the table (1.2 s): Santa's last two opening lines, then the base step's line
+    const lines = OPENING.afterBook || [], step = 5.2; let t = 1.3;
+    lines.forEach(l => { this.later(t, () => { if (this.s.step === 'base') this.santaSay(l, step - 0.2); }); t += step; });
+    this.later(t, () => { if (this.s.step === 'base') this.stageSay('base'); });
   }
   needed() { const r = this.s.recipe; return r ? [...BASE, ...r.naturals] : []; }
   nextNeeded() { return this.needed().find(id => !this.s.done.has(id)); }
