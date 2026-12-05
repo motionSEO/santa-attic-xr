@@ -1124,6 +1124,9 @@ export class HandLetter {
     this.seal = { S, fold, top, hingeB, hingeT, env, flap, wax, waxTop, stamp, tex, front, back,
       fadeMats: [baseM, pocketM, innerM, flap.children[1].material, lineM], stampMats: [brass, wood],
       EW, EH, FD, E, envAt: new THREE.Vector3(-0.06, -0.08, 0) };
+    if (this.envWorldAt) {                             // v2 (santa-attic-xr): the envelope lies at this world point (the middle of the table)
+      S.updateMatrixWorld(true); const l = S.worldToLocal(this.envWorldAt.clone()); this.seal.envAt.set(l.x, l.y, 0);
+    }
     env.position.copy(this.seal.envAt).add(new THREE.Vector3(0.42, 0, 0));
   }
 
