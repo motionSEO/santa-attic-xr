@@ -13,7 +13,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // chalkboard UI kit (rush-xr-ui): Santa's dialogue board, the ingredient marker (ring + arrow) and the hand-motion guide
-import { DialoguePanel, GuidePanel, Marker, boardTexture, GESTURES } from './rush-xr-ui.js';
+import { DialoguePanel, GuidePanel, Marker, boardTexture, GESTURES, UI_FONT, fontReady } from './rush-xr-ui.js';
 // the LUSH recipe book module (modules/recipe-book, used as it came): opening animation, emotion page, recipe page + quests
 import { createRecipeBook } from './recipe-book/src/RecipeBook.js';
 const RB_SCALE = 0.7;
@@ -261,6 +261,43 @@ function labelPlane(text, w = 0.07, color = '#3d2a1e', bg = '#f6ead2') {
   const p = new Panel({ w, h: w * 0.36, px: 360, draw: (g, P) => { P.round(4, 4, P.W - 8, P.H - 8, 18); g.fillStyle = bg; g.fill(); P.text(text, P.W / 2, P.H / 2 - 26, { size: 40, weight: 700, color, align: 'center' }); } });
   p.mesh.material.transparent = true; return p.mesh;
 }
+// v2: one chalk bubble holds at most three lines. A longer line is cut into pages (whole sentences together where they fit,
+// otherwise at a word) that follow one another. Measured like the DialoguePanel draws: 854 px wide at 88 px type.
+function pageLines(text, maxLines = 3) {
+  pageLines.ready();
+  const a = pageSplit(text, maxLines, 30), b = pageSplit(text, maxLines, 14);   // sentence ends first, unless that costs a page
+  return a.length <= b.length ? a : b;
+}
+let chalkFontIn = false; Promise.resolve(fontReady).then(() => { chalkFontIn = true; }, () => { chalkFontIn = true; });
+pageLines.ready = () => chalkFontIn;
+function pageSplit(text, maxLines, bonus) {
+  // measured at 76 px: the board starts at 104 px and shrinks until the text fits its height, and at 76 px three lines fit
+  // but four do not, so a page that wraps to at most three lines here never shows more than three lines
+  const g = (pageLines.g ||= document.createElement('canvas').getContext('2d')); g.font = `76px ${UI_FONT}`;
+  const W = 854, lines = (t) => { let n = 1, cur = ''; for (const w of t.split(/\s+/).filter(Boolean)) { const nx = cur ? cur + ' ' + w : w; if (g.measureText(nx).width > W && cur) { n++; cur = w; } else cur = nx; } return n; };
+  if (lines(text) <= maxLines) return [text];
+  const words = text.split(/\s+/).filter(Boolean);
+  // how many pages at least (greedy), then even pages, each break moved to a sentence end close by when there is one
+  let n = 1; { let pg = ''; for (const w of words) { const nx = pg ? pg + ' ' + w : w; if (lines(nx) > maxLines && pg) { n++; pg = w; } else pg = nx; } }
+  for (; n <= words.length; n++) {
+    const pages = []; let i = 0, ok = true;
+    for (let k = 0; k < n; k++) {
+      const left = words.slice(i), share = left.join(' ').length / (n - k);
+      let best = left.length, acc = 0, bestScore = Infinity;
+      if (k < n - 1) for (let j = 1; j < left.length; j++) {
+        acc += left[j - 1].length + 1;
+        const page = left.slice(0, j).join(' '); if (lines(page) > maxLines) break;
+        const score = Math.abs(acc - share) - (/[.!?…,]["’”)]*$/.test(left[j - 1]) ? (/[,]$/.test(left[j - 1]) ? 8 : bonus) : 0);
+        if (score < bestScore) { bestScore = score; best = j; }
+      }
+      const page = left.slice(0, best).join(' '); if (lines(page) > maxLines) { ok = false; break; }
+      pages.push(page); i += best;
+    }
+    if (ok && i >= words.length) return pages;
+  }
+  return [text];
+}
+
 const PH = {
   mortar() {
     const g = new THREE.Group();
@@ -1564,7 +1601,8 @@ export class Flow {
     const S = this.santa;
     const panel = PH.talkPanel();
     this.scene.add(panel.mesh); this.panels.push(panel);
-    this.talk = { panel, i: 0, said: -1, t0: performance.now() / 1000 };
+    const T0 = this.talk = { panel, i: 0, said: -1, t0: performance.now() / 1000, lines: OPENING.lines.flatMap(l => pageLines(l)) };   // v2: at most 3 lines a bubble
+    T0.fontOk = pageLines.ready();                                          // not yet: measured again once the chalk font is in
     // the voice: its clock drives the lines (falls back to a plain clock with the same cues if it can't play)
     const file = OPENING.voice && (this.manifest?.sounds?.voice || OPENING.voice);
     if (file && OPENING.cues?.length) {
@@ -1585,7 +1623,7 @@ export class Flow {
     if (cue) { if (T.voice) T.voice.currentTime = cue[0]; else T.t0 = performance.now() / 1000 - cue[0]; }
     else if (T.voice) T.voice.pause();
     if (T.i === 1) this.santa.wave(false);                                    // waves on the greeting only
-    if (T.i >= OPENING.lines.length) this.endTalk();
+    if (T.i >= T.lines.length) this.endTalk();
   }
   endTalk() {
     const T = this.talk; if (!T) return; this.talk = null;
@@ -1622,12 +1660,13 @@ export class Flow {
         S.talk(!!cue && vt >= cue[0] && vt < cue[1], { voice: !!T.voice });  // mouth moves while he speaks (no blips over the voice)
         if (T.i === cues.length - 1 && vt >= cue[1] + (OPENING.hold ?? 1) && !T.closing) { T.closing = true; this.later(0, () => this.endTalk()); }
       }
-      if (T.said !== T.i) { T.said = T.i; B.say(OPENING.lines[T.i] || ''); }
+      if (!T.fontOk && T.i === 0 && pageLines.ready()) { T.fontOk = true; T.lines = OPENING.lines.flatMap(l => pageLines(l)); T.said = -1; }
+      if (T.said !== T.i) { T.said = T.i; B.say(T.lines[T.i] || ''); }
       B.update(dt);
       if (!cues?.length) S.talk(!B.done);                                    // no voice: santa.js makes the talking blips itself
       if (!cues?.length) {                                                   // no voice: each line stays up a moment after it is typed, then the next
         T.wait = B.done ? (T.wait || 0) + dt : 0;
-        if (T.wait > 2.4 && !T.closing) { T.wait = 0; T.i++; if (T.i === 1) S.wave(false); if (T.i >= OPENING.lines.length) { T.closing = true; this.later(0, () => this.endTalk()); } }
+        if (T.wait > 2.4 && !T.closing) { T.wait = 0; T.i++; if (T.i === 1) S.wave(false); if (T.i >= T.lines.length) { T.closing = true; this.later(0, () => this.endTalk()); } }
       }
       // beside his face, on the player's right if that spot is clear of the room (else the left, above him, or nearer you)
       this.placeBoard(T.panel, 1, dt);
@@ -1819,7 +1858,7 @@ export class Flow {
     this.setMarkers([this.bottles[this.nextNeeded()]]);                     // one at a time, in recipe order
     // the book is back on the table (1.2 s): Santa's last two opening lines, then the base step's line
     const lines = OPENING.afterBook || [], step = 5.2; let t = 1.3;
-    lines.forEach(l => { this.later(t, () => { if (this.s.step === 'base') this.santaSay(l, step - 0.2); }); t += step; });
+    lines.forEach(l => { this.later(t, () => { if (this.s.step === 'base') this.santaSay(l, step - 0.2); }); t += Math.max(step, this.sayTime(l, step - 0.2) + 0.3); });   // (a line in two bubbles takes longer)
     this.later(t, () => { if (this.s.step === 'base') this.stageSay('base'); });
   }
   needed() { const r = this.s.recipe; return r ? [...BASE, ...r.naturals] : []; }
@@ -2755,17 +2794,23 @@ export class Flow {
   // ================================================================ 10 hand the gift and the letter to Nicolas
   // He comes round to the table, right across from the player (around the furniture, never through it), and holds out his hands. Each thing let go over his hands goes
   // into his hands, then into his back pocket.
+  sayTime(text, secs = 4) { const pg = pageLines(text); return pg.reduce((a, t) => a + Math.max(secs / pg.length, t.length / 28 + 2.0), 0); }
   santaSay(text, secs = 4) {
     const S = this.santa; if (!S) return;
     if (!this.bubble) { const p = PH.talkPanel(); this.scene.add(p.mesh); this.bubble = { panel: p }; }
-    const B = this.bubble; B.panel.mesh.visible = true; B.until = secs; B.panel.board.say(text);
+    // v2: at most three lines a bubble: a longer line comes page by page, each long enough to read
+    const B = this.bubble; B.panel.mesh.visible = true; B.pages = pageLines(text); B.pi = 0;
+    B.per = (t) => Math.max(secs / B.pages.length, t.length / 28 + 2.0);
+    B.until = B.per(B.pages[0]); B.panel.board.say(B.pages[0]);
     S.talk(true); S.setExpression('happy');
   }
   updateBubble(dt) {
     const B = this.bubble, S = this.santa; if (!B || !S || !B.panel.mesh.visible) return;
     B.panel.board.update(dt);
     if (B.panel.board.done) S.talk(false);
-    B.until -= dt; if (B.until <= 0) { B.panel.mesh.visible = false; B.panel.place = null; S.talk(false); return; }
+    B.until -= dt;
+    if (B.until <= 0 && B.pages && B.pi < B.pages.length - 1) { B.pi++; B.until = B.per(B.pages[B.pi]); B.panel.board.say(B.pages[B.pi]); S.talk(true); }
+    if (B.until <= 0) { B.panel.mesh.visible = false; B.panel.place = null; S.talk(false); return; }
     this.placeBoard(B.panel, -1, dt);                                       // beside his face on the player's left first
   }
 
