@@ -13,7 +13,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // chalkboard UI kit (rush-xr-ui): Santa's dialogue board, the ingredient marker (ring + arrow) and the hand-motion guide
-import { DialoguePanel, GuidePanel, Marker } from './rush-xr-ui.js';
+import { DialoguePanel, GuidePanel, Marker, boardTexture, GESTURES } from './rush-xr-ui.js';
 // the LUSH recipe book module (modules/recipe-book, used as it came): opening animation, emotion page, recipe page + quests
 import { createRecipeBook } from './recipe-book/src/RecipeBook.js';
 const RB_SCALE = 0.7;
@@ -30,6 +30,7 @@ import { createBathBombs } from './bathbombs/BathBombs.js';
 import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
 import { createRollVanish } from './roll-vanish.js';
 // every effect drawn on the GPU (GLSL): particles, glitter, the basin water, the bath bomb melting, candle flicker
+import { MeshDust, meshGlow, sampleSurfaces } from './shaderfx.js';
 import { GpuParticles, glitterPoints, waterMaterial, waterRipple, dissolveMaterial, dissolveUniforms, candleFlicker, tickShaderFX } from './shaderfx.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -163,7 +164,7 @@ const L = {
   drawerOut: new THREE.Vector3(0.46, DESK_Y + 0.06, 0.33),    // drawer items fly over from the cabinet (back-left of the desk) and land here
   wrap:    new THREE.Vector3(0.60, DESK_Y, 0.02),               // the cut paper lands here, in front of the roll rack (0.3 m square: x 0.45..0.75, well inside the table's near edge at 0.818)
   letter:  new THREE.Vector3(0.58, DESK_Y, 0.02),              // centre of the letter + paint pots + buttons, flat on the wrapping table
-  letterGift: new THREE.Vector3(0.55, DESK_Y, 0.52),          // the wrapped gift waits at the table's left end while you write
+  letterGift: new THREE.Vector3(0.5, DESK_Y, 0.42),           // the wrapped gift waits on the table's left side while you write (v2: well inside the edges)
   santa:   new THREE.Vector3(-0.45, 0, -0.55),               // where Nicolas stops to greet you (across the desk, left of the door)
   santaAside: new THREE.Vector3(-0.72, 0, -1.25),            // where he stands and watches once the recipe book is open
   // CONVEYOR: the bath bomb / received gift float here while the tables change (above the passing tables, in front of the player)
@@ -188,6 +189,27 @@ const mesh = (geo, m, name) => { const x = new THREE.Mesh(geo, m); x.castShadow 
 // ------------------------------------------------------------------ canvas panels (book pages, letters, hints, buttons)
 const INK = { paper: '#fbf3e4', ink: '#3d2a1e', sub: '#8a7360', red: '#b8322c', green: '#2f7a4a', line: '#e3d3bb' };
 const IMAGES = {};          // assets/manifest.json "images": panel name -> background picture
+const INTRO_ROW_Y0 = 240, INTRO_ROW_DY = 205;
+// v2: two motions the motion-guide kit has no clip for, made from its own hand poses (curl: thumb..pinky, rot in degrees)
+const OPEN = { curl: [0.05, 0, 0, 0, 0], opp: 0.1, spread: 0.35 }, POINT = { curl: [0.7, 0, 0.95, 0.95, 0.95], opp: 0.5, spread: 0.05 };
+const PINCHED = { curl: [0.55, 0.62, 0.95, 0.95, 0.95], opp: 0.75, spread: 0.05 };
+GESTURES.palmMenu = { title: '메뉴', en: 'Menu', hint: '', duration: 2.6, view: { yaw: 0, pitch: 10, x: 0 }, keys: [
+  { t: 0, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.12, -0.08, 0.04], rot: [0, 90, 0], alpha: 0 } },
+  { t: 0.15, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.11, -0.08, 0.04], rot: [0, 90, 0], alpha: 1 } },
+  { t: 0.5, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.075, -0.08, 0.04], rot: [0, 90, 0] } },
+  { t: 0.6, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.062, -0.082, 0.04], rot: [0, 90, 0] } },
+  { t: 0.72, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.075, -0.08, 0.04], rot: [0, 90, 0] } },
+  { t: 0.9, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.11, -0.08, 0.04], rot: [0, 90, 0], alpha: 1 } },
+  { t: 1, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.12, -0.08, 0.04], rot: [0, 90, 0], alpha: 0 } },
+] };
+GESTURES.pointPull = { title: '멀리 잡기', en: 'Reach', hint: '', duration: 2.6, view: { yaw: 70, pitch: 10, x: 0.02 }, keys: [
+  { t: 0, R: { ...POINT, pos: [0.02, 0, 0.02], rot: [0, 0, 0] } },
+  { t: 0.35, R: { ...POINT, pos: [0.02, 0, -0.03], rot: [0, 0, 0] } },
+  { t: 0.5, R: { ...PINCHED, pos: [0.02, 0, -0.03], rot: [0, 0, 0] } },
+  { t: 0.85, R: { ...PINCHED, pos: [0.04, 0.01, 0.06], rot: [10, 0, 0] } },
+  { t: 1, R: { ...POINT, pos: [0.02, 0, 0.02], rot: [0, 0, 0], alpha: 0.6 } },
+] };
+
 class Panel {
   constructor({ w, h, px = 1024, draw, transparent = true, name = 'Panel' }) {
     Panel.all.push(this);
@@ -1059,7 +1081,7 @@ export class Flow {
       this.onClick(ray);
     });
     addEventListener('pointerup', (e) => {
-      if (e.button === 0) { this.pressHold = null; this.releasePull('mouse'); }
+      if (e.button === 0) { this.pressHold = null; this.releasePull('mouse'); if (this.foldDrag?.who === 'mouse') this.endFoldDrag(); }
     });
     c.addEventListener('wheel', (e) => { if (this.mouseObj) this.mouseDepth = THREE.MathUtils.clamp(this.mouseDepth - e.deltaY * 0.0006, 0.25, 1.0); }, { passive: true });
     // VR: the Dear Stranger logo stays in front of the eyes for 2 s on black, fades out, then the experience begins
@@ -1118,7 +1140,7 @@ export class Flow {
     } else if (w.drawer) this.toggleDrawer(w.drawer);
     else if (w.lid) this.lidClick();
     else if (w.wrap) this.coverWrap();
-    else if (w.fold) this.s.step === 'wrapRibbon' ? this.tieRibbon() : this.foldFlap();
+    else if (w.fold) this.s.step === 'wrapRibbon' ? this.tieRibbon() : this.startFoldDrag(who, h.point);
     else if (w.recv) this.takeGift();
     else return false;
     return true;
@@ -1152,7 +1174,7 @@ export class Flow {
       if (this.recvBox?.visible && this.s.step === 'receive' && f.p.distanceTo(wp(this.recvBox, V(0, 0.05, 0))) < 0.12) this.takeGift();
       // wrap handle: pinch it and lay it over the bath bomb (or just touch it)
       if (this.wrapHandle?.visible && this.s.step === 'wrapCover' && f.p.distanceTo(wp(this.wrapHandle)) < 0.05) this.coverWrap();
-      if (this.foldTab?.visible && f.p.distanceTo(wp(this.foldTab)) < 0.045) { if (this.s.step === 'wrapFold') this.foldFlap(); else if (this.s.step === 'wrapRibbon') this.tieRibbon(); }
+      if (this.foldTab?.visible && f.p.distanceTo(wp(this.foldTab)) < 0.045 && this.s.step === 'wrapRibbon') this.tieRibbon();
     }
     // pressing the mold lid: hands (palms or fingers, one or both) over the mold push the lid down; at the bottom it closes
     if (this.s.step === 'press' && this.lid && !this.held(this.lid)) {
@@ -1519,7 +1541,7 @@ export class Flow {
       S.setSqueeze(this.santaWalking ? THREE.MathUtils.smoothstep(0.75 - d, 0, 0.35) : 0, head);
     }
     // head follows the player once he is inside (during the walk he looks where he goes)
-    S.update(dt, this.santaWalking ? null : head);
+    S.update(dt, this.santaWalking ? null : (this.santaLook || head));
   }
 
   // ================================================================ 01–02 recipe book
@@ -1761,6 +1783,21 @@ export class Flow {
   }
   addToMortar(obj, id, absorb = true) {
     if (!this.canAdd(id)) return false;
+    // v2: a cut fruit counts only once both halves are in the mortar
+    if (obj?.userData.pairId && absorb) {
+      const c = this.zonePoint(this.zones.mortar), pid = obj.userData.pairId;
+      const other = this.grabs.find(x => x !== obj && x.userData.pairId === pid && x.parent);
+      if (other) {
+        obj.userData.pairId = null;                                          // (so cleanupPair leaves the other half alone)
+        this.sfx('add'); Foley.squish(c);
+        this.fx.emit(c, { color: ING[id].color, count: 18, speed: 0.22, gravity: 0.7, life: 0.6, kind: 'drop', size: 0.7 });
+        this.absorb(obj, c);
+        this.toast(`${ING[id].name} 반쪽 넣기! 나머지 반쪽도 넣어주세요`);
+        if (['base', 'naturals'].includes(this.s.step)) this.setHint('04 손질 · 즙 짜기', `남은 ${ING[id].name} 반쪽도 절구 위에서 꽉 쥐어 넣어주세요.`);
+        this.setMarkers([other]);
+        return true;
+      }
+    }
     this.s.done.add(id); this.sfx(ING[id].action === 'pour' ? 'pour' : 'add');
     const c = this.zonePoint(this.zones.mortar);
     { const a = ING[id].action; (a === 'cutSqueeze' ? Foley.squish : ['leaves', 'petals', 'tear'].includes(a) ? Foley.rustle : Foley.powder)(c); }
@@ -1928,8 +1965,8 @@ export class Flow {
         h.userData.ing = id; h.userData.squeeze = true; h.userData.pairId = id;
         this.grab(h, { modes: ['pinch', 'fist'], reach: 0.04 });
       });
-      this.toast('반으로 잘렸어요! 반쪽을 들고 절구 위에서 즙을 짜주세요');
-      if (making) this.setHint('04 손질 · 즙 짜기', '자른 반쪽을 들고 절구 위에서 손을 꽉 쥐거나 놓아 즙을 짜주세요. (PC: 반쪽을 클릭한 채 절구 위로 끌어가 Space)');
+      this.toast('반으로 잘렸어요! 두 반쪽을 모두 절구 위에서 짜 넣어주세요');
+      if (making) this.setHint('04 손질 · 즙 짜기', '자른 두 반쪽을 하나씩 들고 절구 위에서 손을 꽉 쥐거나 놓아 즙을 짜 넣어주세요. (PC: 반쪽을 클릭한 채 절구 위로 끌어가 Space)');
     } else {
       const s = this.make('pieces_' + id, () => PH.pieces(id));
       s.position.copy(this.group.worldToLocal(c.clone())); this.group.add(s);
@@ -2203,23 +2240,53 @@ export class Flow {
       src.buffer = buf; src.connect(f).connect(g).connect(ac.destination); src.start(t);
     } catch (e) { /* no audio */ }
   }
-  // v2: the tables no longer slide past the player (motion sickness): the old one bursts into glitter and vanishes,
-  // the new one pops in at the same spot with a sparkle and a chime
+  // v2: the tables no longer slide past the player (motion sickness). The swap is staged so the eye stays on it:
+  // the old table and everything on it glows up, breaks into glowing dust and fog that swirl up and away; then dust and fog
+  // gather from the air into the shape of the new table, which flashes in at the same spot.
   runBelt(outgoing, incoming) {
     const c = V((LANE.x0 + LANE.x1) / 2, DESK_Y + 0.08, LANE.stopZ);
-    const burst = (col) => {
-      for (let i = 0; i < 6; i++) {
-        const p = c.clone().add(V((Math.random() - 0.5) * 0.6, Math.random() * 0.15, (Math.random() - 0.5) * 1.3));
-        this.fx.emit(p, { color: col, count: 14, speed: 0.35, gravity: -0.15, life: 1.2, kind: 'spark', size: 1.2 });
-        this.fx.emit(p, { color: col, count: 6, speed: 0.15, life: 0.9, kind: 'glow', size: 2.2 });
-      }
-    };
-    burst('#ffe28a');
-    this.tone(1320, 0.35, 'sine', 0.05);
-    return this.conv.swap(outgoing, incoming, {
-      onHide: () => this.tone(990, 0.3, 'sine', 0.04, 0.7),
-      onShow: () => { burst('#fff3c4'); this.tone(1480, 0.5, 'sine', 0.05, 1.2); }
+    const anim = (dur, upd, done) => this.tweens.push({ t: 0, dur, upd, done });
+    const GLOW = 1.1, OUT = 1.9, GAP = 0.35, IN = 1.5, FLASH = 1.0;
+    const hideAt = GLOW + 0.35, inAt = GLOW + GAP + 0.4, showAt = inAt + IN, end = showAt + FLASH;
+    // 1) glow up
+    const go = outgoing && meshGlow(outgoing);
+    this.tone(660, GLOW + 0.3, 'sine', 0.035, 0.2); this.later(0.35, () => this.tone(990, GLOW, 'sine', 0.03, 0.4));
+    if (go) anim(GLOW, k => go.set(k * k * 0.3));
+    if (outgoing) { const { P } = sampleSurfaces(outgoing, 60); for (let i = 0; i < P.length; i += 3) this.later(Math.random() * GLOW, () => this.fx.emit(V(P[i], P[i + 1], P[i + 2]), { color: '#fff0c0', count: 2, speed: 0.05, life: 0.7, kind: 'spark', size: 1.1 })); }
+    // 2) break into dust + fog (sampled while it still stands there)
+    this.later(GLOW, () => {
+      if (!outgoing) return;
+      const d = new MeshDust(this.scene, outgoing, { mode: 'out', n: 7000, fog: 0.08 });
+      anim(0.35, k => go.set(0.3 + k * 0.3, 1 - k));
+      anim(OUT, k => { d.k = k; }, () => d.dispose());
+      this.fx.emit(c, { color: '#fff3c4', count: 40, speed: 0.5, life: 1.0, kind: 'spark', size: 1.3 });
+      this.tone(1320, 0.6, 'sine', 0.05, 0.6);
     });
+    // 3) the new table gathers out of the air
+    this.later(inAt, () => {
+      if (!incoming) return;
+      incoming.visible = true; incoming.updateMatrixWorld(true);
+      const d = new MeshDust(this.scene, incoming, { mode: 'in', n: 7000, fog: 0.08 });
+      incoming.visible = false;
+      anim(IN, k => { d.k = k; }, () => d.dispose());
+      this.tone(520, IN, 'sine', 0.03, 0.5); this.later(IN * 0.5, () => this.tone(780, IN * 0.5, 'sine', 0.03, 0.3));
+    });
+    // 4) flash in
+    let gi = null;
+    return this.conv.swap(outgoing, incoming, {
+      hideAt, showAt, end,
+      onHide: () => go?.restore(),
+      onShow: () => {
+        gi = meshGlow(incoming); gi.set(0.8, 0);
+        anim(0.18, k => gi.set(0.8, k));
+        anim(FLASH, k => gi.set(0.8 * Math.pow(1 - k, 2), 1), () => gi.restore());
+        const fl = new THREE.PointLight(0xffe2a8, 0, 3, 2); fl.position.copy(c).add(V(0, 0.25, 0)); this.scene.add(fl);
+        anim(0.8, k => { fl.intensity = 6 * Math.pow(1 - k, 2) * Math.min(1, k * 12); }, () => { this.scene.remove(fl); fl.dispose?.(); });
+        for (let i = 0; i < 5; i++) this.fx.emit(c.clone().add(V((Math.random() - 0.5) * 0.5, 0.05, (Math.random() - 0.5) * 1.2)), { color: '#fff6da', count: 14, speed: 0.45, life: 0.9, kind: 'spark', size: 1.4 });
+        this.fx.emit(c, { color: '#ffe9b0', count: 10, speed: 0.12, life: 0.7, kind: 'glow', size: 4 });
+        this.tone(1480, 0.7, 'sine', 0.06, 1.2); this.tone(1976, 0.5, 'sine', 0.03, 1.0);
+      }
+    }).then(() => gi?.restore());
   }
 
   // ================================================================ 08 wrapping (table 2)
@@ -2394,20 +2461,82 @@ export class Flow {
   nextFold() {
     const F = this.foldW.userData.flaps;
     if (this.foldI >= F.length) return this.toRibbon();
-    const tab = this.foldTab = F[this.foldI].tab; tab.visible = true;
-    this.setHint('08 포장 · 접기', `노란 탭을 손가락으로 톡 건드리거나 잡으면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 탭 클릭)`);
+    const tab = this.foldTab = F[this.foldI].tab; tab.visible = true; F[this.foldI].u = 0;
+    this.showFoldGuide(F[this.foldI]);
+    this.setHint('08 포장 · 접기', `노란 탭을 손으로 집은 채 선물 위까지 들어 올려 넘기면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 탭을 클릭한 채 끌기)`);
     this.setMarkers([tab]); if (this.foldI === 0) this.stageSay('wrapCover');
   }
-  foldFlap() {
-    if (this.s.step !== 'wrapFold' || this.folding) return;
-    const f = this.foldW.userData.flaps[this.foldI]; this.folding = true; f.tab.visible = false; this.setMarkers([]);
-    Foley.rustle(wp(f.piv)); this.sfx('wrap');
-    this.tween(0.42, k => { f.piv.rotation.z = Math.PI / 2 * ease.inOut(k); }, () => {
-      this.tween(0.32, k => { f.hinge.rotation.z = Math.PI / 2 * ease.inOut(k); }, () => {
-        Foley.rustle(wp(f.hinge)); this.fx.emit(wp(f.hinge, V(0.02, 0, 0)), { color: '#fff3c4', count: 8, speed: 0.15, life: 0.6, kind: 'spark', size: 0.8 });
-        this.folding = false; this.foldI++; this.nextFold();
-      });
+  // v2: folding is done by hand. Hold the yellow tab and carry it along the fold (up the side, then over the top): the flap
+  // follows the hand. Let go before the end and it springs back open; reach the end and it creases into place.
+  // a dotted arc of soft lights showing where to carry the tab (fades once the flap is folded)
+  showFoldGuide(f) {
+    if (!this.foldGuide) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(11 * 3), 3));
+      this.showPourPath(true); this.pourPath.visible = false;                // (makes the shared dot texture)
+      const m = new THREE.PointsMaterial({ color: 0xffe9a8, size: 0.01, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending, map: this.dotTex });
+      this.foldGuide = new THREE.Points(g, m); this.foldGuide.frustumCulled = false; this.foldGuide.renderOrder = 6; this.foldGuide.raycast = () => {}; this.scene.add(this.foldGuide);
+    }
+    const G = this.foldGuide; if (!f) { G.visible = false; return; }
+    const P = this.foldPath(f), pos = G.geometry.attributes.position;
+    for (let i = 0; i <= 10; i++) pos.setXYZ(i, P[i * 4].x, P[i * 4].y, P[i * 4].z);
+    pos.needsUpdate = true; G.visible = true;
+  }
+  setFoldU(f, u) {
+    f.u = u;
+    f.piv.rotation.z = Math.PI / 2 * Math.min(1, u * 2);
+    f.hinge.rotation.z = Math.PI / 2 * Math.max(0, u * 2 - 1);
+  }
+  foldPath(f) {                                                              // where the tab tip goes, u = 0..1 (41 samples)
+    const u0 = f.u, pts = [];
+    for (let i = 0; i <= 40; i++) { this.setFoldU(f, i / 40); this.foldW.updateMatrixWorld(true); pts.push(wp(f.tab)); }
+    this.setFoldU(f, u0); this.foldW.updateMatrixWorld(true);
+    return pts;
+  }
+  startFoldDrag(who, hitPoint) {
+    if (this.s.step !== 'wrapFold' || this.folding || this.foldDrag) return;
+    const f = this.foldW.userData.flaps[this.foldI]; this.stopTween(f.piv);
+    const hand = who === 'mouse' ? null : who;
+    this.foldDrag = { who, f, path: this.foldPath(f), h0: hand ? (hand.pinch ? hand.point : hand.palm || hand.point).clone() : null, t0: wp(f.tab) };
+    this.setMarkers([]); Foley.rustle(wp(f.piv)); this.sfx('click');
+  }
+  updateFoldDrag() {
+    const D = this.foldDrag; if (!D) return;
+    const { f, path } = D; let target = null, ray = null;
+    if (D.who === 'mouse') { ray = this.mouseRay(); if (!ray) return; }
+    else {
+      const s = D.who; if (!s.connected || !(s.pinch || s.fist)) return this.endFoldDrag();
+      target = D.t0.clone().add((s.pinch ? s.point : s.palm || s.point).clone().sub(D.h0));
+    }
+    // the closest point of the fold path, searched near where the flap is now (so it cannot jump through the gift)
+    const i0 = Math.round(f.u * 40); let best = i0, bd = Infinity;
+    for (let i = Math.max(0, i0 - 8); i <= Math.min(40, i0 + 8); i++) {
+      const d = ray ? ray.distanceSqToPoint(path[i]) : path[i].distanceToSquared(target);
+      if (d < bd) { bd = d; best = i; }
+    }
+    const u = THREE.MathUtils.lerp(f.u, best / 40, 0.5);
+    if (Math.floor(u * 8) !== Math.floor(f.u * 8)) Foley.rustle(wp(f.tab));
+    this.setFoldU(f, u);
+    if (u > 0.96) { this.foldDrag = null; this.foldDone(f); }
+  }
+  endFoldDrag() {
+    const D = this.foldDrag; if (!D) return; this.foldDrag = null;
+    const f = D.f, u0 = f.u;
+    if (u0 > 0.9) return this.foldDone(f);
+    this.tween(0.35, k => this.setFoldU(f, u0 * (1 - ease.out(k))), () => this.setMarkers([f.tab]), f.piv);   // springs back open
+  }
+  foldDone(f) {
+    this.folding = true; f.tab.visible = false; const u0 = f.u; this.showFoldGuide(null);
+    this.tween(0.12, k => this.setFoldU(f, u0 + (1 - u0) * k), () => {
+      Foley.rustle(wp(f.hinge)); this.sfx('wrap'); this.fx.emit(wp(f.hinge, V(0.02, 0, 0)), { color: '#fff3c4', count: 10, speed: 0.15, life: 0.6, kind: 'spark', size: 0.8 });
+      this.folding = false; this.foldI++; this.nextFold();
     });
+  }
+  // (kept for the Space key on PC: folds the current flap by itself)
+  foldFlap() {
+    if (this.s.step !== 'wrapFold' || this.folding || this.foldDrag) return;
+    const f = this.foldW.userData.flaps[this.foldI]; this.folding = true; f.tab.visible = false; this.setMarkers([]); this.showFoldGuide(null);
+    Foley.rustle(wp(f.piv)); this.sfx('wrap');
+    this.tween(0.6, k => this.setFoldU(f, ease.inOut(k)), () => { this.folding = false; this.foldDone(f); });
   }
   toRibbon() {
     this.s.step = 'wrapRibbon';
@@ -2458,7 +2587,11 @@ export class Flow {
     // while you hold the gift and the letter, nor after he hands you the other Santa's gift)
     if (this.santa && !this.santaWalking) this.later(1.5, () => { if (!this.santaWalking) this.santaWalk(L.santaGive); });
     // the gift moves out of the way, to the table's left end (the letter takes the middle of the table)
-    const gp = V(L.letterGift.x, wp(this.gift).y, L.letterGift.z); this.tweenTo(this.gift, gp, null, 0.8, () => this.restBelow(this.gift));
+    // v2: set it down ON the table top (it used to hang in the air past the table's end)
+    { const g = this.gift; this.unfloat(g); this.group.attach(g); g.updateWorldMatrix(true, true);
+      const px = g.userData.hitProxy; if (px) g.remove(px); const bb = new THREE.Box3().setFromObject(g); if (px) g.add(px);
+      const up = wp(g).y - bb.min.y, yaw = new THREE.Euler().setFromQuaternion(g.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
+      this.tweenTo(g, V(L.letterGift.x, DESK_Y + up + 0.001, L.letterGift.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), 0.8); }
     this.ensureHandLetter();
     this.letterImage = null;
     // the paper rolls are done: the rack dissolves from the top down into rising golden glitter, clearing the table for the letter
@@ -2915,17 +3048,28 @@ export class Flow {
     S.wave(true);
     this.santaSay('Goodbye! I have gifts to deliver now. Merry Christmas!', 5);
     const P = this.santaPath;
-    this.later(1.6, () => {
+    // v2: on the way out he stops at the fireplace and wonders about the chimney (the Santa way out) ... then thinks better
+    // of it and takes the door after all
+    const fire = L.chimney.clone(), spot = V(fire.x + 0.55, 0, fire.z);
+    const pause = (s) => new Promise(res => this.later(s, res));
+    this.later(4.2, () => {
       S.wave(false);
       this.santaWalking = true;
-      this.santaGo(P.via[1]).then(() => {
+      this.santaGo(spot, 0.55)
+        .then(() => { this.santaWalking = false; this.santaLook = fire.clone().add(V(0, 0.6, 0)); return S.turnTo(fire, 0.6); })
+        .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); this.santaSay('Hmm... the chimney would be the quickest way out, wouldn’t it?', 3.6); return pause(3.8); })
+        .then(() => { S.lookUp?.(0.5); this.fx.emit(fire.clone().add(V(0, 0.25, 0)), { color: '#bfb7ad', count: 14, speed: 0.12, gravity: -0.25, life: 1.4, kind: 'dust', size: 1.6 }); return pause(1.4); })
+        .then(() => { S.pose(null); S.lookUp?.(0); this.santaLook = null; S.setExpression?.('happy'); return S.turnTo(this.headPos(), 0.5); })
+        .then(() => { this.santaSay('Ho ho... no, no. Not with this belly! The door it is.', 3.6); return pause(3.8); })
+        .then(() => { this.santaWalking = true; return this.santaGo(P.via[1]); })
+        .then(() => {
         this.creak();
         const d = this.door;
         if (d) { const q0 = this.doorQ0, q1 = q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), this.doorOpen));
           this.tween(1.1, k => d.quaternion.slerpQuaternions(q0, q1, ease.inOut(k))); }
         return new Promise(res => this.later(0.9, res));
       }).then(() => S.walkTo(P.start, { via: P.via[0], speed: 0.6 }))
-        .then(() => { S.object.visible = false; this.santaWalking = false; this.closeDoor(); this.later(1.4, () => this.fadeOut()); });
+        .then(() => { S.object.visible = false; this.santaWalking = false; this.closeDoor(); this.later(7, () => this.fadeOut()); });   // v2: the room stays a while after he has gone
     });
   }
   // fade to black (PC: a full-screen layer; VR: a black shell around the head), then back to the title screen
@@ -2984,6 +3128,21 @@ export class Flow {
     const pnl = this.menu = new Panel({ w: 0.44, h: 0.40, px: 1000, name: 'GameMenu', draw: (g, P) => this.drawMenu(g, P) });
     const m = pnl.mesh; m.material.depthTest = false; m.renderOrder = 10000; m.visible = false; this.scene.add(m);
     this.panels.push(pnl); this.garden?.blockers.push(m);
+    // the first guide gets its own, larger chalkboard
+    this.menuMain = pnl;
+    const ip = this.menuIntro = new Panel({ w: 0.5, h: 0.56, px: 1000, name: 'GameMenuIntro', draw: (g, P) => this.drawIntroGuide(g, P) });
+    const im = ip.mesh; im.material.depthTest = false; im.renderOrder = 10000; im.visible = false; this.scene.add(im);
+    this.panels.push(ip); this.garden?.blockers.push(im);
+    this.introHands = ['palmMenu', 'pinch', 'pointPull'].map((name, i) => {
+      const g = new GuidePanel();
+      for (const c of [...g.children]) if (c !== g.stage) g.remove(c);           // just the hands: no board, title, bar or lights
+      g.play(name);
+      g.userData.fix = () => g.traverse(o => { if (o.material) { o.renderOrder = 10001; for (const m of [o.material].flat()) if (!m.transparent) { m.transparent = true; m.needsUpdate = true; } } });   // drawn after the (transparent) board
+      const ypx = INTRO_ROW_Y0 + 70 + i * INTRO_ROW_DY;
+      g.position.set((175 / 1000 - 0.5) * ip.w + 0.012, (0.5 - ypx / ip.H) * ip.h + 0.012, 0.0);
+      g.scale.setScalar(i === 0 ? 0.36 : 0.45); if (i === 0) g.position.y -= 0.004; if (i === 2) g.position.x += 0.024;
+      im.add(g); return g;
+    });
     // the wrist gear (hand tracking)
     const gear = this.menuGear = new Panel({ w: 0.045, h: 0.045, px: 200, name: 'MenuGear', draw: (g, P) => {
       g.beginPath(); g.arc(100, 100, 92, 0, Math.PI * 2); g.fillStyle = 'rgba(30,22,16,.82)'; g.fill(); g.lineWidth = 8; g.strokeStyle = '#ffd9a8'; g.stroke();
@@ -3033,29 +3192,37 @@ export class Flow {
       };
       row(230, '배경음악', 'bgm'); row(380, '효과음', 'sfx');
       P.button('back', bx, 640, bw, 120, '돌아가기', { color: INK.green, size: 44 });
-    } else if (v === 'intro') {
-      title('시작하기 전에', '');
-      const vr = this.renderer.xr.isPresenting;
-      const lines = vr ? [
-        ['잡기', '엄지와 검지로 집거나, 컨트롤러 트리거를 당겨요'],
-        ['멀리 있는 것', '손으로 가리킨 뒤 집으면 당겨져요'],
-        ['메뉴', '왼손 손바닥을 얼굴 쪽으로 돌리면 톱니바퀴가 나와요. 오른손 검지로 눌러주세요 (컨트롤러: X·Y 버튼)'],
-      ] : [
-        ['잡기', '왼쪽 버튼으로 클릭한 채 끌어요'],
-        ['둘러보기', '오른쪽 버튼을 누른 채 끌어요'],
-        ['메뉴', 'Esc 또는 M 키 (다시 시작 · 설정 · 종료)'],
-      ];
-      let y = 150;
-      for (const [k, t] of lines) { P.text(k, 90, y, { size: 44, weight: 700, color: '#8a5a2b' }); y = P.text(t, 90, y + 58, { size: 38, maxW: W - 180, lineH: 50 }) + 24; }
-      P.button('go', bx, H - 170, bw, 120, '시작하기', { color: INK.green, size: 46 });
+    } else if (v === 'intro') this.drawIntroGuide(g, P);
+  }
+  // v2: the first guide, drawn like the other UI assets (the chalkboard: black board, white chalk). It always teaches the
+  // in-headset hand motions, the menu gesture first, whatever the device the page was opened on.
+  drawIntroGuide(g, P) {
+    const W = P.W, H = P.H, white = '#f4f1ea', soft = 'rgba(244,241,234,.72)';
+    const bt = this._introBoard ||= boardTexture(W, H / W);
+    g.drawImage(bt.image, 0, 0, W, H);
+    P.text('시작하기 전에', W / 2, 70, { size: 62, weight: 700, color: white, align: 'center' });
+    P.text('컨트롤러 없이 맨손으로 해요', W / 2, 150, { size: 34, color: soft, align: 'center' });
+    // the left of each row is left empty: the 3D chalk hands of the motion-guide panel loop the motion there (introHands)
+    const rows = [['메뉴', '왼손 손바닥 보기 → 톱니 터치'], ['잡기', '엄지 + 검지로 집기'], ['멀리 잡기', '가리킨 채 집기']];
+    let y = INTRO_ROW_Y0;
+    for (const [t, d] of rows) {
+      P.text(t, 330, y + 10, { size: 54, weight: 700, color: white });
+      P.text(d, 330, y + 82, { size: 36, color: soft });
+      y += INTRO_ROW_DY;
     }
+    // the start button: a chalk outline on the board
+    const bx = 230, bw = W - 460, by = H - 210, bh = 112;
+    P.round(bx, by, bw, bh, 26); g.fillStyle = 'rgba(255,255,255,.1)'; g.fill(); g.lineWidth = 5; g.strokeStyle = white; g.stroke();
+    P.text('시작하기', W / 2, by + bh / 2 - 30, { size: 48, weight: 700, color: white, align: 'center' });
+    P.buttons.push({ id: 'go', x: bx, y: by, w: bw, h: bh });
   }
   openMenu(view = 'main') {
     this.initMenu();
     if (this.menuOpen && this.menuView === view) return;
+    this.menu.mesh.visible = false; this.menu = view === 'intro' ? this.menuIntro : this.menuMain;
     this.menuView = view; this.menuOpen = true; this.menu.redraw();
     const m = this.menu.mesh, f = this.viewFrame();
-    m.position.copy(this.viewFront(0.6, -0.04)); m.quaternion.copy(f.q); m.visible = true;
+    m.position.copy(this.viewFront(view === 'intro' ? 0.7 : 0.6, -0.04)); m.quaternion.copy(f.q); m.visible = true;
     this.menuGear.mesh.visible = false;
     this.sfx('click');
   }
@@ -3064,7 +3231,7 @@ export class Flow {
     const v = this.vol;
     if (id === 'resume') return this.closeMenu();
     if (id === 'go') { this.closeMenu(); return this.beginOpening(); }
-    if (id === 'settings') { this.menuView = 'settings'; return this.menu.redraw(); }
+    if (id === 'settings') { this.menu.mesh.visible = false; this.menu = this.menuMain; this.menu.mesh.visible = true; this.menuView = 'settings'; return this.menu.redraw(); }
     if (id === 'back') { this.menuView = 'main'; return this.menu.redraw(); }
     if (/^(bgm|sfx)[+-]$/.test(id)) { const k = id.slice(0, 3); v[k] = THREE.MathUtils.clamp(v[k] + (id.endsWith('+') ? 1 : -1), 0, 5); this.applyVolumes(); return this.menu.redraw(); }
     if (id === 'restart') { try { sessionStorage.setItem('v2-autostart', '1'); } catch (e) {} this.closeMenu(); return this.fadeOut(1.2); }
@@ -3074,6 +3241,7 @@ export class Flow {
   updateMenu(dt) {
     if (!this.menu && this.s.step === 'dark') return;
     this.initMenu();
+    if (this.menuOpen && this.menuView === 'intro') for (const g of this.introHands || []) { g.update(dt); g.userData.fix(); }
     const sess = this.renderer.xr.isPresenting && this.renderer.xr.getSession();
     if (sess) for (const src of sess.inputSources) {
       const b = src.gamepad?.buttons, k = 'menuBtn_' + src.handedness; if (!b || src.hand) continue;
@@ -3262,6 +3430,15 @@ export class Flow {
     }
   }
 
+  foldGrabCheck() {
+    if (this.s.step !== 'wrapFold' || this.foldDrag || this.folding || !this.foldTab?.visible || !this.garden?.hands) return;
+    const tp = wp(this.foldTab);
+    for (const s of this.garden.hands) {
+      const on = s.connected && (s.pinch || s.fist) && !s.held;
+      if (on && !s._foldWas && (s.pinch ? s.point : s.palm || s.point)?.distanceTo(tp) < 0.06) { this.startFoldDrag(s); s._foldWas = on; break; }
+      s._foldWas = on;
+    }
+  }
   cleanupPair(o) {
     if (o.userData.pairId) for (const x of [...this.grabs]) if (x !== o && x.userData.pairId === o.userData.pairId && x.parent) { this.ungrab(x); const s0 = x.scale.clone(); this.tween(0.4, k => x.scale.copy(s0).multiplyScalar(1 - k), () => x.removeFromParent()); }
     const d = this.drawers.find(x => x.item === o); if (d) d.item = null;
@@ -3364,6 +3541,7 @@ export class Flow {
     }
     this.updateGuide(dt);
     this.updatePourPath(t);
+    this.updateFoldDrag(); this.foldGrabCheck();
     if (this.rb) {
       this.rb.update(dt); this.syncBookQuests();
       const closed = this.rb.snapshot.state === 'closed';                    // shut book: the inner pages are not drawn (they broke through the cover)

@@ -554,3 +554,127 @@ export function lightHalos(points, { size = 0.05, gain = 0.8 } = {}) {   // poin
   pts.onBeforeRender = sizeScale(mat);
   return pts;
 }
+
+// ============================================================================ v2: magic table swap
+// MeshDust: points sampled on the surfaces of an object. mode 'out': the object has glowed up and now breaks into glowing
+// dust and soft fog that drift up and swirl away. mode 'in': dust and fog gather from the air onto the surfaces, brightest
+// right before the object flashes in. Everything moves in the vertex shader from one progress uniform (uK 0..1).
+const MD_VERT = /* glsl */`
+uniform float uK, uMode, uScale, uSize, uTime;
+attribute vec3 aCol; attribute vec4 aRnd; attribute float aFog;
+varying vec3 vCol; varying float vA, vFog;
+void main() {
+  float delay = aRnd.w * 0.5;
+  float k = clamp((uK - delay) / 0.5, 0.0, 1.0);
+  float kk = uMode < 0.5 ? k : 1.0 - k;                 // 0 = on the surface, 1 = far away
+  vec3 dir = normalize(aRnd.xyz + vec3(0.0, 0.35, 0.0));
+  float e = kk * kk * (3.0 - 2.0 * kk);
+  vec3 p = position + dir * e * (0.12 + aFog * 0.2) + vec3(0.0, e * (0.45 + aRnd.y * 0.25), 0.0);
+  float an = e * (2.2 + aRnd.x) * (uMode < 0.5 ? 1.0 : -1.0);
+  vec2 rel = p.xz - position.xz; p.xz = position.xz + mat2(cos(an), -sin(an), sin(an), cos(an)) * rel;
+  p += 0.012 * vec3(sin(uTime * 3.0 + aRnd.x * 9.0), sin(uTime * 2.3 + aRnd.y * 9.0), cos(uTime * 2.7 + aRnd.z * 9.0)) * e;
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  float sz = mix(1.0, 7.0 + aRnd.w * 5.0, aFog) * (0.7 + 0.6 * aRnd.y) * (uMode < 0.5 ? (0.8 + e * 0.8) : (1.6 - kk * 0.6));
+  gl_PointSize = max(1.0, uSize * sz * uScale / -mv.z);
+  float life = uMode < 0.5 ? smoothstep(0.0, 0.06, k) * pow(1.0 - k, 1.3) * 1.3 : smoothstep(0.0, 0.5, k) * (1.0 + 1.2 * smoothstep(0.6, 1.0, k)) * (1.0 - smoothstep(0.96, 1.0, uK));
+  vA = life * mix(1.0, 0.035, aFog);
+  vCol = mix(aCol, vec3(1.0, 0.84, 0.52), 0.72 + 0.28 * aFog);
+  vFog = aFog;
+}`;
+const MD_FRAG = /* glsl */`
+varying vec3 vCol; varying float vA, vFog;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0; float r2 = dot(q, q);
+  if (r2 > 1.0) discard;
+  float a = vFog > 0.5 ? exp(-r2 * 2.5) * (1.0 - r2) : exp(-r2 * 6.0) + exp(-r2 * 40.0) * 1.2;
+  vec3 c = mix(vCol, vec3(1.0), (1.0 - vFog) * exp(-r2 * 30.0) * 0.8);
+  gl_FragColor = vec4(c * a * vA * 1.6, 1.0);
+}`;
+const _v = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c3 = new THREE.Vector3();
+// n points spread over the visible meshes of root (more on bigger meshes), in world space, with each mesh's colour
+export function sampleSurfaces(root, n = 2400) {
+  root.updateMatrixWorld(true);
+  const meshes = [];
+  // area-weighted: every triangle's world-space area, so a big flat desk top gets as much dust as a detailed knob
+  root.traverseVisible(o => {
+    if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || o.userData.noDust || !o.geometry?.attributes?.position) return;
+    const pos = o.geometry.attributes.position, idx = o.geometry.index, tris = Math.floor((idx ? idx.count : pos.count) / 3);
+    if (tris < 1 || tris > 60000) return;
+    const cdf = new Float32Array(tris); let acc = 0;
+    for (let t = 0; t < tris; t++) {
+      const ia = idx ? idx.getX(t * 3) : t * 3, ib = idx ? idx.getX(t * 3 + 1) : t * 3 + 1, ic = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      _a.fromBufferAttribute(pos, ia).applyMatrix4(o.matrixWorld); _b.fromBufferAttribute(pos, ib).applyMatrix4(o.matrixWorld); _c3.fromBufferAttribute(pos, ic).applyMatrix4(o.matrixWorld);
+      acc += _b.sub(_a).cross(_c3.sub(_a)).length() * 0.5; cdf[t] = acc;
+    }
+    if (acc > 1e-6) meshes.push({ o, cdf, area: acc });
+  });
+  const total = meshes.reduce((s, m) => s + m.area, 0) || 1, P = [], C = [];
+  const col = new THREE.Color();
+  for (const { o, cdf, area } of meshes) {
+    const cnt = Math.round(n * area / total); if (!cnt) continue;
+    const pos = o.geometry.attributes.position, idx = o.geometry.index;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material; col.copy(m?.color || col.setRGB(1, 0.9, 0.7));
+    for (let i = 0; i < cnt; i++) {
+      const r = Math.random() * area; let lo = 0, hi = cdf.length - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (cdf[mid] < r) lo = mid + 1; else hi = mid; }
+      const t = lo * 3, ia = idx ? idx.getX(t) : t, ib = idx ? idx.getX(t + 1) : t + 1, ic = idx ? idx.getX(t + 2) : t + 2;
+      _a.fromBufferAttribute(pos, ia); _b.fromBufferAttribute(pos, ib); _c3.fromBufferAttribute(pos, ic);
+      let u = Math.random(), v = Math.random(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      _v.copy(_a).addScaledVector(_b.sub(_a), u).addScaledVector(_c3.sub(_a), v).applyMatrix4(o.matrixWorld);
+      P.push(_v.x, _v.y, _v.z); C.push(col.r, col.g, col.b);
+    }
+  }
+  return { P, C };
+}
+export class MeshDust {
+  constructor(scene, root, { mode = 'out', n = 2400, fog = 0.12 } = {}) {
+    const { P, C } = sampleSurfaces(root, n), cnt = P.length / 3;
+    const R = new Float32Array(cnt * 4), F = new Float32Array(cnt);
+    let y0 = Infinity, y1 = -Infinity; for (let i = 0; i < cnt; i++) { y0 = Math.min(y0, P[i * 3 + 1]); y1 = Math.max(y1, P[i * 3 + 1]); }
+    for (let i = 0; i < cnt; i++) {
+      const h = (P[i * 3 + 1] - y0) / Math.max(0.01, y1 - y0), order = mode === 'out' ? 1 - h : h;   // out: from the top down · in: builds up from the bottom
+      R.set([Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1, Math.min(1, order * 0.7 + Math.random() * 0.3)], i * 4); F[i] = Math.random() < fog ? 1 : 0;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('aCol', new THREE.Float32BufferAttribute(C, 3));
+    g.setAttribute('aRnd', new THREE.BufferAttribute(R, 4)); g.setAttribute('aFog', new THREE.BufferAttribute(F, 1));
+    this.mat = new THREE.ShaderMaterial({
+      uniforms: { uK: { value: 0 }, uMode: { value: mode === 'out' ? 0 : 1 }, uScale: { value: 400 }, uSize: { value: 0.011 }, uTime: SFX_TIME },
+      vertexShader: MD_VERT, fragmentShader: MD_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false
+    });
+    this.points = new THREE.Points(g, this.mat); this.points.frustumCulled = false; this.points.renderOrder = 6; this.points.raycast = () => {};
+    this.points.onBeforeRender = sizeScale(this.mat); this.points.name = 'MeshDust';
+    this.scene = scene; scene.add(this.points);
+  }
+  set k(v) { this.mat.uniforms.uK.value = v; }
+  dispose() { this.scene.remove(this.points); this.points.geometry.dispose(); this.mat.dispose(); }
+}
+// glow an object up (or down): per-mesh material copies with a warm emissive and a fade; restore() puts the originals back
+export function meshGlow(root, color = 0xffc870) {
+  const list = [];
+  root.traverse(o => { if (!o.isMesh || o.isPoints) return;
+    const orig = o.material; if ((Array.isArray(orig) ? orig : [orig]).some(m => m.isShaderMaterial || m.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile)) return;
+    const arr = Array.isArray(orig) ? orig : [orig];
+    const cl = arr.map(m => { const c = m.clone(); c.userData.o = { op: m.opacity, tr: m.transparent };
+      if (c.emissive) {
+        c.emissive = new THREE.Color(color); c.emissiveIntensity = 0; c.emissiveMap = null;
+        // brighter on the edges turned away from the eye (a magic rim), soft inside
+        c.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>',
+          '#include <emissivemap_fragment>\n float sfxFr = pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 2.0); totalEmissiveRadiance *= 0.25 + 3.0 * sfxFr;'); };
+        c.customProgramCacheKey = () => 'sfxRimGlow';
+      } return c; });
+    o.material = Array.isArray(orig) ? cl : cl[0]; list.push({ o, orig, cl }); });
+  return {
+    set(e, opacity = 1) {
+      for (const { cl } of list) for (const c of cl) {
+        if (c.emissive) c.emissiveIntensity = e;
+        else if (c.color && !c.userData.base) c.userData.base = c.color.clone();
+        if (!c.emissive && c.userData.base) c.color.copy(c.userData.base).lerp(new THREE.Color(color), Math.min(1, e * 0.3));
+        const tr = opacity < 0.999 || c.userData.o.tr; if (c.transparent !== tr) { c.transparent = tr; c.needsUpdate = true; }
+        c.opacity = c.userData.o.op * opacity; if (opacity < 0.999) c.depthWrite = opacity > 0.5;
+      }
+    },
+    restore() { if (this.done) return; this.done = true; for (const { o, orig, cl } of list) { o.material = orig; for (const c of cl) c.dispose(); } }
+  };
+}
