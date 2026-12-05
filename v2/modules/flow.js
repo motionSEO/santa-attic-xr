@@ -31,8 +31,14 @@ import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
 import { createRollVanish } from './roll-vanish.js';
 // every effect drawn on the GPU (GLSL): particles, glitter, the basin water, the bath bomb melting, candle flicker
 import { MeshDust, meshGlow, sampleSurfaces } from './shaderfx.js';
-import { GpuParticles, glitterPoints, waterMaterial, waterRipple, dissolveMaterial, dissolveUniforms, candleFlicker, tickShaderFX } from './shaderfx.js';
+import { GpuParticles, glitterPoints, waterMaterial, dissolveMaterial, dissolveUniforms, candleFlicker, tickShaderFX } from './shaderfx.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+// the basin: GiftBasin_Vanity's own water simulation, water look, stirring and bath bomb melting (modules/basin/)
+import { BasinSim } from './basin/basin-sim.js';
+import { BasinWaterFX } from './basin/basin-water.js';
+import { BathBombs, BasinAudio, BOMB_PRESETS } from './basin/bath-bomb.js';
+import { Stirrer } from './basin/stirrer.js';
+const BASIN_PRESET = { tree: 'tree', santa: 'santa', gingerbread: 'gingerbread', snowflake: 'snowflake', round: 'starry', snowman: 'snowman' };
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 const BOMB_OF_SHAPE = { tree: 'tree', santa: 'santa', gingerbread: 'ginger', snowflake: 'drift', round: 'silent', snowman: 'snowman' };
 let bathBombs = null;
@@ -47,7 +53,6 @@ const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: th
 };
 const RESTART_LABEL = 'Play Again';   // the LUSH font (Parkway Lush) has Latin letters only
 const LAZY_FOLLOW_DEG = 30;   // v2: a floating thing in front of you re-centres only after you look this far away from it
-const MELT_SECS = 20;          // how long the bath bomb takes to melt in the basin (the marbled colour stays in the water after)
 const END_WAIT = 3;            // seconds after the bath bomb has melted before Nicolas says goodbye and leaves
 
 // ------------------------------------------------------------------ data (from the original game)
@@ -753,10 +758,67 @@ export class Flow {
   // 7 draw calls). It stands on the floor in place of the copied desk and rides the conveyor like the other tables. Its water
   // gets the GLSL water (shaderfx.js). Loaded on the title screen and warmed up with everything else.
   basinWater() { return this.vanityWater || this.basin.userData.placeholder.userData.water; }
-  // world point -> metres across the water surface (its own x / z), what the water shader works in
-  waterLocal(p) {
-    const w = this.basinWater(), l = w.worldToLocal(p.clone()), s = w.material.uniforms.uLS.value;
-    return new THREE.Vector2(l.x * s, l.z * s);
+  // The demo's basin, as it is: BasinSim (waves + 2D fluid + dye/foam on the GPU) and BasinWaterFX (its water shader, bubbles,
+  // sparkles), worked out in the vanity's own frame (= the demo's world; the vanity here stands turned and rides the belt).
+  // BathBombs melts the bath bomb, BasinAudio is its sound (plop, splash, fizz, trickle), Stirrer is the hand stirring.
+  setupBasin(v, water) {
+    v.updateMatrixWorld(true);
+    water.geometry.boundingBox || water.geometry.computeBoundingBox();
+    const lb = water.geometry.boundingBox.clone().applyMatrix4(new THREE.Matrix4().copy(v.matrixWorld).invert().multiply(water.matrixWorld));
+    const center = V((lb.min.x + lb.max.x) / 2, lb.max.y, (lb.min.z + lb.max.z) / 2);
+    const rect = { hx: water.userData.rect_hx ?? (lb.max.x - lb.min.x) / 2, hz: water.userData.rect_hz ?? (lb.max.z - lb.min.z) / 2, r: water.userData.corner_r ?? 0.008 };
+    const quest = /OculusBrowser|Quest|Pico/i.test(navigator.userAgent);
+    const sim = new BasinSim(this.renderer, { center, rect, quality: new URLSearchParams(location.search).get('q') || (quest ? 'mid' : 'high') });
+    const fx = new BasinWaterFX(v, sim, { water: water.name, upper: null, fall: null, halo: null, spout: null, lower: null, frame: v });
+    for (const m of [fx.waterMat, fx.bubbles.mat, fx.sparks.mat]) m.userData.warmShare = true;
+    const pool = this.basinPool = { sim, fx, idle: 99, acc: 0, skip: 0, every: 6 };
+    const audio = this.basinAudio = new BasinAudio(window.Audio3D?.ctx || null);
+    const light = new THREE.PointLight(0xffcc88, 0.02, 1.6, 1.5); light.position.set(center.x, center.y + 0.1, center.z + 0.2); v.add(light);
+    this.basinBombs = new BathBombs({ scene: v, pools: [pool], audio, floorY: -10, light, onHaptic: (a, ms) => this.basinHaptic(null, a, ms) });
+    this.basinStir = { mouse: new Stirrer(pool, this.basinBombs, audio), bomb: new Stirrer(pool, null, audio) };
+    try { sim.step(1 / 60); fx.update(1 / 60, this.renderer); } catch (e) { console.warn('basin warm', e); }   // its shaders compile now, not on first touch
+  }
+  basinHaptic(hand, amp, ms) {          // hand: 'left' / 'right' (null = both)
+    const list = [...(this.renderer.xr.getSession?.()?.inputSources || [])].filter(s => !hand || s.handedness === hand);
+    for (const s of list) try { s.gamepad?.hapticActuators?.[0]?.pulse(amp, ms); } catch (e) { /* no haptics */ }
+  }
+  // world point -> the basin's frame (the vanity)
+  basinLocal(p, out = V()) { return this.vanity.worldToLocal(out.copy(p)); }
+  // the pointer ray on the water surface: the world point, or null when it misses the water
+  basinRayHit(ray) {
+    const P = this.basinPool; if (!P || !ray) return null;
+    const y = this.vanity.localToWorld(V(0, P.fx.surfaceY, 0)).y;
+    const hit = ray.intersectPlane(new THREE.Plane(V(0, 1, 0), -y), V()); if (!hit) return null;
+    const l = this.basinLocal(hit);
+    return P.sim.isInside(l.x, l.z, 0.01) ? hit : null;
+  }
+  // every frame while the basin table is in: stirring (fingertips / mouse / the held bath bomb), the bath bomb, the simulation
+  basinTick(dt) {
+    const P = this.basinPool; if (!P || !this.basinLive) return;
+    const sim = P.sim, fx = P.fx, Y = fx.surfaceY, bomb = this.recvBomb, _p = V();
+    if (this.renderer.xr.isPresenting) {
+      for (const s of this.garden?.hands || []) {
+        if (!s.connected) continue;
+        const st = s._basinStir ||= new Stirrer(P, this.basinBombs, this.basinAudio, (src, a, ms) => this.basinHaptic(src, a, ms));
+        st.src = s.handedness || null;
+        if (bomb && bomb.userData.holder === s) { st.reset(); continue; }          // that hand is stirring with the bath bomb
+        const J = s.hand?.joints, tip = s.isHand && J?.['index-finger-tip'];
+        st.feed(this.basinLocal(tip ? wp(tip) : wp(s.grip), _p), dt);           // 검지 끝 · 컨트롤러 끝으로 젓기
+      }
+    } else {
+      const ray = this.mouseRay(), hit = this.mouseObj ? null : this.basinRayHit(ray);
+      if (this.basinMouseDown && hit) this.basinStir.mouse.feed(this.basinLocal(hit, _p).setY(Y - 0.02), dt);
+      else if (!this.basinMouseDown && hit) { P.idle = 0; const u = sim.toUv(...(() => { const l = this.basinLocal(hit, _p); return [l.x, l.z]; })()); sim.addWave(u.x, u.y, 0.012, -0.0012); }
+    }
+    // the bath bomb in the hand stirs the water like a hand does
+    const b = this.basinBomb;
+    if (b && b.state === 'held' && bomb?.visible) this.basinStir.bomb.feed(this.basinLocal(wp(bomb), _p), dt); else this.basinStir.bomb.reset();
+    this.basinBombs.update(dt);
+    P.idle += dt;
+    if (P.idle < 6) { sim.step(dt); P.acc = 0; P.skip = 0; }
+    else if (++P.skip >= P.every) { sim.step(P.acc + dt); P.acc = 0; P.skip = 0; }
+    else P.acc += dt;
+    fx.update(dt, this.renderer);
   }
   async loadVanity() {
     const VAN = { model: 'assets/models/Vanity.glb?v=1' };
@@ -789,9 +851,8 @@ export class Flow {
         const box = new THREE.Box3().setFromObject(water), ls = water.getWorldScale(V()).x;
         const ws = water.geometry.boundingBox || (water.geometry.computeBoundingBox(), water.geometry.boundingBox);
         const hx = Math.max(Math.abs(ws.min.x), Math.abs(ws.max.x)) * ls, hz = Math.max(Math.abs(ws.min.z), Math.abs(ws.max.z)) * ls;
-        water.material = waterMaterial({ half: [hx, hz, water.userData.corner_r ?? 0.01], ls });
-        water.material.uniforms.uLightPos.value.set(L.stand.x + 0.4, 2.3, L.stand.z - 0.4);
-        water.renderOrder = 2; water.name = 'BasinWater';
+        this.setupBasin(v, water);
+        water.name = 'BasinWater';
         this.vanityWater = water;
         this.basinAnchor.position.copy(t3.worldToLocal(box.getCenter(V()).setY(box.max.y)));
         this.vanityTop = box.max.y + 0.03;                    // the counter around the basin (torn paper lands there)
@@ -1081,7 +1142,7 @@ export class Flow {
       this.onClick(ray);
     });
     addEventListener('pointerup', (e) => {
-      if (e.button === 0) { this.pressHold = null; this.releasePull('mouse'); if (this.foldDrag?.who === 'mouse') this.endFoldDrag(); }
+      if (e.button === 0) { this.pressHold = null; this.basinMouseDown = false; this.releasePull('mouse'); if (this.foldDrag?.who === 'mouse') this.endFoldDrag(); }
     });
     c.addEventListener('wheel', (e) => { if (this.mouseObj) this.mouseDepth = THREE.MathUtils.clamp(this.mouseDepth - e.deltaY * 0.0006, 0.25, 1.0); }, { passive: true });
     // VR: the Dear Stranger logo stays in front of the eyes for 2 s on black, fades out, then the experience begins
@@ -1109,9 +1170,11 @@ export class Flow {
     return list;
   }
   onClick(ray) {
-    if (this.basin && ['basin', 'melting', 'end', 'farewell'].includes(this.s.step)) {   // PC: a click on the basin water splashes
-      const h = ray.intersectObject(this.basinWater(), false)[0];
-      if (h) { this.splashAt(h.point, 0.7); return true; }
+    if (this.basinLive && this.basinRayHit(ray.ray)) {             // PC: press on the water and drag = stir (the demo's mouse stirring)
+      this.basinMouseDown = true; this.basinStir.mouse.reset();
+      const P = this.basinPool, l = this.basinLocal(this.basinRayHit(ray.ray)), u = P.sim.toUv(l.x, l.z);
+      P.idle = 0; this.basinStir.mouse.feed(l.setY(P.fx.surfaceY - 0.02), 1 / 60); P.sim.addWave(u.x, u.y, 0.02, -0.012); this.basinAudio.splash(0.15);
+      return true;
     }
     if (this.rb && this.s.step === 'emotion' && this.rb.pickFromRay(ray)) { this.sfx('click'); return true; }
     const hits = ray.intersectObjects(this.clickables(), true); if (!hits.length) return false;
@@ -2920,7 +2983,7 @@ export class Flow {
     this.later(1.2, () => {
       this.conv.adopt(this.table2, rest);
       this.runBelt(this.table2, this.table3).then(() => {
-        this.s.step = 'basin';
+        this.s.step = 'basin'; this.basinLive = true; this.basinAudio?.unlock();
         this.grab(box, { modes: ['pinch', 'fist'], reach: 0.06 }); box.userData.home = { pos: L.hold.clone(), quat: new THREE.Quaternion() };
         this.setHint('12 수반', '선물 상자를 잡아 수반 위에서 놓아주세요. 포장이 풀리고 배쓰밤이 물에 녹아요.');
         this.setMarkers([box, { obj: this.basinAnchor, off: V(0, 0.035, 0) }]); this.stageSay('basin');
@@ -2969,71 +3032,53 @@ export class Flow {
     this.tweenTo(bomb, L.hold.clone(), new THREE.Quaternion(), 1.1, () => {
       this.float(bomb, L.hold); this.s.step = 'observe';
       this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.06 }); bomb.userData.home = { pos: L.hold.clone(), quat: new THREE.Quaternion() };
-      this.setHint(`${r.name}`, '배쓰밤을 손에 들고 이리저리 살펴보세요. 다 봤으면 수반 위에서 놓아 물에 넣어주세요.');
+      this.setHint(`${r.name}`, '배쓰밤을 잡고 물에 넣어 저어보세요.');
+      this.adoptBasinBomb(bomb);
       this.setMarkers([bomb, { obj: this.basinAnchor, off: V(0, 0.035, 0) }]);
     });
     this.fx.emit(wp(bomb), { color: r.powder, count: 30, speed: 0.3, life: 1.2, kind: 'spark', size: 1.1 });
     this.setHint(`${r.name}`, '');
   }
-  // 12b the player lets go of the bath bomb over the basin: it drops onto the water, splashes and starts to melt
-  dropInBasin(bomb) {
-    const r = RECIPES[this.recvId];
+  // 12b the bath bomb joins the demo's basin (modules/basin/bath-bomb.js). Held in the water and stirred, it gives off its colour
+  // and melts as fast as it is stirred; let go over the water, it splashes in, floats and melts on (faster when the water around
+  // it is stirred). When it has melted away, Nicolas says goodbye.
+  adoptBasinBomb(bomb) {
+    if (!this.basinBombs) return;
+    const r = RECIPES[this.recvId], preset = BOMB_PRESETS.find(p => p.id === BASIN_PRESET[r.shape]) || BOMB_PRESETS[0];
+    bomb.updateMatrixWorld(true);
+    const sz = new THREE.Box3().setFromObject(bomb).getSize(V()), radius = THREE.MathUtils.clamp(Math.max(sz.x, sz.z) / 2, 0.025, 0.06);
+    this.basinBomb = this.basinBombs.adopt(bomb, preset, {
+      radius, duration: 30,
+      local: (out) => this.basinLocal(wp(bomb), out),
+      melt: (k) => {
+        const M = bomb.userData.melt; if (!M) return;
+        M.uMelt.value = Math.min(1, 0.08 + k * 1.02) * Math.min(1, k * 12);
+        M.uMeltInv.value.copy(bomb.userData.meltRoot.matrixWorld).invert();
+      },
+      onDone: () => this.basinBombDone(bomb),
+      onMiss: () => {                                                      // it fell outside the water: back in front of you
+        this.group.attach(bomb); bomb.visible = true; this.s.step = 'observe';
+        this.tweenTo(bomb, L.hold.clone(), new THREE.Quaternion(), 0.6, () => { this.float(bomb, L.hold); this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.06 }); this.adoptBasinBomb(bomb); });
+      },
+    });
+  }
+  // let go: in (or above) the water it goes into the basin, elsewhere it floats back in front of you
+  releaseBasinBomb(bomb) {
+    const b = this.basinBomb, P = this.basinPool;
+    if (!b || !P) return false;
+    const l = this.basinLocal(wp(bomb));
+    if (!(b.wet || (P.sim.isInside(l.x, l.z, -0.02) && l.y < P.fx.surfaceY + 0.45))) return false;
     this.s.step = 'melting';
     this.forceRelease(bomb); this.ungrab(bomb); this.unfloat(bomb); this.setMarkers([]);
-    const wc = wp(this.basinWater()), b0 = wp(bomb);
-    const start = V(THREE.MathUtils.clamp(b0.x, wc.x - 0.12, wc.x + 0.12), Math.max(b0.y, wc.y + 0.06), THREE.MathUtils.clamp(b0.z, wc.z - 0.25, wc.z + 0.25));
-    const surf = V(start.x, wc.y - 0.012, start.z);
-    this.tween(0.45, k => bomb.position.copy(this.group.worldToLocal(b0.clone().lerp(start, k).lerp(surf, k * k))), () => { this.sfx('splash'); this.tone(300, 0.3, 'sine', 0.08, 0.5);
-      const bp = wp(bomb).setY(wc.y + 0.004), bl = this.waterLocal(bp), wm = this.basinWater().material;
-      waterRipple(wm, bl.x, bl.y, 2.2); this.later(0.18, () => waterRipple(wm, bl.x, bl.y, 1.2));
-      this.fx.emit(bp, { color: '#d8f3ff', count: 34, speed: 0.55, gravity: 2.0, life: 0.8, dir: V(0, 1, 0), spread: 1.3, kind: 'drop', size: 0.8 });
-      this.fx.emit(bp, { color: '#ffffff', count: 14, speed: 0.15, life: 0.9, dir: V(0, 0.3, 0), spread: 2, kind: 'bubble', size: 0.7 });
-      this.dissolve(bomb, wc, r); });
-    this.setHint(`${r.name}`, '배쓰밤이 거품을 내며 천천히 녹고 있어요…');
+    this.vanity.attach(bomb);
+    this.basinBombs.release(b);
+    return true;
   }
-  // the bath bomb melts on the water (all GLSL, shaderfx.js): the model is eaten away from the water line up with a glowing,
-  // fizzing edge; around it the water fizzes in rings, its colour spreads out in swirls with a ragged edge, bubbly foam grows
-  // over the surface and glitter twinkles in the coloured water. Particles: bubbles rising off the bomb, sparks of its colour.
-  dissolve(bomb, wc, r) {
-    const wm = this.basinWater().material, U = wm.uniforms, tint = new THREE.Color(r.powder);
-    const H = U.uHalf.value, reach = Math.hypot(H.x, H.y) * 1.15;            // the dye reaches the far corners
-    const b0 = this.waterLocal(wp(bomb));
-    U.uDyeCol.value.copy(tint); U.uDyeCol2.value.set(r.powder2 || r.powder); U.uDye2.value = 0.85; U.uFoamCol.value.set('#ffffff').lerp(tint, 0.18);
-    U.uDye.value.set(b0.x, b0.y, 0, 0); U.uFoam.value.set(b0.x, b0.y, 0, 0); U.uBomb.value.set(b0.x, b0.y, 0.035, 0); U.uGlitter.value = 0;
-    const s0 = bomb.scale.x, DUR = MELT_SECS, p0 = bomb.position.clone();
-    const melt = () => bomb.userData.melt;                                  // set once the LUSH model is in (prepMelt)
-    let fizz = 0, ripT = 0;
-    this.tween(DUR, k => {
-      const e = ease.inOut(k), M = melt();
-      // the model erodes in the shader and only shrinks a little; the primitive stand-in just shrinks as before
-      bomb.scale.setScalar(Math.max(0.001, s0 * (M ? 1 - 0.45 * Math.pow(k, 1.3) : 1 - Math.pow(k, 0.8))));
-      if (M) { M.uMelt.value = Math.min(1, ease.inOut(Math.min(1, k * 1.08)) * 1.05); M.uMeltInv.value.copy(bomb.userData.meltRoot.matrixWorld).invert(); }
-      // it bobs and drifts slowly in a small circle while it turns
-      bomb.rotation.y += 0.025;
-      bomb.position.set(p0.x + Math.sin(k * 5) * 0.02, p0.y + Math.sin(k * 40) * 0.0015 - k * 0.006, p0.z + (Math.cos(k * 5) - 1) * 0.02);
-      const bl = this.waterLocal(wp(bomb));
-      U.uBomb.value.set(bl.x, bl.y, 0.03 * bomb.scale.x / s0 + 0.01, Math.min(1, k * 6) * (1 - ease.inOut(k)));
-      U.uDye.value.set(b0.x, b0.y, 0.04 + reach * ease.out(Math.min(1, k * 1.25)), Math.min(0.9, k * 2.5));
-      U.uFoam.value.set(bl.x, bl.y, 0.05 + 0.11 * ease.out(Math.min(1, k * 1.6)) * (1 - 0.3 * k), Math.min(0.9, k * 4) * (1 - 0.4 * Math.max(0, (k - 0.6) / 0.4)));
-      U.uGlitter.value = Math.min(1, k * 2);
-      if ((ripT -= 1 / 60) <= 0 && k < 0.9) { ripT = 0.5 + Math.random() * 0.5; waterRipple(wm, bl.x + (Math.random() - 0.5) * 0.03, bl.y + (Math.random() - 0.5) * 0.03, 0.5 + (1 - k)); }
-      if ((fizz += 1) % 2 === 0 && k < 0.95) {
-        const b = wp(bomb), a = Math.random() * 6.28, rr = Math.random() * 0.05 * (1 - k * 0.5);
-        b.y = wc.y + 0.006;
-        this.fx.emit(b.clone().add(V(Math.cos(a) * rr, 0, Math.sin(a) * rr)), { color: '#ffffff', count: 3, speed: 0.1, gravity: -0.25, life: 1.0, dir: V(0, 1, 0), spread: 0.6, kind: 'bubble', size: 0.9 });
-        if (fizz % 6 === 0) this.fx.emit(b.clone().add(V(0, 0.02, 0)), { color: r.powder, count: 3, speed: 0.16, gravity: -0.15, life: 1.2, dir: V(0, 1, 0), spread: 1.2, kind: 'spark', size: 1.3 });
-        // bubbles popping up all over the spreading foam
-        const fr = U.uFoam.value.z * 0.8 * Math.sqrt(Math.random()), fa = Math.random() * 6.28;
-        const fp = this.basinWater().localToWorld(V((bl.x + Math.cos(fa) * fr) / U.uLS.value, 0, (bl.y + Math.sin(fa) * fr) / U.uLS.value));
-        const l2 = this.waterLocal(fp);
-        if (Math.abs(l2.x) < H.x && Math.abs(l2.y) < H.y) this.fx.emit(fp.setY(wc.y + 0.004), { color: '#ffffff', count: 1, speed: 0.04, gravity: -0.08, life: 0.7, dir: V(0, 1, 0), spread: 0.3, kind: 'bubble', size: 0.7 });
-      }
-      if (fizz % 9 === 0) this.tone(1800 + Math.random() * 1600, 0.03, 'sine', 0.012);
-    }, () => {
-      bomb.visible = false; this.s.step = 'end'; this.later(END_WAIT, () => this.farewell());
-      U.uBomb.value.w = 0;
-      const f0 = U.uFoam.value.w; this.tween(6, k => { U.uFoam.value.w = f0 * (1 - 0.6 * k); });   // the foam settles, the colour stays
-    });
+  basinBombDone(bomb) {
+    if (this.s.step === 'end' || this.s.step === 'farewell') return;
+    if (bomb.userData.holder) { this.forceRelease(bomb); }
+    this.ungrab(bomb); this.unfloat(bomb); bomb.visible = false; this.setMarkers([]);
+    this.s.step = 'end'; this.later(END_WAIT, () => this.farewell());
   }
   // the received bath bomb's materials get the melting shader (shaderfx.js dissolveMaterial; untouched while uMelt = 0) and are
   // warmed up right away, so the first frame of melting doesn't stall
@@ -3361,7 +3406,7 @@ export class Flow {
     if (o === this.bomb && st === 'wrap' && this.over(o, this.zones.wrap)) return this.wrapPlaced();
     if ((o === this.gift || o === this.env) && st === 'give' && this.zones.santa && this.over(o, this.zones.santa)) return this.giveToSanta(o);
     if (o === this.recvBox && st === 'basin' && this.over(o, this.zones.basin)) return this.unwrapInBasin(o);
-    if (o === this.recvBomb && st === 'observe') { if (this.over(o, this.zones.basin)) return this.dropInBasin(o); this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
+    if (o === this.recvBomb && st === 'observe') { if (this.releaseBasinBomb(o)) return; if (!this.basinBombs && this.over(o, this.zones.basin)) return this.basinBombDone(o); this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.recvBox && (st === 'basin' || st === 'toBasin')) { this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.lid && st === 'open') return this.openLid();
     if (o === this.mortar && st === 'pour') { this.showPourPath(false); this.setGuide(null); this.setMarkers([this.mortar]); }
@@ -3453,29 +3498,6 @@ export class Flow {
   cleanupPair(o) {
     if (o.userData.pairId) for (const x of [...this.grabs]) if (x !== o && x.userData.pairId === o.userData.pairId && x.parent) { this.ungrab(x); const s0 = x.scale.clone(); this.tween(0.4, k => x.scale.copy(s0).multiplyScalar(1 - k), () => x.removeFromParent()); }
     const d = this.drawers.find(x => x.item === o); if (d) d.item = null;
-  }
-
-  // the basin water: hands moving through it splash (찰박찰박): droplets fly up, ripples of foam bits, a wet slap
-  basinPlay(dt) {
-    if (!this.basin || !['basin', 'melting', 'end', 'farewell'].includes(this.s.step)) return;
-    const water = this.basinWater(), wc = wp(water), H = water.material.uniforms.uHalf.value;
-    for (const f of this.fingertips()) {
-      const s = f.slot, J = s.hand?.joints, pts = [f.p, s.palm].filter(Boolean);
-      for (const p of pts) {
-        const key = p === f.p ? '_wTip' : '_wPalm', last = s[key]; s[key] = p.clone();
-        if (!last) continue;
-        const l = this.waterLocal(p), inside = Math.abs(l.x) < H.x && Math.abs(l.y) < H.y && Math.abs(p.y - wc.y) < 0.035;
-        const v = p.distanceTo(last) / Math.max(dt, 1e-3);
-        if (inside && v > 0.25) this.splashAt(V(p.x, wc.y + 0.005, p.z), Math.min(1, v / 1.2));
-      }
-    }
-  }
-  splashAt(p, k = 0.6) {
-    if (performance.now() - (this.splashT || 0) < 90) return; this.splashT = performance.now();
-    this.fx.emit(p, { color: '#dff4ff', count: 8 + Math.round(14 * k), speed: 0.35 + 0.5 * k, gravity: 2.2, life: 0.6, dir: V(0, 1, 0), spread: 1.4, kind: 'drop', size: 0.7 });
-    this.fx.emit(p, { color: '#ffffff', count: 6, speed: 0.12, gravity: 0, life: 0.5, dir: V(0, 0.15, 0), spread: 2, kind: 'bubble', size: 0.6 });
-    const w = this.basinWater(), l = this.waterLocal(p); waterRipple(w.material, l.x, l.y, 0.6 + k);
-    Foley.splash(p, k);
   }
 
   // does the knife's blade (not its handle) touch this thing? points along the blade, against the thing's box
@@ -3573,7 +3595,9 @@ export class Flow {
           const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : V(0, 1, 0);
           p = h.point.clone().addScaledVector(n, 0.03).add(V(0, 0.05, 0));
         }
-        for (const z of Object.values(this.zones)) if (z.obj?.visible !== false && this.over(o, z) && o !== z.obj) { p = this.zonePoint(z).add(V(0, z.hover || 0.12, 0)); break; }
+        const wet = o === this.recvBomb && this.basinLive ? this.basinRayHit(ray) : null;   // PC: the bath bomb over the water goes in and stirs
+        if (wet) p = wet.setY(wet.y - 0.012);
+        else for (const z of Object.values(this.zones)) if (z.obj?.visible !== false && this.over(o, z) && o !== z.obj) { p = this.zonePoint(z).add(V(0, z.hover || 0.12, 0)); break; }
         if (o === this.pestle && this.pestleDip) { this.pestleDip = Math.max(0, this.pestleDip - dt * 1.6); const t = (1 - this.pestleDip) * Math.PI * 2, r = 0.035 * Math.sin(this.pestleDip * Math.PI);   // PC: one stirring circle
           p.x += Math.cos(t) * r; p.z += Math.sin(t) * r; p.y -= Math.min(1, this.pestleDip * 4) * 0.03; }
         const cur = wp(o); cur.lerp(p, 1 - Math.exp(-dt * 14)); o.position.copy(this.group.worldToLocal(cur));
@@ -3589,7 +3613,8 @@ export class Flow {
 
     // continuous checks: pouring, sprinkling, knife, pestle, two-hand break, mortar into mold
     this.continuous(dt);
-    if (this.renderer.xr.isPresenting) { this.updateTouch(dt); this.basinPlay(dt); }
+    if (this.renderer.xr.isPresenting) this.updateTouch(dt);
+    this.basinTick(dt);
     this.updateNotice(dt);
     const sv = this._stir || [false, 0, null]; this._stir = null; this.stirSnd.update(dt, ...sv);
     this.fx.update();
