@@ -3154,7 +3154,7 @@ export class Flow {
     // the first guide gets its own, larger chalkboard
     this.menuMain = pnl;
     const ip = this.menuIntro = new Panel({ w: 0.5, h: 0.56, px: 1000, name: 'GameMenuIntro', draw: (g, P) => this.drawIntroGuide(g, P) });
-    const im = ip.mesh; im.material.depthTest = false; im.renderOrder = 10000; im.visible = false; this.scene.add(im);
+    const im = ip.mesh; im.material.depthTest = false; im.material.depthWrite = true; im.renderOrder = 10000; im.visible = false; this.scene.add(im);   // v2: the board writes its depth over the table, so its 3D hands (drawn next) are never hidden by it
     this.panels.push(ip); this.garden?.blockers.push(im);
     this.introHands = ['palmMenu', 'pinch', 'pointPull'].map((name, i) => {
       const g = new GuidePanel();
@@ -3245,16 +3245,20 @@ export class Flow {
     this.menu.mesh.visible = false; this.menu = view === 'intro' ? this.menuIntro : this.menuMain;
     this.menuView = view; this.menuOpen = true; this.menu.redraw();
     const m = this.menu.mesh, f = this.viewFrame();
-    m.position.copy(this.viewFront(view === 'intro' ? 0.7 : 0.6, -0.04)); m.quaternion.copy(f.q); m.visible = true;
+    // v2: like the recipe book, the panel stays 50 cm in front of the eyes and follows the view (it used to stay where it opened,
+    // which could be inside the table)
+    m.position.copy(this.viewFront(0.5, 0)); m.quaternion.copy(f.q); m.visible = true;
+    for (const x of [this.menuIntro, this.menuMain]) if (x) this.unfollow(x.mesh);
+    this.follow(m, { dist: 0.5, yOff: 0, speed: 5 });
     this.menuGear.mesh.visible = false;
     this.sfx('click');
   }
-  closeMenu() { if (!this.menu) return; this.menuOpen = false; this.menu.mesh.visible = false; }
+  closeMenu() { if (!this.menu) return; this.menuOpen = false; this.menu.mesh.visible = false; this.unfollow(this.menu.mesh); }
   menuPress(id) {
     const v = this.vol;
     if (id === 'resume') return this.closeMenu();
     if (id === 'go') { this.closeMenu(); return this.beginOpening(); }
-    if (id === 'settings') { this.menu.mesh.visible = false; this.menu = this.menuMain; this.menu.mesh.visible = true; this.menuView = 'settings'; return this.menu.redraw(); }
+    if (id === 'settings') { this.menu.mesh.visible = false; this.unfollow(this.menu.mesh); const m0 = this.menu.mesh; this.menu = this.menuMain; this.menu.mesh.position.copy(m0.position); this.menu.mesh.quaternion.copy(m0.quaternion); this.follow(this.menu.mesh, { dist: 0.5, yOff: 0, speed: 5 }); this.menu.mesh.visible = true; this.menuView = 'settings'; return this.menu.redraw(); }
     if (id === 'back') { this.menuView = 'main'; return this.menu.redraw(); }
     if (/^(bgm|sfx)[+-]$/.test(id)) { const k = id.slice(0, 3); v[k] = THREE.MathUtils.clamp(v[k] + (id.endsWith('+') ? 1 : -1), 0, 5); this.applyVolumes(); return this.menu.redraw(); }
     if (id === 'restart') { try { sessionStorage.setItem('v2-autostart', '1'); } catch (e) {} this.closeMenu(); return this.fadeOut(1.2); }
