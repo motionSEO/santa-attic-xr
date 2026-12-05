@@ -59,13 +59,17 @@ const END_WAIT = 3;            // seconds after the bath bomb has melted before 
 // opening: Santa (Nicolas, the village chief) opens the door, walks in, waves and says these lines
 export const OPENING = {
   name: '니콜라스',
-  // the lines exactly as the rush-xr-ui dialogue asset gives them
-  lines: ['Hi, I’m Santa. This year, let’s make Christmas a little special.', 'Pick a feeling you want to send to a stranger.',
-    'Grab the fairy sugar and star dust first, then gather the rest.', 'Wrap it up and drop it in the magic basin with your letter.'],
-  // Nicolas's recorded voice for those lines, and where each line starts / ends in it (seconds; read from the pauses
-  // in the recording). The bubble moves to the next line when the voice gets there, and closes after the last one.
-  voice: 'Sound/Voice/santa_voice1.mp3',
-  cues: [[0, 4.92], [5.40, 7.61], [8.05, 12.21], [12.59, 16.12]],
+  // v2 setting: the player is a fairy who runs the bath bomb shop in Santa's village; Santa comes to pick up bath bombs as
+  // Christmas gifts for the children, and the player picks the feeling they want to give a child and makes one.
+  lines: ['Ahem, ahem! Ho ho ho! Hello there, little fairy! It’s me, Santa. I’ve come to your shop for the children’s Christmas gifts.',
+    'Now then, what feeling would you like to give a child this Christmas? Pick one, and we’ll make a bath bomb full of it!'],
+  // said once the recipe is picked and the book has settled back on the table (before the base step's line)
+  afterBook: ['Ho ho! Grab the fairy sugar and star dust first, then gather up the rest.',
+    'When it’s done, wrap it up nicely and pop it in the magic basin with your letter. Ho ho ho!'],
+  // the recorded voice (Sound/Voice/santa_voice1.mp3) was for the old lines, so it is off until it is recorded again:
+  // put the file back in voice and the start / end second of each line in cues
+  voice: null,
+  cues: [],
   hold: 1.2            // seconds the last line stays up after the voice ends
 };
 export const ING = {
@@ -110,20 +114,20 @@ export const RECIPES = {
 };
 const POUNDS = 5;
 // Nicolas tells you what to do at each stage (his chalkboard bubble). Short lines, edit freely.
-export const STAGE_LINES = {
-  base:    'First, tip the fairy sugar and star dust bottles into the mortar.',
-  naturals:'Great! Now let’s gather the natural ingredients from the recipe book, one by one.',
-  pound:   'All gathered! Stir the mortar five times with the pestle, like stirring a cauldron.',
-  pour:    'It’s a fine powder now. Tip the mortar and pour it into the mold.',
-  press:   'Press the lid down firmly with both hands!',
-  open:    'Now let’s lift the lid. How exciting!',
-  decorPlace: 'Pick up the decoration and place it on the bath bomb.',
-  decorSprinkle: 'Tilt the shaker and sprinkle it over the bath bomb.',
-  wrapPull: 'Here comes the wrapping table! Pick a paper you like and pull it off the roll.',
-  wrap:    'Lovely paper! Now put the bath bomb on it.',
-  wrapCover: 'Grab the yellow handle and fold the paper over.',
-  letter:  'Shall we write a letter to an unknown Santa? Press Send when you’re done!',
-  basin:   'Place the gift you received over the basin.'
+export const STAGE_LINES = {   // v2: Santa talks like Santa (a friendly ahem, a ho ho ho)
+  base:    'Ahem! Let’s begin. Tip the fairy sugar and star dust into the mortar for me.',
+  naturals:'Ho ho, wonderful! Now let’s gather the natural ingredients from the recipe book, one at a time.',
+  pound:   'That’s everything! Give the mortar five good stirs with the pestle, just like a cauldron. Ho ho!',
+  pour:    'My, what a fine powder! Tip the mortar and pour it into the mold.',
+  press:   'Now press the lid down nice and firm with both hands. Hup!',
+  open:    'Ho ho, here comes the exciting part! Let’s lift the lid.',
+  decorPlace: 'Oh, it needs a little something. Pick up the decoration and place it on top.',
+  decorSprinkle: 'Oh, it needs a little sparkle. Tilt the shaker and sprinkle it on. Ho ho!',
+  wrapPull: 'Ho ho! Here comes the wrapping table. Pick a paper you like and pull it off the roll.',
+  wrap:    'Ooh, lovely paper! Now set the bath bomb on it.',
+  wrapCover: 'Grab the edge of the paper and fold it over, nice and snug.',
+  letter:  'Ahem! How about a letter for a Santa you’ve never met? Press Send when you’re done!',
+  basin:   'Ho ho! Hold the gift over the basin and let it go.'
 };
 // gift-wrap papers (PaperRollRack_Share/web/textures): tile = metres one image covers, as in its paper-config.json
 const WRAPS = {
@@ -1536,7 +1540,7 @@ export class Flow {
     this.scene.add(panel.mesh); this.panels.push(panel);
     this.talk = { panel, i: 0, said: -1, t0: performance.now() / 1000 };
     // the voice: its clock drives the lines (falls back to a plain clock with the same cues if it can't play)
-    const file = this.manifest?.sounds?.voice || OPENING.voice;
+    const file = OPENING.voice && (this.manifest?.sounds?.voice || OPENING.voice);
     if (file && OPENING.cues?.length) {
       try { const a = this.talk.voice = new Audio(file); a.volume = 1; a.play().catch(() => { this.talk && (this.talk.voice = null); }); }
       catch (e) { this.talk.voice = null; }
@@ -1595,6 +1599,10 @@ export class Flow {
       if (T.said !== T.i) { T.said = T.i; B.say(OPENING.lines[T.i] || ''); }
       B.update(dt);
       if (!cues?.length) S.talk(!B.done);                                    // no voice: santa.js makes the talking blips itself
+      if (!cues?.length) {                                                   // no voice: each line stays up a moment after it is typed, then the next
+        T.wait = B.done ? (T.wait || 0) + dt : 0;
+        if (T.wait > 2.4 && !T.closing) { T.wait = 0; T.i++; if (T.i === 1) S.wave(false); if (T.i >= OPENING.lines.length) { T.closing = true; this.later(0, () => this.endTalk()); } }
+      }
       // beside his face, on the player's right if that spot is clear of the room (else the left, above him, or nearer you)
       this.placeBoard(T.panel, 1, dt);
     }
@@ -1775,7 +1783,10 @@ export class Flow {
     this.makeMold();
     this.setHint('03 재료 수집 · 공통 베이스', '작업대 오른쪽의 요정설탕과 별가루 병을 들고, 절구 위에서 병을 기울여 쏟아 넣어주세요. (PC: 병을 클릭한 채 절구 위로 끌어가 R 키를 누른 채 기울이기)');
     this.setMarkers([this.bottles[this.nextNeeded()]]);                     // one at a time, in recipe order
-    this.later(1.0, () => this.stageSay('base'));
+    // the book is back on the table (1.2 s): Santa's last two opening lines, then the base step's line
+    const lines = OPENING.afterBook || [], step = 5.2; let t = 1.3;
+    lines.forEach(l => { this.later(t, () => { if (this.s.step === 'base') this.santaSay(l, step - 0.2); }); t += step; });
+    this.later(t, () => { if (this.s.step === 'base') this.stageSay('base'); });
   }
   needed() { const r = this.s.recipe; return r ? [...BASE, ...r.naturals] : []; }
   nextNeeded() { return this.needed().find(id => !this.s.done.has(id)); }
@@ -2886,7 +2897,7 @@ export class Flow {
     this.setHint('10 니콜라스에게 전달', '니콜라스가 오고 있어요.');
     const ready = () => {
       this.santa?.pose('offer');
-      this.santaSay('I’ll deliver your wrapped gift and letter. Hand them over!', 5);
+      this.santaSay('Ho ho ho! I’ll deliver your gift and letter myself. Hand them over!', 5);
       this.setHint('10 니콜라스에게 전달', '선물과 편지를 하나씩 잡아 니콜라스가 내민 손 위에서 놓아주세요. (PC: 클릭한 채 니콜라스의 손 위로 끌어가 놓기)');
       this.setMarkers([this.gift, this.env, { obj: this.santa.anchors.hands, off: V(0, 0, 0) }]);
     };
@@ -2920,7 +2931,7 @@ export class Flow {
     this.recvId = others[Math.floor(Math.random() * others.length)];
     const rc = RECIPES[this.recvId];                                           // the LUSH model of that recipe, downloading while Nicolas hands it over
     this.recvModel = bathBomb(rc.shape).then(m => m && this.prepMelt(m, rc.powder));
-    this.santaSay('Thank you! And… this is a gift another Santa sent to you.', 5);
+    this.santaSay('Thank you kindly! And, ahem… this one is a gift another Santa sent just for you.', 5.5);
     this.setHint('다른 산타의 선물', '니콜라스가 뒷주머니에서 무언가를 꺼내요.');
     S.pose('pocket');
     this.later(0.9, () => {
@@ -3069,7 +3080,7 @@ export class Flow {
     if (!S) return this.fadeOut();
     S.turnTo(this.headPos(), 0.5);
     S.wave(true);
-    this.santaSay('Goodbye! I have gifts to deliver now. Merry Christmas!', 5);
+    this.santaSay('Well, I’d best be off. So many gifts to deliver! Merry Christmas, little fairy! Ho ho ho!', 5.5);
     const P = this.santaPath;
     // v2: on the way out he stops at the fireplace and wonders about the chimney (the Santa way out) ... then thinks better
     // of it and takes the door after all
@@ -3083,7 +3094,7 @@ export class Flow {
         .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); this.santaSay('Hmm... the chimney would be the quickest way out, wouldn’t it?', 3.6); return pause(3.8); })
         .then(() => { S.lookUp?.(0.5); this.fx.emit(fire.clone().add(V(0, 0.25, 0)), { color: '#bfb7ad', count: 14, speed: 0.12, gravity: -0.25, life: 1.4, kind: 'dust', size: 1.6 }); return pause(1.4); })
         .then(() => { S.pose(null); S.lookUp?.(0); this.santaLook = null; S.setExpression?.('happy'); return S.turnTo(this.headPos(), 0.5); })
-        .then(() => { this.santaSay('Ho ho... no, no. Not with this belly! The door it is.', 3.6); return pause(3.8); })
+        .then(() => { this.santaSay('Ho ho ho! No, no… not with this belly. The door it is!', 3.6); return pause(3.8); })
         .then(() => { this.santaWalking = true; return this.santaGo(P.via[1]); })
         .then(() => {
         this.creak();
@@ -3154,7 +3165,7 @@ export class Flow {
     // the first guide gets its own, larger chalkboard
     this.menuMain = pnl;
     const ip = this.menuIntro = new Panel({ w: 0.5, h: 0.56, px: 1000, name: 'GameMenuIntro', draw: (g, P) => this.drawIntroGuide(g, P) });
-    const im = ip.mesh; im.material.depthTest = false; im.renderOrder = 10000; im.visible = false; this.scene.add(im);
+    const im = ip.mesh; im.material.depthTest = false; im.material.depthWrite = true; im.renderOrder = 10000; im.visible = false; this.scene.add(im);   // v2: the board writes its depth over the table, so its 3D hands (drawn next) are never hidden by it
     this.panels.push(ip); this.garden?.blockers.push(im);
     this.introHands = ['palmMenu', 'pinch', 'pointPull'].map((name, i) => {
       const g = new GuidePanel();
@@ -3245,16 +3256,20 @@ export class Flow {
     this.menu.mesh.visible = false; this.menu = view === 'intro' ? this.menuIntro : this.menuMain;
     this.menuView = view; this.menuOpen = true; this.menu.redraw();
     const m = this.menu.mesh, f = this.viewFrame();
-    m.position.copy(this.viewFront(view === 'intro' ? 0.7 : 0.6, -0.04)); m.quaternion.copy(f.q); m.visible = true;
+    // v2: like the recipe book, the panel stays 50 cm in front of the eyes and follows the view (it used to stay where it opened,
+    // which could be inside the table)
+    m.position.copy(this.viewFront(0.5, 0)); m.quaternion.copy(f.q); m.visible = true;
+    for (const x of [this.menuIntro, this.menuMain]) if (x) this.unfollow(x.mesh);
+    this.follow(m, { dist: 0.5, yOff: 0, speed: 5 });
     this.menuGear.mesh.visible = false;
     this.sfx('click');
   }
-  closeMenu() { if (!this.menu) return; this.menuOpen = false; this.menu.mesh.visible = false; }
+  closeMenu() { if (!this.menu) return; this.menuOpen = false; this.menu.mesh.visible = false; this.unfollow(this.menu.mesh); }
   menuPress(id) {
     const v = this.vol;
     if (id === 'resume') return this.closeMenu();
     if (id === 'go') { this.closeMenu(); return this.beginOpening(); }
-    if (id === 'settings') { this.menu.mesh.visible = false; this.menu = this.menuMain; this.menu.mesh.visible = true; this.menuView = 'settings'; return this.menu.redraw(); }
+    if (id === 'settings') { this.menu.mesh.visible = false; this.unfollow(this.menu.mesh); const m0 = this.menu.mesh; this.menu = this.menuMain; this.menu.mesh.position.copy(m0.position); this.menu.mesh.quaternion.copy(m0.quaternion); this.follow(this.menu.mesh, { dist: 0.5, yOff: 0, speed: 5 }); this.menu.mesh.visible = true; this.menuView = 'settings'; return this.menu.redraw(); }
     if (id === 'back') { this.menuView = 'main'; return this.menu.redraw(); }
     if (/^(bgm|sfx)[+-]$/.test(id)) { const k = id.slice(0, 3); v[k] = THREE.MathUtils.clamp(v[k] + (id.endsWith('+') ? 1 : -1), 0, 5); this.applyVolumes(); return this.menu.redraw(); }
     if (id === 'restart') { try { sessionStorage.setItem('v2-autostart', '1'); } catch (e) {} this.closeMenu(); return this.fadeOut(1.2); }
