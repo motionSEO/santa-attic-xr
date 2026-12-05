@@ -29,8 +29,8 @@ import { createBathBombs } from './bathbombs/BathBombs.js';
 // the paper roll rack from PaperRollRack_Share (web/src/wrapping-paper.js, used as it came): pull a roll, the paper comes off it
 import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
 import { createRollVanish } from './roll-vanish.js';
+import { tableVanish, patchTableVanish } from './table-vanish.js';
 // every effect drawn on the GPU (GLSL): particles, glitter, the basin water, the bath bomb melting, candle flicker
-import { MeshDust, meshGlow, sampleSurfaces } from './shaderfx.js';
 import { GpuParticles, glitterPoints, waterMaterial, dissolveMaterial, dissolveUniforms, candleFlicker, tickShaderFX } from './shaderfx.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 // the basin: GiftBasin_Vanity's own water simulation, water look, stirring and bath bomb melting (modules/basin/)
@@ -2267,6 +2267,8 @@ export class Flow {
     try {
       const hl = this.ensureHandLetter();
       this.warmX ||= this.warmExtras();
+      // the tables' dissolve pass (table-vanish.js) goes in now, so its programs are compiled with the warm-up
+      for (const r of [this.table2, this.table3, this.group, ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n))]) patchTableVanish(r, this.scene);
       this.warm([this.table2, this.table3, this.group, this.book, hl?.anchor, this.warmX,
         ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n)),
         ...(this.garden?.items || []).map(it => it.mesh || it.obj)]);
@@ -2315,52 +2317,17 @@ export class Flow {
     } catch (e) { /* no audio */ }
   }
   // v2: the tables no longer slide past the player (motion sickness). The swap is staged so the eye stays on it:
-  // the old table and everything on it glows up, breaks into glowing dust and fog that swirl up and away; then dust and fog
-  // gather from the air into the shape of the new table, which flashes in at the same spot.
+  // v2: the old table and everything on it melts away with the paper roll rack's effect (modules/table-vanish.js: it burns away
+  // from the top down with a gold edge while golden glitter swirls up off it); then the new table builds up from the floor at the
+  // same spot with the same effect played backwards (the glitter swirls down and settles onto it).
   runBelt(outgoing, incoming) {
-    const c = V((LANE.x0 + LANE.x1) / 2, DESK_Y + 0.08, LANE.stopZ);
-    const anim = (dur, upd, done) => this.tweens.push({ t: 0, dur, upd, done });
-    const GLOW = 1.1, OUT = 1.9, GAP = 0.35, IN = 1.5, FLASH = 1.0;
-    const hideAt = GLOW + 0.35, inAt = GLOW + GAP + 0.4, showAt = inAt + IN, end = showAt + FLASH;
-    // 1) glow up
-    const go = outgoing && meshGlow(outgoing);
-    this.tone(660, GLOW + 0.3, 'sine', 0.035, 0.2); this.later(0.35, () => this.tone(990, GLOW, 'sine', 0.03, 0.4));
-    if (go) anim(GLOW, k => go.set(k * k * 0.3));
-    if (outgoing) { const { P } = sampleSurfaces(outgoing, 60); for (let i = 0; i < P.length; i += 3) this.later(Math.random() * GLOW, () => this.fx.emit(V(P[i], P[i + 1], P[i + 2]), { color: '#fff0c0', count: 2, speed: 0.05, life: 0.7, kind: 'spark', size: 1.1 })); }
-    // 2) break into dust + fog (sampled while it still stands there)
-    this.later(GLOW, () => {
-      if (!outgoing) return;
-      const d = new MeshDust(this.scene, outgoing, { mode: 'out', n: 7000, fog: 0.08 });
-      anim(0.35, k => go.set(0.3 + k * 0.3, 1 - k));
-      anim(OUT, k => { d.k = k; }, () => d.dispose());
-      this.fx.emit(c, { color: '#fff3c4', count: 40, speed: 0.5, life: 1.0, kind: 'spark', size: 1.3 });
-      this.tone(1320, 0.6, 'sine', 0.05, 0.6);
-    });
-    // 3) the new table gathers out of the air
-    this.later(inAt, () => {
-      if (!incoming) return;
-      incoming.visible = true; incoming.updateMatrixWorld(true);
-      const d = new MeshDust(this.scene, incoming, { mode: 'in', n: 7000, fog: 0.08 });
-      incoming.visible = false;
-      anim(IN, k => { d.k = k; }, () => d.dispose());
-      this.tone(520, IN, 'sine', 0.03, 0.5); this.later(IN * 0.5, () => this.tone(780, IN * 0.5, 'sine', 0.03, 0.3));
-    });
-    // 4) flash in
-    let gi = null;
+    const DUR = 2.4, IN_AT = DUR - 0.3, PRE = 0.9;
+    const play = (root, mode) => { const r = tableVanish(root, { renderer: this.renderer, scene: this.scene, mode, duration: DUR }); (this.tableFx ||= []).push(r); return r; };
+    if (outgoing) { play(outgoing, 'out'); Foley.chime?.(V((LANE.x0 + LANE.x1) / 2, DESK_Y, LANE.stopZ)); }
     return this.conv.swap(outgoing, incoming, {
-      hideAt, showAt, end,
-      onHide: () => go?.restore(),
-      onShow: () => {
-        gi = meshGlow(incoming); gi.set(0.8, 0);
-        anim(0.18, k => gi.set(0.8, k));
-        anim(FLASH, k => gi.set(0.8 * Math.pow(1 - k, 2), 1), () => gi.restore());
-        const fl = new THREE.PointLight(0xffe2a8, 0, 3, 2); fl.position.copy(c).add(V(0, 0.25, 0)); this.scene.add(fl);
-        anim(0.8, k => { fl.intensity = 6 * Math.pow(1 - k, 2) * Math.min(1, k * 12); }, () => { this.scene.remove(fl); fl.dispose?.(); });
-        for (let i = 0; i < 5; i++) this.fx.emit(c.clone().add(V((Math.random() - 0.5) * 0.5, 0.05, (Math.random() - 0.5) * 1.2)), { color: '#fff6da', count: 14, speed: 0.45, life: 0.9, kind: 'spark', size: 1.4 });
-        this.fx.emit(c, { color: '#ffe9b0', count: 10, speed: 0.12, life: 0.7, kind: 'glow', size: 4 });
-        this.tone(1480, 0.7, 'sine', 0.06, 1.2); this.tone(1976, 0.5, 'sine', 0.03, 1.0);
-      }
-    }).then(() => gi?.restore());
+      hideAt: DUR + 0.05, showAt: IN_AT, end: IN_AT + PRE + DUR + 0.15,
+      onShow: () => { if (!incoming) return; play(incoming, 'in'); this.later(PRE, () => Foley.chime?.(V((LANE.x0 + LANE.x1) / 2, DESK_Y, LANE.stopZ))); }
+    });
   }
 
   // ================================================================ 08 wrapping (table 2)
@@ -3694,6 +3661,7 @@ export class Flow {
       }
     }
     this.rollVanish?.update(dt);
+    if (this.tableFx?.length) this.tableFx = this.tableFx.filter(f => f.update(dt));
     if (this.paperDrag) this.updatePull();
     if (this.tearing) this.updateTear(dt);
     // the rack: full update while its paper can move; otherwise only its pattern follows the table as it slides

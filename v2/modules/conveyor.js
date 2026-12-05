@@ -28,23 +28,7 @@ export function createConveyor({ scene, root, colliders = [], garden = null }) {
   });
   const live = (obj) => obj.traverse(o => { o.matrixAutoUpdate = true; o.updateMatrix(); });   // index.html froze the static room
 
-  // ---- hatches in the two walls
-  const hatchMat = new THREE.MeshBasicMaterial({ color: 0x070403 });
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x4a2c17, roughness: 0.85 });
-  const W = LANE.x1 - LANE.x0 + 0.16, H = 1.08, cx = (LANE.x0 + LANE.x1) / 2;
-  for (const [z, s] of [[LANE.rightZ, 1], [LANE.leftZ, -1]]) {
-    const g = new THREE.Group(); g.name = 'ConveyorHatch';
-    const hole = new THREE.Mesh(new THREE.PlaneGeometry(W, H), hatchMat); hole.position.set(cx, H / 2, z + 0.002 * s);
-    if (s < 0) hole.rotation.y = Math.PI; g.add(hole);
-    const T = 0.06, D = 0.05;
-    for (const [w, h, x, y] of [[T, H + T, cx - W / 2 - T / 2, (H + T) / 2], [T, H + T, cx + W / 2 + T / 2, (H + T) / 2], [W + 2 * T, T, cx, H + T / 2]]) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, D), frameMat); b.position.set(x, y, z + s * D / 2); g.add(b);
-    }
-    // a little lamp over each hatch so the opening reads as a pass-through, not a hole in the dark
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.025, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffd08a }));
-    lamp.position.set(cx, H + 0.12, z + s * 0.04); g.add(lamp);
-    scene.add(g);
-  }
+  // v2: no hatches in the walls any more (the tables swap in place with the magic effect)
 
   // ---- a table = a group whose children are laid out as if it stood at the stop; group.position.z = offset from the stop
   function newTable(name) {

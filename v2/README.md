@@ -49,3 +49,10 @@ https://motionseo.github.io/santa-attic-xr/conveyor/
   - 루트의 `room.glb.js`/`trees.glb.js`를 다시 만들면 v2용 바이너리도 다시 뽑아야 해요: `node -e "global.window={};eval(require('fs').readFileSync('room.glb.js','utf8'));require('fs').writeFileSync('v2/assets/bin/room.glb',Buffer.from(window.ROOM_GLB_B64,'base64'))"` (trees도 같은 방식, `TREES_GLB_B64`).
 - 방의 셰이더는 로딩 화면 뒤에서 `renderer.compileAsync`로 미리 컴파일하고, 이후 단계용 예열도 백그라운드 컴파일 + 몇 개씩 나눠 그리기로 바꿔서 한 프레임이 몇 초씩 멈추던 현상을 없앴어요.
 - 천장·창문·트리 조명의 빛: 별 모양 반짝임을 없애고 은은하게 숨 쉬는 둥근 글로우로 바꿨어요.
+
+## 세 번째 수정 (수반 · 공간 · 전환 효과)
+- 수반: GiftBasin_Vanity 데모의 물 시뮬레이션 · 물 셰이더 · 젓기 · 배쓰밤 녹기를 그대로 옮김 (`modules/basin/`: basin-sim.js, basin-water.js, bath-bomb.js, stirrer.js).
+  세면대가 돌아 서 있어 세면대 기준 좌표로 계산. 배쓰밤을 손에 들고 물에 넣어 저으면 젓는 빠르기만큼 풀리고, 놓으면 떠서 녹음(주변을 저으면 더 빨리).
+  검지 끝 · 컨트롤러 끝(PC: 물 위를 누른 채 드래그)으로 젓기. 예전에 따로 넣었던 물보라 입자 · 첨벙 소리 · 쉬익 톤은 뺌(소리는 데모의 BasinAudio).
+- 공간: 양쪽 벽의 테이블 통로(구멍) 없앰. 놀이 영역(책상과 그 위 물건, 왼쪽 큰 책장, 러그 등)은 그대로 두고 방 전체를 +z 로 0.55 m 옮겨 놀이 영역이 방 가운데에 오게 함. `?dz=0.3` 처럼 바꿔 볼 수 있음(0 = 예전).
+- 테이블 전환: 포장지 롤 랙이 사라지는 효과(roll-vanish.js)와 같은 효과로 사라지고, 새 테이블은 그 효과를 거꾸로 재생하며 나타남 (`modules/table-vanish.js`).
