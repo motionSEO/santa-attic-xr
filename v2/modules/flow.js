@@ -127,7 +127,7 @@ export const STAGE_LINES = {   // v2: Santa talks like Santa (a friendly ahem, a
   wrap:    'Ooh, lovely paper! Now set the bath bomb on it.',
   wrapCover: 'Grab the edge of the paper and fold it over, nice and snug.',
   letter:  'Ahem! How about a letter for a Santa you’ve never met? Press Send when you’re done!',
-  basin:   'Ho ho! Hold the gift over the basin and let it go.'
+  basin:   'Ho ho! Now take the ribbon in both hands and pull. Let’s see what’s inside!'
 };
 // gift-wrap papers (PaperRollRack_Share/web/textures): tile = metres one image covers, as in its paper-config.json
 const WRAPS = {
@@ -799,6 +799,7 @@ export class Flow {
   // every frame while the basin table is in: stirring (fingertips / mouse / the held bath bomb), the bath bomb, the simulation
   basinTick(dt) {
     const P = this.basinPool; if (!P || !this.basinLive) return;
+    this.untieTick();
     const sim = P.sim, fx = P.fx, Y = fx.surfaceY, bomb = this.recvBomb, _p = V();
     if (this.renderer.xr.isPresenting) {
       for (const s of this.garden?.hands || []) {
@@ -824,6 +825,29 @@ export class Flow {
     else P.acc += dt;
     fx.update(dt, this.renderer);
   }
+  // v2: the vanity's counter comes up to the height of the other tables (0.79 m -> the desk top): everything above the
+  // cabinet body moves up as it is, the cabinet body below it is stretched to fill the gap (still standing on the floor)
+  liftVanity(v) {
+    v.updateMatrixWorld(true);
+    let top = 0; v.traverse(o => { if (o.isMesh && o.material?.name === 'M_Vanity_Web') top = Math.max(top, new THREE.Box3().setFromObject(o).max.y); });
+    const vy = new THREE.Box3().setFromObject(v).min.y, k0 = top - vy, lift = LANE.top - (top - vy);
+    if (!(top > 0) || Math.abs(lift) < 0.005) return;
+    const cut = k0 - 0.09, s = (cut + lift) / cut;                         // below the counter's 9 cm: stretched; above: moved up
+    const inv = new THREE.Matrix4().copy(v.matrixWorld).invert(), M = new THREE.Matrix4(), Mi = new THREE.Matrix4(), p = V(), done = new Set();
+    v.traverse(o => {
+      if (!o.isMesh || done.has(o.geometry)) return; done.add(o.geometry);
+      const geo = o.geometry, a = geo.attributes.position;
+      M.multiplyMatrices(inv, o.matrixWorld); Mi.copy(M).invert();
+      const out = new Float32Array(a.count * 3);                            // (meshopt may have quantized it: always floats afterwards)
+      for (let i = 0; i < a.count; i++) {
+        p.fromBufferAttribute(a, i).applyMatrix4(M);
+        const y = p.y - vy; p.y = vy + (y < cut ? y * s : y + lift);
+        p.applyMatrix4(Mi); out[i * 3] = p.x; out[i * 3 + 1] = p.y; out[i * 3 + 2] = p.z;
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(out, 3));
+      geo.computeBoundingBox(); geo.computeBoundingSphere();
+    });
+  }
   async loadVanity() {
     const VAN = { model: 'assets/models/Vanity.glb?v=1' };
     try {
@@ -844,6 +868,7 @@ export class Flow {
         if (m.name === 'M_Web_Glass') { m.transparent = true; m.opacity = 0.16; m.roughness = 0.04; m.depthWrite = false; m.side = THREE.FrontSide; o.renderOrder = 3; o.castShadow = false; }
         if (o.name === 'Vanity_Water') water = o;
       });
+      this.liftVanity(v);
       // its front (+z in the model) toward the player (+x), in the middle of the lane, on the floor
       v.rotation.y = Math.PI / 2; v.position.set((LANE.x0 + LANE.x1) / 2, 0, LANE.stopZ);
       const t3 = this.table3;
@@ -1170,10 +1195,11 @@ export class Flow {
       if (this.foldTab?.visible && ['wrapFold', 'wrapRibbon'].includes(this.s.step)) list.push(this.foldTab);
     }
     if (this.rack && this.s.step === 'wrapPull' && !this.paperDrag) this.rack.rolls.forEach((r, i) => list.push(...this.rack.getRollMeshes(i)));   // paper rolls: press and pull
-    if (this.recvBox && this.recvBox.visible && this.s.step === 'receive') list.push(this.recvBox);   // later it is grabbed, not clicked
+    if (this.recvBox && this.recvBox.visible && ['receive', 'basin'].includes(this.s.step)) list.push(this.recvBox);   // receive: take it; basin: untie its ribbon (PC)
     return list;
   }
   onClick(ray) {
+    if (this.s.step === 'basin' && this.recvBox && ray.intersectObject(this.recvBox, true).length) { this.untieRibbon(); return true; }   // PC: the ribbon (before the water behind it)
     if (this.basinLive && this.basinRayHit(ray.ray)) {             // PC: press on the water and drag = stir (the demo's mouse stirring)
       this.basinMouseDown = true; this.basinStir.mouse.reset();
       const P = this.basinPool, l = this.basinLocal(this.basinRayHit(ray.ray)), u = P.sim.toUv(l.x, l.z);
@@ -1208,7 +1234,7 @@ export class Flow {
     else if (w.lid) this.lidClick();
     else if (w.wrap) this.coverWrap();
     else if (w.fold) this.s.step === 'wrapRibbon' ? this.tieRibbon() : this.startFoldDrag(who, h.point);
-    else if (w.recv) this.takeGift();
+    else if (w.recv) { if (this.s.step === 'basin') this.untieRibbon(); else this.takeGift(); }
     else return false;
     return true;
   }
@@ -2531,14 +2557,12 @@ export class Flow {
   // a dotted arc of soft lights showing where to carry the tab (fades once the flap is folded)
   showFoldGuide(f) {
     if (!this.foldGuide) {
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(11 * 3), 3));
-      this.showPourPath(true); this.pourPath.visible = false;                // (makes the shared dot texture)
-      const m = new THREE.PointsMaterial({ color: 0xffe9a8, size: 0.01, transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending, map: this.dotTex });
-      this.foldGuide = new THREE.Points(g, m); this.foldGuide.frustumCulled = false; this.foldGuide.renderOrder = 6; this.foldGuide.raycast = () => {}; this.scene.add(this.foldGuide);
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(41 * 3), 3));
+      this.foldGuide = new THREE.Points(g, this.guideDotMat()); this.foldGuide.frustumCulled = false; this.foldGuide.renderOrder = 6; this.foldGuide.raycast = () => {}; this.scene.add(this.foldGuide);
     }
     const G = this.foldGuide; if (!f) { G.visible = false; return; }
     const P = this.foldPath(f), pos = G.geometry.attributes.position;
-    for (let i = 0; i <= 10; i++) pos.setXYZ(i, P[i * 4].x, P[i * 4].y, P[i * 4].z);
+    for (let i = 0; i <= 40; i++) pos.setXYZ(i, P[i].x, P[i].y, P[i].z);
     pos.needsUpdate = true; G.visible = true;
   }
   setFoldU(f, u) {
@@ -2967,59 +2991,100 @@ export class Flow {
       this.conv.adopt(this.table2, rest);
       this.runBelt(this.table2, this.table3).then(() => {
         this.s.step = 'basin'; this.basinLive = true; this.basinAudio?.unlock();
-        this.grab(box, { modes: ['pinch', 'fist'], reach: 0.06 }); box.userData.home = { pos: L.hold.clone(), quat: new THREE.Quaternion() };
-        this.setHint('12 수반', '선물 상자를 잡아 수반 위에서 놓아주세요. 포장이 풀리고 배쓰밤이 물에 녹아요.');
-        this.setMarkers([box]); this.stageSay('basin');                          // v2: no marked spot on the basin: anywhere over the water
+        // v2: the box stays floating in front of you; take the ribbon with both hands and pull it apart to open it
+        this.untie = { box, armed: null };
+        this.setHint('12 선물 열기', '떠 있는 선물 상자의 리본을 양손으로 잡고 양쪽으로 당겨 풀어주세요. (PC: 리본 클릭)');
+        this.setMarkers([{ obj: box, off: V(0, 0.12, 0) }]); this.stageSay('basin');
       });
     });
   }
 
   // ================================================================ 12 the gift on the basin: the paper tears open, the bath bomb fizzes and melts away
-  unwrapInBasin(box) {
-    this.s.step = 'melting';
-    this.forceRelease(box); this.ungrab(box); this.unfloat(box); this.setMarkers([]);
-    // v2: it opens right where it was let go (it used to slide to the middle of the water first)
-    this.later(0.2, () => this.tearOpen(box, wp(box)));
-    this.setHint('포장을 여는 중…', '');
-  }
-  tearOpen(box, wc) {
-    this.sfx('wrap'); this.tone(900, 0.25, 'sawtooth', 0.03, 0.3);
-    const c = wp(box, V(0, 0.045, 0));
-    box.visible = false;
-    // the paper tears into pieces that flap off the box and fall around the basin
-    const tex = this.wrapTexFor(1, this.otherWrapKey()), pm = new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0xc8333a, roughness: 0.8, side: THREE.DoubleSide });
-    for (let i = 0; i < 22; i++) {
-      const s = 0.03 + Math.random() * 0.035, g = new THREE.ShapeGeometry(new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(s, Math.random() * s * 0.4), new THREE.Vector2(s * (0.6 + Math.random() * 0.5), s), new THREE.Vector2(-s * 0.2, s * 0.8)]));
-      const m = new THREE.Mesh(g, i % 5 === 0 ? mat('#bfe6ff', { metalness: 0.3, roughness: 0.4 }) : pm);
-      m.position.copy(c).add(V((Math.random() - 0.5) * 0.08, (Math.random() - 0.5) * 0.06, (Math.random() - 0.5) * 0.08)); m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-      this.scene.add(m); this.conv.clip(m);
-      const dir = m.position.clone().sub(c).setY(0).normalize(), v = dir.multiplyScalar(0.35 + Math.random() * 0.4).setY(0.5 + Math.random() * 0.5), spin = V(Math.random() * 8, Math.random() * 8, Math.random() * 8);
-      let life = 0;
-      this.tween(1.6, k => {
-        const dt = 1 / 60; life += dt; v.y -= 1.6 * dt;
-        if (m.position.y > (this.vanityTop ?? DESK_Y + 0.004) || v.y > 0) { m.position.addScaledVector(v, dt); m.rotation.x += spin.x * dt; m.rotation.y += spin.y * dt; m.rotation.z += spin.z * dt; }
-        if (k > 0.7) m.scale.setScalar(Math.max(0.01, (1 - k) / 0.3));
-      }, () => { m.removeFromParent(); g.dispose(); });
+  // v2: both hands near the bow, then pulled apart (6 cm more than where they took hold) = the ribbon comes undone
+  untieTick() {
+    const U = this.untie; if (!U || this.s.step !== 'basin' || !this.renderer.xr.isPresenting) return;
+    const bow = wp(U.box.userData.placeholder?.userData.bow || U.box, V(0, 0, 0)), pts = [];
+    for (const s of this.garden?.hands || []) {
+      if (!s.connected) continue;
+      const tip = s.isHand && s.hand?.joints?.['index-finger-tip'];
+      pts.push(tip ? wp(tip) : (s.point || wp(s.grip)).clone());
     }
-    this.fx.emit(c, { color: '#fff3b0', count: 26, speed: 0.5, life: 0.9, kind: 'spark' });
-    this.fx.emit(c, { color: '#bfe6ff', count: 20, speed: 0.35, life: 1.1, kind: 'glow', size: 0.8 });
-    // the bath bomb inside drops into the water
+    if (pts.length < 2) { U.armed = null; return; }
+    const [a, b] = pts, near = (p) => p.distanceTo(bow) < 0.11, far = (p) => p.distanceTo(bow) > 0.3, d = a.distanceTo(b);
+    if (!U.armed) { if (near(a) && near(b)) U.armed = { d0: d }; return; }
+    if (far(a) || far(b)) { U.armed = null; return; }
+    if (d > U.armed.d0 + 0.06) this.untieRibbon();
+  }
+  untieRibbon() {
+    const U = this.untie; if (!U || this.s.step !== 'basin') return;
+    this.untie = null; this.s.step = 'opening'; this.setMarkers([]);
+    const box = U.box; this.unfloat(box); this.stopTween(box);
+    const ph = box.userData.placeholder, bow = ph?.userData.bow, ribbons = ph?.userData.ribbons || [];
+    this.basinHaptic(null, 0.5, 60); Foley.rustle?.(wp(box)); this.later(0.25, () => Foley.rustle?.(wp(box)));
+    this.setHint('포장을 여는 중…', '');
+    // the ribbon slips off with a swish: the bow loops spin loose and fall away, the bands slide down and fade
+    const parts = [...(bow ? [bow] : []), ...ribbons];
+    for (const m of parts) m.traverse(o => { if (o.material) { o.material = o.material.clone(); o.material.transparent = true; } });
+    const b0 = bow?.position.clone(), r0 = ribbons.map(r => r.scale.clone());
+    this.tween(0.9, k => {
+      const e = ease.inOut(k);
+      if (bow) { bow.position.set(b0.x + 0.03 * e, b0.y + 0.04 * Math.sin(Math.PI * k) - 0.06 * e * e, b0.z); bow.rotation.set(0.8 * e, 3 * e, 0.6 * e); bow.scale.setScalar(1 - 0.5 * e); }
+      ribbons.forEach((r, i) => { r.scale.set(r0[i].x * (1 + 0.15 * e), r0[i].y * (1 - 0.85 * e), r0[i].z * (1 + 0.15 * e)); r.position.y = 0.045 * (1 - 0.85 * e); });
+      for (const m of parts) m.traverse(o => { if (o.material) o.material.opacity = 1 - e; });
+    }, () => { for (const m of parts) m.visible = false; this.openBoxPetals(box); });
+  }
+  // the box itself opens to all four sides like a flower; the bath bomb sits inside
+  openBoxPetals(box) {
+    const ph = box.userData.placeholder, B = 0.11, H = 0.09;
+    const solid = ph?.children[0];                                             // the rounded box (PH.giftBox adds it first)
+    const tex = solid?.material?.map || null; if (solid) solid.visible = false;
+    const pm = new THREE.MeshStandardMaterial({ map: tex, color: tex ? 0xffffff : 0xc8333a, roughness: 0.62, side: THREE.DoubleSide });
+    const open = new THREE.Group(); open.name = 'OpenedBox'; ph.add(open);
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(B, B).rotateX(-Math.PI / 2), pm); base.position.y = 0.001; open.add(base);
+    const petals = [];
+    for (let i = 0; i < 4; i++) {
+      const hinge = new THREE.Group(); hinge.rotation.y = i * Math.PI / 2; open.add(hinge);
+      const piv = new THREE.Group(); piv.position.set(0, 0, B / 2); hinge.add(piv);          // hinge along the bottom edge
+      const wall = new THREE.Mesh(new THREE.PlaneGeometry(B, H).translate(0, H / 2, 0), pm); piv.add(wall);
+      const topPiv = new THREE.Group(); topPiv.position.y = H; piv.add(topPiv);              // a quarter of the lid on top of each wall
+      const tri = new THREE.Shape([new THREE.Vector2(-B / 2, 0), new THREE.Vector2(B / 2, 0), new THREE.Vector2(0, B / 2)]);
+      const lid = new THREE.Mesh(new THREE.ShapeGeometry(tri).rotateX(Math.PI / 2), pm); topPiv.add(lid);
+      lid.rotation.x = Math.PI;                                                              // pointing in, over the box
+      petals.push({ piv, topPiv, delay: i * 0.06 });
+    }
+    this.spawnRecvBomb(box);
+    this.sfx('wrap');
+    this.tween(1.1, k => {
+      for (const P of petals) {
+        const t = THREE.MathUtils.clamp((k * 1.1 - P.delay) / 0.9, 0, 1), e = 1 - Math.pow(1 - t, 3), over = Math.sin(Math.PI * t) * 0.12;
+        P.piv.rotation.x = (Math.PI / 2 + 0.25) * e + over;                                // the wall falls outward (a little past flat, like paper)
+        P.topPiv.rotation.x = -Math.PI * 0.5 * e;                                          // its lid quarter folds open with it
+      }
+    }, () => {
+      this.s.step = 'observe';
+      const bomb = this.recvBomb, r = RECIPES[this.recvId];
+      this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.06 });
+      this.setHint(`${r.name}`, '배쓰밤을 잡고 물에 넣어 저어보세요.');
+      this.setMarkers([bomb]);
+      this.recvOpen = box;
+    });
+  }
+  // the bath bomb in the opened box (the LUSH model of the recipe replaces the placeholder when it has loaded)
+  spawnRecvBomb(box) {
     const r = RECIPES[this.recvId];
     const bomb = this.recvBomb = this.make('bathbomb_' + r.shape, () => PH.bathbomb(r.shape, r.powder));
-    bomb.position.copy(this.group.worldToLocal(c.clone())); bomb.scale.setScalar(1.3); this.group.add(bomb);
-    (this.recvModel ||= bathBomb(r.shape)).then(m => {                       // the LUSH model replaces the placeholder (it is real size: no extra scale)
+    bomb.position.copy(this.group.worldToLocal(wp(box, V(0, 0.04, 0)))); bomb.scale.setScalar(1.3); this.group.add(bomb);
+    (this.recvModel ||= bathBomb(r.shape)).then(m => {
       if (!m) return; const ph = bomb.userData.placeholder; if (ph) ph.removeFromParent();
       m.rotation.y = Math.PI / 2; m.scale.setScalar(1 / 1.3); bomb.add(m); bomb.userData.swapped = true; bomb.userData.melt = m.userData.melt; bomb.userData.meltRoot = m;
     });
-    // it rises out of the torn paper and floats in front of you: pick it up and look at it, then put it in the basin yourself
-    this.tweenTo(bomb, L.hold.clone(), new THREE.Quaternion(), 1.1, () => {
-      this.float(bomb, L.hold); this.s.step = 'observe';
-      this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.06 }); bomb.userData.home = { pos: L.hold.clone(), quat: new THREE.Quaternion() };
-      this.setHint(`${r.name}`, '배쓰밤을 잡고 물에 넣어 저어보세요.');
-      this.adoptBasinBomb(bomb);
-      this.setMarkers([bomb]);
-    });
-    this.setHint(`${r.name}`, '');
+    bomb.userData.home = { pos: this.group.worldToLocal(wp(bomb)), quat: new THREE.Quaternion() };
+    this.adoptBasinBomb(bomb);
+  }
+  // the opened box shrinks away once the bath bomb has been taken out of it
+  dropOpenBox() {
+    const box = this.recvOpen; if (!box) return; this.recvOpen = null; this.unfloat(box);
+    const s0 = box.scale.x; this.tween(0.6, k => box.scale.setScalar(s0 * (1 - ease.inOut(k)) + 1e-3), () => { box.visible = false; });
   }
   // 12b the bath bomb joins the demo's basin (modules/basin/bath-bomb.js). Held in the water and stirred, it gives off its colour
   // and melts as fast as it is stirred; let go over the water, it splashes in, floats and melts on (faster when the water around
@@ -3169,7 +3234,7 @@ export class Flow {
     // the first guide gets its own, larger chalkboard
     this.menuMain = pnl;
     const ip = this.menuIntro = new Panel({ w: 0.5, h: 0.56, px: 1000, name: 'GameMenuIntro', draw: (g, P) => this.drawIntroGuide(g, P) });
-    const im = ip.mesh; im.material.depthTest = false; im.material.depthWrite = true; im.renderOrder = 10000; im.visible = false; this.scene.add(im);   // v2: the board writes its depth over the table, so its 3D hands (drawn next) are never hidden by it
+    const im = ip.mesh; im.material.depthTest = true; im.material.depthWrite = true; im.renderOrder = 10000; im.visible = false; this.scene.add(im);   // v2: a real board in the room: your hands in front of it hide it
     this.panels.push(ip); this.garden?.blockers.push(im);
     this.introHands = ['palmMenu', 'pinch', 'pointPull'].map((name, i) => {
       const g = new GuidePanel();
@@ -3263,13 +3328,17 @@ export class Flow {
     const m = this.menu.mesh, f = this.viewFrame();
     // v2: like the recipe book, the panel stays 50 cm in front of the eyes and follows the view (it used to stay where it opened,
     // which could be inside the table)
-    m.position.copy(this.viewFront(0.5, 0)); m.quaternion.copy(f.q); m.visible = true;
+    const dist = view === 'intro' ? 0.75 : 0.5;                              // v2: the first guide floats 75 cm ahead
+    // the first guide is a real board in the room now (your hands in front of it hide it), so it never sinks into the table
+    const minY = view === 'intro' ? LANE.top + this.menuIntro.h / 2 + 0.03 : null;
+    m.position.copy(this.viewFront(dist, 0)); if (minY != null) m.position.y = Math.max(m.position.y, minY); m.quaternion.copy(f.q); m.visible = true;
     for (const x of [this.menuIntro, this.menuMain]) if (x) this.unfollow(x.mesh);
-    this.follow(m, { dist: 0.5, yOff: 0, speed: 5 });
+    this.follow(m, { dist, yOff: 0, speed: 5, minY });
+    this.introDim(view === 'intro');
     this.menuGear.mesh.visible = false;
     this.sfx('click');
   }
-  closeMenu() { if (!this.menu) return; this.menuOpen = false; this.menu.mesh.visible = false; this.unfollow(this.menu.mesh); }
+  closeMenu() { if (!this.menu) return; this.introDim(false); this.menuOpen = false; this.menu.mesh.visible = false; this.unfollow(this.menu.mesh); }
   menuPress(id) {
     const v = this.vol;
     if (id === 'resume') return this.closeMenu();
@@ -3280,10 +3349,23 @@ export class Flow {
     if (id === 'restart') { try { sessionStorage.setItem('v2-autostart', '1'); } catch (e) {} this.closeMenu(); return this.fadeOut(1.2); }
     if (id === 'quit') { this.closeMenu(); return this.fadeOut(1.2); }
   }
+  // v2: while the first guide is up the room is dimmed like the title screen (black at 50 %): a dark sphere around the head,
+  // just behind the board, so the board and your hands (nearer) stay bright
+  introDim(on) {
+    if (!this.dimSphere) {
+      const m = this.dimSphere = new THREE.Mesh(new THREE.SphereGeometry(0.85, 32, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, side: THREE.BackSide, depthWrite: false, toneMapped: false }));
+      m.name = 'IntroDim'; m.renderOrder = 9000; m.frustumCulled = false; m.visible = false; this.scene.add(m);
+    }
+    this.dimTarget = on ? 0.5 : 0;
+  }
   // per frame: controller buttons, the wrist gear
   updateMenu(dt) {
     if (!this.menu && this.s.step === 'dark') return;
     this.initMenu();
+    if (this.dimSphere) {
+      const d = this.dimSphere, mt = d.material; mt.opacity += (this.dimTarget - mt.opacity) * Math.min(1, dt * 4);
+      d.visible = mt.opacity > 0.005; if (d.visible) d.position.copy(this.headPos());
+    }
     if (this.menuOpen && this.menuView === 'intro') for (const g of this.introHands || []) { g.update(dt); g.userData.fix(); }
     const sess = this.renderer.xr.isPresenting && this.renderer.xr.getSession();
     if (sess) for (const src of sess.inputSources) {
@@ -3313,6 +3395,7 @@ export class Flow {
 
   // ---------------------------------------------------------------- grab / release rules
   onGrabbed(o) {
+    if (o === this.recvBomb && this.recvOpen) this.later(0.4, () => this.dropOpenBox());
     this.grabSound(o);
     if (this.s.step === 'naturals' && ING[o.userData.ing]?.action === 'pour' && this.bottles[o.userData.ing] === o) this.setGuide('pour');   // a bottle in hand: pour it
     if (o === this.fruits.bergamot || o === this.fruits.lemon) { if (this.board.userData.item === o) this.board.userData.item = null; }
@@ -3325,16 +3408,21 @@ export class Flow {
       this.setHint('06 틀에 붓기', '반짝이는 길을 따라 절구를 틀 위로 가져가서, 손목을 돌려 기울이면 가루가 부어져요.');
     }
   }
-  // v2: a dotted, softly glowing arc from the mortar in hand to the mold while it is carried (pour step)
+  // v2: the guide dots in the style of the black-and-white chalk UI: small, sharp white dots with a thin black rim, close together
+  guideDotMat() {
+    const tex = this.dotTex ||= (() => {
+      const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+      x.beginPath(); x.arc(32, 32, 29, 0, Math.PI * 2); x.fillStyle = '#111'; x.fill();
+      x.beginPath(); x.arc(32, 32, 21, 0, Math.PI * 2); x.fillStyle = '#fff'; x.fill();
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.anisotropy = 4; return t; })();
+    return new THREE.PointsMaterial({ color: 0xffffff, size: 0.0065, map: tex, transparent: true, alphaTest: 0.5, depthWrite: false, toneMapped: false });
+  }
+  // v2: a dotted arc from the mortar in hand to the mold while it is carried (pour step)
   showPourPath(on) {
     if (!on) { if (this.pourPath) this.pourPath.visible = false; return; }
     if (!this.pourPath) {
-      const N = 14, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
-      const m = new THREE.PointsMaterial({ color: 0xffe9a8, size: 0.012, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, map: this.dotTex ||= (() => {
-        const c = document.createElement('canvas'); c.width = c.height = 32; const x = c.getContext('2d'), gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
-        gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.4, 'rgba(255,240,190,0.8)'); gr.addColorStop(1, 'rgba(255,220,140,0)'); x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
-        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })() });
-      this.pourPath = new THREE.Points(g, m); this.pourPath.frustumCulled = false; this.pourPath.renderOrder = 6; this.pourPath.raycast = () => {};
+      const N = 40, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+      this.pourPath = new THREE.Points(g, this.guideDotMat()); this.pourPath.frustumCulled = false; this.pourPath.renderOrder = 6; this.pourPath.raycast = () => {};
       this.scene.add(this.pourPath);
     }
     this.pourPath.visible = true;
@@ -3345,7 +3433,7 @@ export class Flow {
     const a = wp(this.mortar, V(0, 0.08, 0)), b = this.zonePoint(this.zones.mold).add(V(0, 0.12, 0)), pos = P.geometry.attributes.position, N = pos.count;
     const lift = Math.min(0.12, a.distanceTo(b) * 0.35);
     for (let i = 0; i < N; i++) {
-      const k = ((i + (t * 1.5) % 1) / N);                                   // the dots creep toward the mold
+      const k = ((i + (t * 4) % 1) / N);                                     // the dots creep toward the mold
       const p = a.clone().lerp(b, k); p.y += Math.sin(Math.PI * k) * lift;
       pos.setXYZ(i, p.x, p.y, p.z);
     }
@@ -3392,7 +3480,6 @@ export class Flow {
     }
     if (o === this.bomb && st === 'wrap' && this.over(o, this.zones.wrap)) return this.wrapPlaced();
     if ((o === this.gift || o === this.env) && st === 'give' && this.zones.santa && this.over(o, this.zones.santa)) return this.giveToSanta(o);
-    if (o === this.recvBox && st === 'basin' && this.over(o, this.zones.basin)) return this.unwrapInBasin(o);
     if (o === this.recvBomb && st === 'observe') { if (this.releaseBasinBomb(o)) return; if (!this.basinBombs && this.over(o, this.zones.basin)) return this.basinBombDone(o); this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.recvBox && (st === 'basin' || st === 'toBasin')) { this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.lid && st === 'open') return this.openLid();
@@ -3535,6 +3622,10 @@ export class Flow {
     for (const f of this.follows) {
       const a = 1 - Math.exp(-dt * f.speed);
       const target = f.face === false ? this.viewTarget(f.dist, f.yOff) : head.clone().addScaledVector(vf, f.dist).addScaledVector(vu, f.yOff);
+      if (f.minY != null && target.y < f.minY) {                               // kept above the table top, still f.dist from the eyes
+        const h = target.clone().sub(head).setY(0), dy = f.minY - head.y, hd = Math.sqrt(Math.max(0.04, f.dist * f.dist - dy * dy));
+        if (h.lengthSq() < 1e-6) h.copy(vf).setY(0); h.setLength(hd); target.copy(head).add(h).setY(f.minY);
+      }
       const qw = vq.clone();
       if (f.tiltBook) qw.multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2 - BOOK_TILT));   // book: pages (local +Y) face the reader, leaning back 30° like on a stand
       if (!f.anchor) { f.anchor = wp(f.obj); f.aq = f.obj.getWorldQuaternion(new THREE.Quaternion()); f.re = true; }
@@ -3700,3 +3791,4 @@ export class Flow {
 }
 
 export function startFlow(ctx) { return new Flow(ctx); }
+export { PH };   // (tests build placeholder props with it)
