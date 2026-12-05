@@ -2681,12 +2681,6 @@ export class Flow {
         const top = new THREE.Box3(); for (const d of this.table2?.userData.surfaces || []) top.union(new THREE.Box3().setFromObject(d));
         const mid = top.isEmpty() ? V(L.letter.x, DESK_Y, L.letter.z) : top.getCenter(V()).setY(DESK_Y);
         hl.letter.envWorldAt = mid;
-        // the mortar and pestle step aside to the table's right end, so the envelope has room
-        const rz = top.isEmpty() ? mid.z - 0.3 : top.min.z + 0.12;
-        for (const [o, dx, dz, lift] of [[this.mortar, -0.04, 0, 0], [this.pestle, 0.08, 0.02, 0.02]]) {
-          if (!o) continue;
-          this.tweenTo(o, V(mid.x + dx, DESK_Y + lift, rz + dz), o === this.pestle ? this.pestleLying() : null, 0.6);
-        }
       };
       hl.onSend = () => this.sfx('letter');
       hl.onDone = () => this.finishLetter();
