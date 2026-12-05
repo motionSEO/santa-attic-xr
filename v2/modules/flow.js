@@ -59,13 +59,15 @@ const END_WAIT = 3;            // seconds after the bath bomb has melted before 
 // opening: Santa (Nicolas, the village chief) opens the door, walks in, waves and says these lines
 export const OPENING = {
   name: '니콜라스',
-  // the lines exactly as the rush-xr-ui dialogue asset gives them
-  lines: ['Hi, I’m Santa. This year, let’s make Christmas a little special.', 'Pick a feeling you want to send to a stranger.',
+  // v2 setting: the player is a fairy who runs the bath bomb shop in Santa's village; Santa comes to pick up bath bombs as
+  // Christmas gifts for the children, and the player picks the feeling they want to give a child and makes one.
+  lines: ['Hello, little fairy! I’m Santa. I’ve come to your bath bomb shop for the children’s Christmas gifts.',
+    'What feeling would you like to give a child this year? Pick one, and make a bath bomb with it.',
     'Grab the fairy sugar and star dust first, then gather the rest.', 'Wrap it up and drop it in the magic basin with your letter.'],
-  // Nicolas's recorded voice for those lines, and where each line starts / ends in it (seconds; read from the pauses
-  // in the recording). The bubble moves to the next line when the voice gets there, and closes after the last one.
-  voice: 'Sound/Voice/santa_voice1.mp3',
-  cues: [[0, 4.92], [5.40, 7.61], [8.05, 12.21], [12.59, 16.12]],
+  // the recorded voice (Sound/Voice/santa_voice1.mp3) was for the old lines, so it is off until it is recorded again:
+  // put the file back in voice and the start / end second of each line in cues
+  voice: null,
+  cues: [],
   hold: 1.2            // seconds the last line stays up after the voice ends
 };
 export const ING = {
@@ -1536,7 +1538,7 @@ export class Flow {
     this.scene.add(panel.mesh); this.panels.push(panel);
     this.talk = { panel, i: 0, said: -1, t0: performance.now() / 1000 };
     // the voice: its clock drives the lines (falls back to a plain clock with the same cues if it can't play)
-    const file = this.manifest?.sounds?.voice || OPENING.voice;
+    const file = OPENING.voice && (this.manifest?.sounds?.voice || OPENING.voice);
     if (file && OPENING.cues?.length) {
       try { const a = this.talk.voice = new Audio(file); a.volume = 1; a.play().catch(() => { this.talk && (this.talk.voice = null); }); }
       catch (e) { this.talk.voice = null; }
@@ -1595,6 +1597,10 @@ export class Flow {
       if (T.said !== T.i) { T.said = T.i; B.say(OPENING.lines[T.i] || ''); }
       B.update(dt);
       if (!cues?.length) S.talk(!B.done);                                    // no voice: santa.js makes the talking blips itself
+      if (!cues?.length) {                                                   // no voice: each line stays up a moment after it is typed, then the next
+        T.wait = B.done ? (T.wait || 0) + dt : 0;
+        if (T.wait > 2.4 && !T.closing) { T.wait = 0; T.i++; if (T.i === 1) S.wave(false); if (T.i >= OPENING.lines.length) { T.closing = true; this.later(0, () => this.endTalk()); } }
+      }
       // beside his face, on the player's right if that spot is clear of the room (else the left, above him, or nearer you)
       this.placeBoard(T.panel, 1, dt);
     }
