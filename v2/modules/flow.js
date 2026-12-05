@@ -61,9 +61,10 @@ export const OPENING = {
   name: '니콜라스',
   // v2 setting: the player is a fairy who runs the bath bomb shop in Santa's village; Santa comes to pick up bath bombs as
   // Christmas gifts for the children, and the player picks the feeling they want to give a child and makes one.
-  lines: ['Hello, little fairy! I’m Santa. I’ve come to your bath bomb shop for the children’s Christmas gifts.',
-    'What feeling would you like to give a child this year? Pick one, and make a bath bomb with it.',
-    'Grab the fairy sugar and star dust first, then gather the rest.', 'Wrap it up and drop it in the magic basin with your letter.'],
+  lines: ['Ahem, ahem! Ho ho ho! Hello there, little fairy! It’s me, Santa. I’ve come to your shop for the children’s Christmas gifts.',
+    'Now then, what feeling would you like to give a child this Christmas? Pick one, and we’ll make a bath bomb full of it!',
+    'Ho ho! Grab the fairy sugar and star dust first, then gather up the rest.',
+    'When it’s done, wrap it up nicely and pop it in the magic basin with your letter. Ho ho ho!'],
   // the recorded voice (Sound/Voice/santa_voice1.mp3) was for the old lines, so it is off until it is recorded again:
   // put the file back in voice and the start / end second of each line in cues
   voice: null,
@@ -112,20 +113,20 @@ export const RECIPES = {
 };
 const POUNDS = 5;
 // Nicolas tells you what to do at each stage (his chalkboard bubble). Short lines, edit freely.
-export const STAGE_LINES = {
-  base:    'First, tip the fairy sugar and star dust bottles into the mortar.',
-  naturals:'Great! Now let’s gather the natural ingredients from the recipe book, one by one.',
-  pound:   'All gathered! Stir the mortar five times with the pestle, like stirring a cauldron.',
-  pour:    'It’s a fine powder now. Tip the mortar and pour it into the mold.',
-  press:   'Press the lid down firmly with both hands!',
-  open:    'Now let’s lift the lid. How exciting!',
-  decorPlace: 'Pick up the decoration and place it on the bath bomb.',
-  decorSprinkle: 'Tilt the shaker and sprinkle it over the bath bomb.',
-  wrapPull: 'Here comes the wrapping table! Pick a paper you like and pull it off the roll.',
-  wrap:    'Lovely paper! Now put the bath bomb on it.',
-  wrapCover: 'Grab the yellow handle and fold the paper over.',
-  letter:  'Shall we write a letter to an unknown Santa? Press Send when you’re done!',
-  basin:   'Place the gift you received over the basin.'
+export const STAGE_LINES = {   // v2: Santa talks like Santa (a friendly ahem, a ho ho ho)
+  base:    'Ahem! Let’s begin. Tip the fairy sugar and star dust into the mortar for me.',
+  naturals:'Ho ho, wonderful! Now let’s gather the natural ingredients from the recipe book, one at a time.',
+  pound:   'That’s everything! Give the mortar five good stirs with the pestle, just like a cauldron. Ho ho!',
+  pour:    'My, what a fine powder! Tip the mortar and pour it into the mold.',
+  press:   'Now press the lid down nice and firm with both hands. Hup!',
+  open:    'Ho ho, here comes the exciting part! Let’s lift the lid.',
+  decorPlace: 'Oh, it needs a little something. Pick up the decoration and place it on top.',
+  decorSprinkle: 'Oh, it needs a little sparkle. Tilt the shaker and sprinkle it on. Ho ho!',
+  wrapPull: 'Ho ho! Here comes the wrapping table. Pick a paper you like and pull it off the roll.',
+  wrap:    'Ooh, lovely paper! Now set the bath bomb on it.',
+  wrapCover: 'Grab the edge of the paper and fold it over, nice and snug.',
+  letter:  'Ahem! How about a letter for a Santa you’ve never met? Press Send when you’re done!',
+  basin:   'Ho ho! Hold the gift over the basin and let it go.'
 };
 // gift-wrap papers (PaperRollRack_Share/web/textures): tile = metres one image covers, as in its paper-config.json
 const WRAPS = {
@@ -2892,7 +2893,7 @@ export class Flow {
     this.setHint('10 니콜라스에게 전달', '니콜라스가 오고 있어요.');
     const ready = () => {
       this.santa?.pose('offer');
-      this.santaSay('I’ll deliver your wrapped gift and letter. Hand them over!', 5);
+      this.santaSay('Ho ho ho! I’ll deliver your gift and letter myself. Hand them over!', 5);
       this.setHint('10 니콜라스에게 전달', '선물과 편지를 하나씩 잡아 니콜라스가 내민 손 위에서 놓아주세요. (PC: 클릭한 채 니콜라스의 손 위로 끌어가 놓기)');
       this.setMarkers([this.gift, this.env, { obj: this.santa.anchors.hands, off: V(0, 0, 0) }]);
     };
@@ -2926,7 +2927,7 @@ export class Flow {
     this.recvId = others[Math.floor(Math.random() * others.length)];
     const rc = RECIPES[this.recvId];                                           // the LUSH model of that recipe, downloading while Nicolas hands it over
     this.recvModel = bathBomb(rc.shape).then(m => m && this.prepMelt(m, rc.powder));
-    this.santaSay('Thank you! And… this is a gift another Santa sent to you.', 5);
+    this.santaSay('Thank you kindly! And, ahem… this one is a gift another Santa sent just for you.', 5.5);
     this.setHint('다른 산타의 선물', '니콜라스가 뒷주머니에서 무언가를 꺼내요.');
     S.pose('pocket');
     this.later(0.9, () => {
@@ -3075,7 +3076,7 @@ export class Flow {
     if (!S) return this.fadeOut();
     S.turnTo(this.headPos(), 0.5);
     S.wave(true);
-    this.santaSay('Goodbye! I have gifts to deliver now. Merry Christmas!', 5);
+    this.santaSay('Well, I’d best be off. So many gifts to deliver! Merry Christmas, little fairy! Ho ho ho!', 5.5);
     const P = this.santaPath;
     // v2: on the way out he stops at the fireplace and wonders about the chimney (the Santa way out) ... then thinks better
     // of it and takes the door after all
@@ -3089,7 +3090,7 @@ export class Flow {
         .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); this.santaSay('Hmm... the chimney would be the quickest way out, wouldn’t it?', 3.6); return pause(3.8); })
         .then(() => { S.lookUp?.(0.5); this.fx.emit(fire.clone().add(V(0, 0.25, 0)), { color: '#bfb7ad', count: 14, speed: 0.12, gravity: -0.25, life: 1.4, kind: 'dust', size: 1.6 }); return pause(1.4); })
         .then(() => { S.pose(null); S.lookUp?.(0); this.santaLook = null; S.setExpression?.('happy'); return S.turnTo(this.headPos(), 0.5); })
-        .then(() => { this.santaSay('Ho ho... no, no. Not with this belly! The door it is.', 3.6); return pause(3.8); })
+        .then(() => { this.santaSay('Ho ho ho! No, no… not with this belly. The door it is!', 3.6); return pause(3.8); })
         .then(() => { this.santaWalking = true; return this.santaGo(P.via[1]); })
         .then(() => {
         this.creak();
