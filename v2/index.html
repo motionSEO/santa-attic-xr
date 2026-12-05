@@ -104,6 +104,13 @@
 } }
 </script>
 
+<!-- v2 (load speed): the big models are plain binary .glb files fetched in parallel right away, instead of multi-MB base64
+     scripts that had to be parsed and decoded on the main thread (room 16 MB + trees 12 MB + turntable 8 MB of text) -->
+<script>
+  window.BIN = Object.fromEntries([['room', 'assets/bin/room.glb'], ['trees', 'assets/bin/trees.glb'], ['turntable', 'modules/turntable.glb']]
+    .map(([k, u]) => [k, fetch(u).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(u + ' ' + r.status)))]));
+  for (const k in window.BIN) window.BIN[k].catch(() => {});
+</script>
 <script src="modules/audio.data.js"></script>
 <script src="modules/audio3d.js"></script>
 <script src="modules/herbs.js"></script>
@@ -112,7 +119,6 @@
 <!-- drawer chest (drawer.zip): replaces the room's small cabinet. The old hand-painted cabinet (modules/drawers.painted.js) is no longer loaded -->
 <script src="modules/drawer-chest.data.js"></script>
 <script src="modules/drawers.js"></script>
-<script src="modules/turntable.glb.js"></script>
 <script src="modules/turntable.js"></script>
 <script src="modules/props.data.js"></script>
 <script src="modules/props.js"></script>
@@ -122,8 +128,6 @@
 <script src="modules/kitchen.js"></script>
 <script src="modules/santa.js"></script>
 <!-- room: room.glb.js = room.glb with KTX2 textures (rebuild with "room.glb 변경후_실행.bat"); room.glb is the Blender source -->
-<script src="../room.glb.js" onerror="this.remove()"></script>
-<script src="../trees.glb.js" onerror="this.remove()"></script>
 <script type="module">
 import * as THREE from 'three';
 await window.herbsReady; await window.mugReady; await window.drawersReady; await window.turntableReady; await window.propsReady; await window.kitchenReady;
@@ -782,7 +786,7 @@ function onRoom(gltf) {
   // trees.glb: ONE snowy fir (1660 tris, 3 x 2K textures). Instanced onto every pine spot, random yaw / size, moonlit material
   // (base colour only: the metal-rough + normal maps are dropped - invisible at 5-25 m and expensive). Fairy lights are sampled
   // from the model's own vertices so they sit on the branches.
-  loader.parse(Uint8Array.from(atob(window.TREES_GLB_B64), c => c.charCodeAt(0)).buffer, '', (tg) => {
+  window.BIN.trees.then(buf => loader.parse(buf, '', (tg) => {
     let src = null; tg.scene.traverse(o => { if (o.isMesh && !src) src = o; });
     const geo = src.geometry, bb = (geo.computeBoundingBox(), geo.boundingBox), hh = bb.max.y - bb.min.y;
     const tex = src.material.map, im = tex.image;
@@ -799,7 +803,7 @@ function onRoom(gltf) {
       inst.setMatrixAt(i, M.compose(P, Q, S));
     });
     inst.frustumCulled = false; scene.add(inst);
-  }, e => showErr('trees.glb: ' + e.message));
+  }, e => showErr('trees.glb: ' + e.message))).catch(e => showErr('trees.glb: ' + e.message));
   const snowLayers = [   // [count, xRange, yRange, zRange, dotSize, fallSpeed, opacity]
     [LITE ? 600 : 1400, [-6, -1.25], [-1, 4], [-3.5, 3.5], 0.03, 0.3, 0.85],
     [LITE ? 700 : 1800, [-26, -6],   [-1, 11], [-14, 14],  0.16, 0.9, 0.6]
@@ -1253,7 +1257,10 @@ function onRoom(gltf) {
     }
   } catch (e) { console.warn('static merge', e); }
   applyStand();    // stand on the real floor now that it exists
-  document.getElementById('loading').classList.add('done');
+  // v2 (no start-up hitch): compile the room's shaders in the background (parallel shader compile) before the first frame
+  // that draws it; the loading screen stays up meanwhile
+  (renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve()).catch(e => console.warn('compileAsync', e))
+    .then(() => { sceneReady = true; document.getElementById('loading').classList.add('done'); });
   // the experience: Nicolas comes in through the door and greets you -> recipe book -> make a bath bomb -> wrap -> letter -> send
   import('./modules/flow.js').then(({ startFlow }) => {
     flow = startFlow({ colliders, scene, root, camera, renderer, rig, garden, canvas: renderer.domElement, toast, P, cast, drawerSet, layout: SPACE_LAYOUT,
@@ -1262,10 +1269,9 @@ function onRoom(gltf) {
     window.__flow = flow;
   }).catch(e => { console.error(e); showErr('flow: ' + e.message); });
 }
-const onRoomErr = (e) => { showErr('GLB 로드 실패: ' + (e?.message || e) + '\n→ room.glb.js (또는 room.glb) 파일이 index.html 옆에 있어야 해요.');
+const onRoomErr = (e) => { sceneReady = true; showErr('GLB 로드 실패: ' + (e?.message || e) + '\n→ room.glb.js (또는 room.glb) 파일이 index.html 옆에 있어야 해요.');
   document.getElementById('loading').classList.add('done'); };
-if (window.ROOM_GLB_B64) loader.parse(Uint8Array.from(atob(window.ROOM_GLB_B64), c => c.charCodeAt(0)).buffer, '', onRoom, onRoomErr);
-else loader.load('../room.glb', onRoom, (ev) => { if (ev.total) bar.style.width = (100 * ev.loaded / ev.total) + '%'; }, onRoomErr);
+window.BIN.room.then(buf => loader.parse(buf, '', onRoom, onRoomErr), onRoomErr);
 
 // ---------------------------------------------------------------- ui
 const expEl = document.getElementById('exp'), expV = document.getElementById('expv');
@@ -1306,8 +1312,10 @@ addEventListener('resize', () => {
 });
 
 let _last = performance.now();
+let sceneReady = false;
 renderer.setAnimationLoop(() => {
   const now = performance.now(), dt = Math.min((now - _last) / 1000, 0.1); _last = now;
+  if (!sceneReady && !renderer.xr.isPresenting) return;      // (the room's shaders are still compiling, under the loading screen)
   if (renderer.xr.isPresenting) vrStep(dt); else moveStep(dt);
   garden?.update(dt); turntable?.update(dt); drawerSet?.update(dt);
   tickShaderFX(now / 1000);

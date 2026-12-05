@@ -2167,14 +2167,25 @@ export class Flow {
     });
     this.warmPending ||= kit.children.length > 0;
   }
-  // called from update(): the kit is in the scene for exactly one rendered frame
+  // called from update(). v2 (no start-up hitch): the shaders are compiled in the background first (compileAsync uses the
+  // browser's parallel shader compile, so frames keep coming), then the stand-ins are drawn a few at a time under the floor,
+  // one small batch per frame, so the texture uploads are spread out instead of all landing in one long frame.
   warmTick() {
     const kit = this.warmKit; if (!kit) return;
-    if (kit.parent) { kit.removeFromParent(); kit.clear(); }            // drawn last frame: done (the programs stay cached)
-    if (!this.warmPending) return;
-    this.warmPending = false;
-    kit.position.set((LANE.x0 + LANE.x1) / 2, -3, LANE.stopZ); kit.scale.setScalar(0.001);   // under the floor, inside the lane
-    this.scene.add(kit);
+    if (this.warmShown) { for (const o of this.warmShown) o.removeFromParent(); this.warmShown = null; }
+    if (this.warmPending && !this.warmCompiling) {
+      this.warmPending = false;
+      const list = [...kit.children]; kit.clear();
+      const tmp = new THREE.Group(); tmp.add(...list);
+      this.warmCompiling = true;
+      const done = () => { tmp.clear(); (this.warmQ ||= []).push(...list); this.warmCompiling = false; };
+      try { (this.renderer.compileAsync ? this.renderer.compileAsync(tmp, this.camera, this.scene) : Promise.resolve()).then(done, done); } catch (e) { done(); }
+    }
+    if (this.warmQ?.length) {
+      const g = this.warmHolder ||= Object.assign(new THREE.Group(), { name: 'WarmUp' });
+      if (!g.parent) { g.position.set((LANE.x0 + LANE.x1) / 2, -3, LANE.stopZ); g.scale.setScalar(0.001); this.scene.add(g); }
+      const batch = this.warmQ.splice(0, 6); g.add(...batch); this.warmShown = batch;
+    } else if (this.warmHolder?.parent && !this.warmShown) this.warmHolder.removeFromParent();
   }
   // the things that only appear later, built now (kept for when their step comes)
   warmExtras() {

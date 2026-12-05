@@ -513,29 +513,28 @@ export function dissolveUniforms(color) {
 // In VR three.js draws straight to the headset (no EffectComposer, so no bloom): the bulbs looked flat there. Every bulb gets a
 // soft additive halo in its own colour that breathes on its own clock, and now and then flashes a small four-point star.
 // Works the same on PC and in VR (one draw call for all of them).
+// v2: a soft round glow only (no star twinkle), breathing very gently
 const H_VERT = /* glsl */`
 uniform float uTime, uScale, uSize;
 attribute vec3 aCol; attribute vec3 aTw;   // phase, speed, size factor
-varying vec3 vCol; varying float vK, vF, vR;
+varying vec3 vCol; varying float vK;
 void main() {
-  float b = 0.5 + 0.5 * sin(uTime * aTw.y + aTw.x);
-  float flash = pow(max(0.0, sin(uTime * aTw.y * 0.37 + aTw.x * 3.1)), 18.0);
-  vK = 0.45 + 0.55 * b; vF = flash; vCol = aCol; vR = aTw.x;
+  float b = 0.5 + 0.5 * sin(uTime * aTw.y * 0.35 + aTw.x);
+  vK = 0.8 + 0.2 * b; vCol = aCol;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = max(1.0, uSize * aTw.z * (0.8 + 0.35 * b + 0.6 * flash) * uScale / -mv.z);
+  gl_PointSize = max(1.0, uSize * aTw.z * (0.95 + 0.08 * b) * uScale / -mv.z);
 }`;
 const H_FRAG = /* glsl */`
-uniform float uTime, uGain;
-varying vec3 vCol; varying float vK, vF, vR;
+uniform float uGain;
+varying vec3 vCol; varying float vK;
 void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0; float r2 = dot(q, q);
   if (r2 > 1.0) discard;
-  float halo = exp(-r2 * 5.0) * 0.55 + exp(-r2 * 22.0) * 0.6;
-  float an = vR + uTime * 0.3; vec2 w = mat2(cos(an), -sin(an), sin(an), cos(an)) * q;
-  float star = max(exp(-abs(w.x) * 22.0) * (1.0 - abs(w.y)), exp(-abs(w.y) * 22.0) * (1.0 - abs(w.x))) * vF;
-  vec3 c = mix(vCol, vec3(1.0), exp(-r2 * 30.0) * 0.5);
-  gl_FragColor = vec4(c * (halo * vK + star * 1.2) * uGain, 1.0);
+  float halo = exp(-r2 * 4.0) * 0.5 + exp(-r2 * 14.0) * 0.35;
+  halo *= 1.0 - r2;                                   // fades to nothing at the edge
+  vec3 c = mix(vCol, vec3(1.0), exp(-r2 * 30.0) * 0.25);
+  gl_FragColor = vec4(c * halo * vK * uGain, 1.0);
 }`;
 export function lightHalos(points, { size = 0.05, gain = 0.8 } = {}) {   // points: [{ p: Vector3, c: Color, s?: size factor }]
   const N = points.length, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), tw = new Float32Array(N * 3);
