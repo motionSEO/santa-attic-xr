@@ -3293,10 +3293,10 @@ export class Flow {
     });
     // the wrist gear (hand tracking)
     const gear = this.menuGear = new Panel({ w: 0.045, h: 0.045, px: 200, name: 'MenuGear', draw: (g, P) => {
-      g.beginPath(); g.arc(100, 100, 92, 0, Math.PI * 2); g.fillStyle = 'rgba(30,22,16,.82)'; g.fill(); g.lineWidth = 8; g.strokeStyle = '#ffd9a8'; g.stroke();
-      g.save(); g.translate(100, 100); g.fillStyle = '#ffd9a8';
+      g.beginPath(); g.arc(100, 100, 92, 0, Math.PI * 2); g.fillStyle = 'rgba(8,8,8,.88)'; g.fill(); g.lineWidth = 8; g.strokeStyle = '#f4f1ea'; g.stroke();   // v2: black and white, like the chalkboard UI
+      g.save(); g.translate(100, 100); g.fillStyle = '#f4f1ea';
       for (let i = 0; i < 8; i++) { g.rotate(Math.PI / 4); g.fillRect(-11, -62, 22, 26); }
-      g.beginPath(); g.arc(0, 0, 42, 0, Math.PI * 2); g.fill(); g.beginPath(); g.arc(0, 0, 18, 0, Math.PI * 2); g.fillStyle = 'rgba(30,22,16,1)'; g.fill(); g.restore();
+      g.beginPath(); g.arc(0, 0, 42, 0, Math.PI * 2); g.fill(); g.beginPath(); g.arc(0, 0, 18, 0, Math.PI * 2); g.fillStyle = '#080808'; g.fill(); g.restore();
       P.buttons.push({ id: 'menu', x: 0, y: 0, w: P.W, h: P.H });
     } });
     gear.mesh.visible = false; gear.mesh.renderOrder = 9999; gear.mesh.material.depthTest = false; this.scene.add(gear.mesh); this.panels.push(gear);
@@ -3319,28 +3319,50 @@ export class Flow {
     const jb = window.jukebox; if (jb?.out) jb.out.gain.value = 0.35 * v.bgm / 3;
     if (this.bgm && 'volume' in this.bgm) try { this.bgm.volume = 0.5 * v.bgm / 3; } catch (e) {}
   }
+  // v2: the menu, drawn like the first guide and Nicolas's bubble: the black chalkboard, white type, chalk-outlined buttons
   drawMenu(g, P) {
-    const v = this.menuView || 'main', W = P.W, H = P.H;
-    P.card('rgba(251,243,228,.97)');
-    const title = (t, sub) => { P.text(t, W / 2, 46, { size: 58, weight: 700, align: 'center' }); if (sub) P.text(sub, W / 2, 124, { size: 28, color: INK.sub, align: 'center' }); };
-    const bw = W - 200, bx = 100;
+    const v = this.menuView || 'main', W = P.W, H = P.H, white = '#f4f1ea', soft = 'rgba(244,241,234,.72)';
+    if (v === 'intro') return this.drawIntroGuide(g, P);
+    const bt = this._menuBoard ||= boardTexture(W, H / W);
+    g.drawImage(bt.image, 0, 0, W, H);
+    const title = (t, sub) => { P.text(t, W / 2, 70, { size: 62, weight: 700, color: white, align: 'center' }); if (sub) P.text(sub, W / 2, 152, { size: 32, color: soft, align: 'center' }); };
+    const bw = W - 280, bx = 140, bh = 112;
     if (v === 'main') {
       title('메뉴', '게임은 잠시 멈춰 있어요');
-      P.button('resume', bx, 200, bw, 120, '계속하기', { color: INK.green, size: 44 });
-      P.button('restart', bx, 345, bw, 120, '처음부터 다시 시작', { color: '#8a5a2b', size: 44 });
-      P.button('settings', bx, 490, bw, 120, '설정', { color: '#5b6b7a', size: 44 });
-      P.button('quit', bx, 635, bw, 120, '게임 종료', { color: INK.red, size: 44 });
+      this.chalkButton(P, 'resume', bx, 232, bw, bh, '계속하기');
+      this.chalkButton(P, 'restart', bx, 370, bw, bh, '처음부터 다시 시작');
+      this.chalkButton(P, 'settings', bx, 508, bw, bh, '설정');
+      this.chalkButton(P, 'quit', bx, 646, bw, bh, '게임 종료');
     } else if (v === 'settings') {
       title('설정', '소리 크기');
       const row = (y, label, key) => {
-        P.text(label, 100, y + 30, { size: 40, weight: 700 });
-        P.button(key + '-', 360, y, 110, 100, '−', { color: '#8a7360', size: 56 });
-        for (let i = 0; i < 5; i++) { P.round(495 + i * 62, y + 25, 48, 50, 10); g.fillStyle = i < this.vol[key] ? '#d98a3d' : '#e3d3bb'; g.fill(); }
-        P.button(key + '+', 815, y, 110, 100, '+', { color: '#8a7360', size: 56 });
+        P.text(label, 130, y + 28, { size: 42, weight: 700, color: white });
+        this.chalkButton(P, key + '-', 365, y, 100, 100, '−', 56);
+        for (let i = 0; i < 5; i++) {
+          P.round(492 + i * 62, y + 25, 46, 50, 10);
+          if (i < this.vol[key]) { g.fillStyle = white; g.fill(); } else { g.lineWidth = 4; g.strokeStyle = 'rgba(244,241,234,.35)'; g.stroke(); }
+        }
+        this.chalkButton(P, key + '+', 800, y, 100, 100, '+', 56);
       };
-      row(230, '배경음악', 'bgm'); row(380, '효과음', 'sfx');
-      P.button('back', bx, 640, bw, 120, '돌아가기', { color: INK.green, size: 44 });
-    } else if (v === 'intro') this.drawIntroGuide(g, P);
+      row(250, '배경음악', 'bgm'); row(400, '효과음', 'sfx');
+      this.chalkButton(P, 'back', bx, 646, bw, bh, '돌아가기');
+    }
+  }
+  // a button on the chalkboard: black, a hand-drawn white chalk outline (a few loose strokes), white type
+  chalkButton(P, id, x, y, w, h, label, size = 44) {
+    const g = P.g, r = Math.min(26, h / 2);
+    let seed = [...id].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    P.round(x, y, w, h, r); g.fillStyle = '#0b0b0b'; g.fill();
+    g.save(); g.lineJoin = g.lineCap = 'round';
+    for (let k = 0; k < 4; k++) {
+      const j = () => (rnd() - 0.5) * 4;
+      P.round(x + j(), y + j(), w + j(), h + j(), r);
+      g.lineWidth = 3 + rnd() * 3; g.strokeStyle = `rgba(244,241,234,${0.45 + rnd() * 0.4})`; g.stroke();
+    }
+    g.restore();
+    P.text(label, x + w / 2, y + h / 2 - size * 0.62, { size, weight: 700, color: '#f4f1ea', align: 'center' });
+    P.buttons.push({ id, x, y, w, h });
   }
   // v2: the first guide, drawn like the other UI assets (the chalkboard: black board, white chalk). It always teaches the
   // in-headset hand motions, the menu gesture first, whatever the device the page was opened on.
