@@ -2163,7 +2163,7 @@ export class Flow {
   }
   moldFilled() {
     this.s.step = 'press';
-    this.showPourPath(false); this.setGuide(null);
+    this.setGuide(null);
     this.forceRelease(this.mortar); this.setGrabEnabled(this.mortar, false); this.goHome(this.mortar);
     this.contents.visible = false;
     this.fill = new THREE.Mesh(new THREE.CircleGeometry(0.068, 28).rotateX(-Math.PI / 2), mat(this.s.recipe.powder, { roughness: 1 }));
@@ -2586,23 +2586,11 @@ export class Flow {
     const F = this.foldW.userData.flaps;
     if (this.foldI >= F.length) return this.toRibbon();
     const tab = this.foldTab = F[this.foldI].tab; tab.visible = true; F[this.foldI].u = 0;
-    this.showFoldGuide(F[this.foldI]);
     this.setHint('08 포장 · 접기', `노란 탭을 손으로 집은 채 선물 위까지 들어 올려 넘기면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 탭을 클릭한 채 끌기)`);
     this.setMarkers([tab]); if (this.foldI === 0) this.stageSay('wrapCover');
   }
   // v2: folding is done by hand. Hold the yellow tab and carry it along the fold (up the side, then over the top): the flap
   // follows the hand. Let go before the end and it springs back open; reach the end and it creases into place.
-  // a dotted arc of soft lights showing where to carry the tab (fades once the flap is folded)
-  showFoldGuide(f) {
-    if (!this.foldGuide) {
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(41 * 3), 3));
-      this.foldGuide = new THREE.Points(g, this.guideDotMat()); this.foldGuide.frustumCulled = false; this.foldGuide.renderOrder = 6; this.foldGuide.raycast = () => {}; this.scene.add(this.foldGuide);
-    }
-    const G = this.foldGuide; if (!f) { G.visible = false; return; }
-    const P = this.foldPath(f), pos = G.geometry.attributes.position;
-    for (let i = 0; i <= 40; i++) pos.setXYZ(i, P[i].x, P[i].y, P[i].z);
-    pos.needsUpdate = true; G.visible = true;
-  }
   setFoldU(f, u) {
     f.u = u;
     f.piv.rotation.z = Math.PI / 2 * Math.min(1, u * 2);
@@ -2647,7 +2635,7 @@ export class Flow {
     this.tween(0.35, k => this.setFoldU(f, u0 * (1 - ease.out(k))), () => this.setMarkers([f.tab]), f.piv);   // springs back open
   }
   foldDone(f) {
-    this.folding = true; f.tab.visible = false; const u0 = f.u; this.showFoldGuide(null);
+    this.folding = true; f.tab.visible = false; const u0 = f.u;
     this.tween(0.12, k => this.setFoldU(f, u0 + (1 - u0) * k), () => {
       Foley.rustle(wp(f.hinge)); this.sfx('wrap'); this.fx.emit(wp(f.hinge, V(0.02, 0, 0)), { color: '#fff3c4', count: 10, speed: 0.15, life: 0.6, kind: 'spark', size: 0.8 });
       this.folding = false; this.foldI++; this.nextFold();
@@ -2656,7 +2644,7 @@ export class Flow {
   // (kept for the Space key on PC: folds the current flap by itself)
   foldFlap() {
     if (this.s.step !== 'wrapFold' || this.folding || this.foldDrag) return;
-    const f = this.foldW.userData.flaps[this.foldI]; this.folding = true; f.tab.visible = false; this.setMarkers([]); this.showFoldGuide(null);
+    const f = this.foldW.userData.flaps[this.foldI]; this.folding = true; f.tab.visible = false; this.setMarkers([]);
     Foley.rustle(wp(f.piv)); this.sfx('wrap');
     this.tween(0.6, k => this.setFoldU(f, ease.inOut(k)), () => { this.folding = false; this.foldDone(f); });
   }
@@ -3514,43 +3502,11 @@ export class Flow {
     if (o.userData.onBoard) { o.userData.onBoard = false; if (this.board.userData.item === o) this.board.userData.item = null; }
     const d = this.drawers.find(x => x.item === o); if (d) this.unfloat(o);
     o.userData.inDrawer = null;                                              // taken out of its drawer
-    // v2: the full mortar in hand: show where it goes (ring + arrow on the mold, the pour-tilt hand guide, a dotted path)
+    // v2: the full mortar in hand: show where it goes (ring + arrow on the mold, the pour-tilt hand guide)
     if (o === this.mortar && this.s.step === 'pour') {
-      this.setMarkers([this.mold]); this.setGuide('pour'); this.showPourPath(true);
-      this.setHint('06 틀에 붓기', '반짝이는 길을 따라 절구를 틀 위로 가져가서, 손목을 돌려 기울이면 가루가 부어져요.');
+      this.setMarkers([this.mold]); this.setGuide('pour');
+      this.setHint('06 틀에 붓기', '절구를 틀 위로 가져가서, 손목을 돌려 기울이면 가루가 부어져요.');
     }
-  }
-  // v2: the guide dots in the style of the black-and-white chalk UI: small, sharp white dots with a thin black rim, close together
-  guideDotMat() {
-    const tex = this.dotTex ||= (() => {
-      const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
-      x.beginPath(); x.arc(32, 32, 29, 0, Math.PI * 2); x.fillStyle = '#111'; x.fill();
-      x.beginPath(); x.arc(32, 32, 21, 0, Math.PI * 2); x.fillStyle = '#fff'; x.fill();
-      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = true; t.anisotropy = 4; return t; })();
-    return new THREE.PointsMaterial({ color: 0xffffff, size: 0.0065, map: tex, transparent: true, alphaTest: 0.5, depthWrite: false, toneMapped: false });
-  }
-  // v2: a dotted arc from the mortar in hand to the mold while it is carried (pour step)
-  showPourPath(on) {
-    if (!on) { if (this.pourPath) this.pourPath.visible = false; return; }
-    if (!this.pourPath) {
-      const N = 40, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
-      this.pourPath = new THREE.Points(g, this.guideDotMat()); this.pourPath.frustumCulled = false; this.pourPath.renderOrder = 6; this.pourPath.raycast = () => {};
-      this.scene.add(this.pourPath);
-    }
-    this.pourPath.visible = true;
-  }
-  updatePourPath(t) {
-    const P = this.pourPath; if (!P?.visible) return;
-    if (this.s.step !== 'pour' || !this.held(this.mortar)) { P.visible = false; return; }
-    const a = wp(this.mortar, V(0, 0.08, 0)), b = this.zonePoint(this.zones.mold).add(V(0, 0.12, 0)), pos = P.geometry.attributes.position, N = pos.count;
-    const lift = Math.min(0.12, a.distanceTo(b) * 0.35);
-    for (let i = 0; i < N; i++) {
-      const k = ((i + (t * 4) % 1) / N);                                     // the dots creep toward the mold
-      const p = a.clone().lerp(b, k); p.y += Math.sin(Math.PI * k) * lift;
-      pos.setXYZ(i, p.x, p.y, p.z);
-    }
-    pos.needsUpdate = true;
-    P.material.opacity = 0.5 + 0.35 * Math.sin(t * 4);
   }
   // the sound of picking it up: glass + liquid, rustle, wood, fruit, stone, metal
   grabSound(o) {
@@ -3595,7 +3551,7 @@ export class Flow {
     if (o === this.recvBomb && st === 'observe') { if (this.releaseBasinBomb(o)) return; if (!this.basinBombs && this.over(o, this.zones.basin)) return this.basinBombDone(o); this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.recvBox && (st === 'basin' || st === 'toBasin')) { this.tweenTo(o, L.hold.clone(), new THREE.Quaternion(), 0.5, () => this.float(o, L.hold)); return; }
     if (o === this.lid && st === 'open') return this.openLid();
-    if (o === this.mortar && st === 'pour') { this.showPourPath(false); this.setGuide(null); this.setMarkers([this.mortar]); }
+    if (o === this.mortar && st === 'pour') { this.setGuide(null); this.setMarkers([this.mortar]); }
     return this.homeOrFloat(o);
   }
   homeOrFloat(o) {      // let go somewhere else: it drops onto the desk / shelf right below (only the floor sends it back)
@@ -3738,7 +3694,6 @@ export class Flow {
       m.obj.visible = true; m.obj.position.copy(wp(m.target)).add(m.rel); m.obj.update(dt, this.camera);
     }
     this.updateGuide(dt);
-    this.updatePourPath(t);
     this.updateFoldDrag(); this.foldGrabCheck();
     if (this.rb) {
       this.rb.update(dt); this.syncBookQuests();
