@@ -2099,7 +2099,7 @@ export class Flow {
     const item = this.board.userData.item;
     if (!item) return this.toast('도마 위에 재료를 먼저 올려주세요');
     const id = item.userData.ing, c = wp(this.board, V(0, 0.02, 0)); this.sfx('cut');
-    try { window.Audio3D?.shot('cut', c); } catch (e) {} if (ING[id].action === 'cutSqueeze') Foley.squish(c); else Foley.wood(c);
+    try { window.Audio3D?.shot('cut', c); } catch (e) {} if (ING[id].action === 'cutSqueeze') Foley.fruit(c); else Foley.wood(c);   // a short thud: the juicy squish + drips belong to the squeeze, not the cut
     this.fx.emit(c, { color: ING[id].color, count: 24, speed: 0.25, gravity: 0.8, life: 0.5, kind: 'drop', size: 0.7 });
     this.ungrab(item); item.removeFromParent(); this.board.userData.item = null;
     if (item === this.fruits[id]) this.later(1.2, () => this.spawnFruit(id));
