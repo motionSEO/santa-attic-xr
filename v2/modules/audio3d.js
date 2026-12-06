@@ -8,6 +8,9 @@ window.Audio3D = (() => {
   const decode = async key => buffers[key] || (buffers[key] = get().decodeAudioData(bytes((key === 'drawer' || key === 'fire' || key === 'cut') ? window.AUDIO_B64[key] : window.AUDIO_B64.bgm[+key.slice(3)])));
   const panner = (ref, rolloff) => { const p = get().createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = ref; p.rolloffFactor = rolloff; p.maxDistance = 60; return p; };
   const setPos = (p, v) => { if (p.positionX) { p.positionX.value = v.x; p.positionY.value = v.y; p.positionZ.value = v.z; } else p.setPosition(v.x, v.y, v.z); };
+  // sounds whose file is longer than the moment it marks: [offset, duration, fade-out] in seconds.
+  // 'cut' is a 12 s run of chopping; a cut is ONE chop, so only the first one plays (else it keeps chopping after the fruit is halved)
+  const CLIPS = { cut: [0.48, 0.3, 0.1] };
   const A = {
     get ctx() { return get(); }, resume, decode, panner, setPos,
     /** call every frame with the (XR) camera: moves the listener to the player's head */
@@ -24,8 +27,13 @@ window.Audio3D = (() => {
     },
     /** a one-shot sound at a point, a little random in pitch */
     async shot(key, pos, gain = 1, rate = 1) {
-      const buf = await decode(key), s = get().createBufferSource(), g = get().createGain(), p = panner(0.5, 1.6);
-      s.buffer = buf; s.playbackRate.value = rate * (0.95 + Math.random() * 0.1); g.gain.value = gain; setPos(p, pos); s.connect(g); g.connect(p); p.connect(get().destination); s.start();
+      const buf = await decode(key), c = get(), s = c.createBufferSource(), g = c.createGain(), p = panner(0.5, 1.6);
+      s.buffer = buf; s.playbackRate.value = rate * (0.95 + Math.random() * 0.1); g.gain.value = gain; setPos(p, pos); s.connect(g); g.connect(p); p.connect(c.destination);
+      const clip = CLIPS[key]; if (!clip) return s.start();
+      // only a slice of the file: start at its offset, fade out and stop after dur (seconds of the file)
+      const [off, dur, fade] = clip, t = c.currentTime, end = t + dur / s.playbackRate.value;
+      g.gain.setValueAtTime(gain, Math.max(t, end - fade)); g.gain.linearRampToValueAtTime(0.0001, end);
+      s.start(t, off); s.stop(end + 0.02);
     },
     drawer(pos, closing) { A.shot('drawer', pos, closing ? 0.7 : 1, closing ? 1.1 : 1); },
     /** record-player sound: band-limited, soft saturation, wow/flutter, hiss + crackle. Returns {input, output, wow(t)} */
