@@ -159,7 +159,7 @@ void main() {
     fl *= 0.8 + 0.2 * mix(1.0, streak, smoothstep(uBombR * 1.3, uBombR * 2.4, br));
   }
   vec2 fd = (Pxz - uFall.xz) / vec2(uFall.w * 1.6, uFall.w);
-  float fz = smoothstep(1.0, 0.1, length(fd));
+  float fz = uFall.y < -5.0 ? 0.0 : smoothstep(1.0, 0.1, length(fd));   // y -9 = 물줄기 없음 (없으면 원점에 흰 거품 원이 생김)
   // 테두리 거품 띠: 테두리 · 뒷벽까지 거리 (m), 띠 폭은 쌓인 양에 따라, 안쪽 경계는 불규칙
   float dRim = sdE;
   // 둥근 거품 덩어리 (메타볼): 테두리 가까이 놓인 동글동글한 덩어리들이 부드럽게 붙고 떨어짐
