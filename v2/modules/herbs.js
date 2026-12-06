@@ -213,12 +213,31 @@ window.herbsReady = Promise.all([
       // inside of the hand. Give it a plain skin material lit from both sides, and no shadows (VR has none anyway).
       const handSkin = new THREE.MeshStandardMaterial({ name: 'PlayerHandSkin', color: 0xe9c2a6, roughness: 0.78, metalness: 0,
         emissive: 0x3a2418, side: THREE.DoubleSide });
-      const fixHand = (obj) => obj.traverse(m => { if (!m.isMesh) return;
-        m.material = handSkin; m.castShadow = m.receiveShadow = false; m.frustumCulled = false; });
+      // three's XRHandModelFactory loads left.glb or right.glb ONCE per input slot (renderer.xr.getHand(i)), on the first
+      // 'connected'. But a slot is not tied to a hand: when tracking drops and the hands come back (or one hand shows up
+      // first, or controllers are put down), the browser can hand slot i to the OTHER hand. The slot then keeps the mesh
+      // of the first hand and drives it with the other hand's joints: a mirrored skeleton that tears the mesh apart (the
+      // "broken right hand"). So: when a slot reconnects as a different hand, drop its mesh and let the factory load the
+      // matching one; a stale load that lands late for the wrong side is thrown away.
+      const sideOf = (obj) => { let s = null; obj.traverse(m => { if (m.isSkinnedMesh) s = /^l_/.test(m.name) ? 'left' : /^r_/.test(m.name) ? 'right' : s; }); return s; };
+      const fixHand = (obj) => {
+        const model = obj.parent, want = model?.xrInputSource?.handedness, side = sideOf(obj);
+        const b0 = model?.motionController?.bones?.find(Boolean), mine = !b0 || obj.getObjectById(b0.id) === b0;   // the slot's current loader?
+        if (!mine || (want && side && side !== want)) { obj.removeFromParent(); return; }
+        if (model) for (const c of [...model.children]) if (c !== obj) c.removeFromParent();   // only one hand mesh per slot
+        obj.traverse(m => { if (!m.isMesh) return;
+          m.material = handSkin; m.castShadow = m.receiveShadow = false; m.frustumCulled = false; });
+      };
       const handFactory = new XRHandModelFactory(null, fixHand), ctrlFactory = new XRControllerModelFactory();
       for (let i = 0; i < 2; i++) {
         const hand = renderer.xr.getHand(i);
-        hand.add(handFactory.createHandModel(hand, 'mesh'));
+        let model = null;
+        hand.addEventListener('connected', (e) => {            // registered before the factory's own listener, so it runs first
+          const src = e.data; if (!model || !src?.hand || !model.motionController) return;
+          if (model.xrInputSource?.handedness !== src.handedness) { model.clear(); model.motionController = null; }
+        });
+        model = handFactory.createHandModel(hand, 'mesh');
+        hand.add(model);
         rig.add(hand);
         const grip = renderer.xr.getControllerGrip(i);
         grip.add(ctrlFactory.createControllerModel(grip));
