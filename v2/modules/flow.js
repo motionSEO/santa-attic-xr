@@ -3434,10 +3434,18 @@ export class Flow {
   }
   // while the first guide is up (drawn over the room), the player's own hands are drawn over the guide
   introHandsOnTop(on) {
+    // Your hands are drawn over the first guide board (which ignores depth so the table never hides it). This used to turn
+    // depthTest off on the hands' own materials: a double-sided skinned hand drawn without depth shows its inside and the
+    // far fingers through the near ones (the "broken" hand), and since both hands share ONE skin material, the second hand
+    // saved the already-switched-off value and put it back on restore, so the hands stayed broken for the rest of the game.
+    // Now each hand mesh gets its own on-top copy of its material while the guide is open: still depth-tested (so the
+    // hand hides its own back), just moved to the transparent pass after the board; the original is put back untouched.
+    const cache = this._onTopMats || (this._onTopMats = new WeakMap());
+    const onTopOf = (m) => { let c = cache.get(m); if (!c) { c = m.clone(); c.transparent = true; c.opacity = m.opacity ?? 1; c.depthTest = true; c.depthWrite = true; cache.set(m, c); } return c; };
     for (const s of this.garden?.hands || []) for (const root of [s.hand, s.grip]) root?.traverse(o => {
       if (!o.isMesh) return;
-      if (on && !o.userData.onTop) { o.userData.onTop = { ro: o.renderOrder, dt: [o.material].flat().map(m => m.depthTest) }; o.renderOrder = 10003; [o.material].flat().forEach(m => { m.depthTest = false; }); }
-      else if (!on && o.userData.onTop) { const k = o.userData.onTop; o.renderOrder = k.ro; [o.material].flat().forEach((m, i) => { m.depthTest = k.dt[i]; }); o.userData.onTop = null; }
+      if (on && !o.userData.onTop) { o.userData.onTop = { ro: o.renderOrder, mat: o.material }; o.renderOrder = 10003; o.material = Array.isArray(o.material) ? o.material.map(onTopOf) : onTopOf(o.material); }
+      else if (!on && o.userData.onTop) { const k = o.userData.onTop; o.renderOrder = k.ro; o.material = k.mat; o.userData.onTop = null; }
     });
   }
   // per frame: controller buttons, the wrist gear
