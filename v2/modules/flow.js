@@ -487,6 +487,7 @@ const PH = {
       const hinge = new THREE.Group(); hinge.position.x = Hh + i * 0.0014; piv.add(hinge);
       const top = mesh(new THREE.PlaneGeometry(T, B).rotateX(-Math.PI / 2).translate(T / 2, 0, 0), m); hinge.add(top);
       const tab = mesh(new THREE.BoxGeometry(0.018, 0.008, 0.05), mat(0xffd34d, { emissive: new THREE.Color(0x664400) }), 'FoldTab');
+      tab.material.visible = false;                                          // not drawn: an invisible grab target at the flap's end (ring marks it)
       tab.position.set(T - 0.006, 0.004, 0); tab.visible = false; hinge.add(tab);
       flaps.push({ piv, hinge, tab });
     });
@@ -2599,7 +2600,7 @@ export class Flow {
     const F = this.foldW.userData.flaps;
     if (this.foldI >= F.length) return this.toRibbon();
     const tab = this.foldTab = F[this.foldI].tab; tab.visible = true; F[this.foldI].u = 0;
-    this.setHint('08 포장 · 접기', `노란 탭을 손으로 집은 채 선물 위까지 들어 올려 넘기면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 탭을 클릭한 채 끌기)`);
+    this.setHint('08 포장 · 접기', `동그라미 표시된 포장지 끝을 손으로 집은 채 선물 위까지 들어 올려 넘기면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 포장지 끝을 클릭한 채 끌기)`);
     this.setMarkers([tab]); if (this.foldI === 0) this.stageSay('wrapCover');
   }
   // v2: folding is done by hand. Hold the yellow tab and carry it along the fold (up the side, then over the top): the flap
