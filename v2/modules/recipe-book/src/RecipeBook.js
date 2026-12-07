@@ -206,12 +206,12 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
      ===================================================================== */
   const PGW = 2240, PGH = 1600;
   const EMOTIONS = [
-    { name: 'Excitement & Joy', recipe: 'santa', label: '매지컬 산타', box: [75, 530, 1005, 800], off: [0, 0] },
-    { name: 'Refreshment & Vitality', recipe: 'tree', label: '크리스마스 트리', box: [95, 880, 1000, 1135], off: [0, 350] },
-    { name: 'Warmth & Support', recipe: 'ginger', label: '진저브레드 스파클', box: [90, 1195, 1005, 1450], off: [0, 665] },
-    { name: 'Coziness & Relaxation', recipe: 'snowman', label: '스노우맨 드리밍', box: [1215, 535, 2140, 800], off: [1140, 0] },
-    { name: 'Serenity & Comfort', recipe: 'silent', label: '사일런트 나이트', box: [1225, 880, 2145, 1130], off: [1140, 345] },
-    { name: 'Freshness & Renewal', recipe: 'drift', label: '스노우드리프트', box: [1215, 1195, 2145, 1450], off: [1140, 665] },
+    { name: 'Excitement & Joy', recipe: 'santa', label: 'Magical Santa', box: [75, 530, 1005, 800], off: [0, 0] },
+    { name: 'Refreshment & Vitality', recipe: 'tree', label: 'Christmas Tree', box: [95, 880, 1000, 1135], off: [0, 350] },
+    { name: 'Warmth & Support', recipe: 'ginger', label: 'Gingerbread Sparkle', box: [90, 1195, 1005, 1450], off: [0, 665] },
+    { name: 'Coziness & Relaxation', recipe: 'snowman', label: 'Snowman Dreaming', box: [1215, 535, 2140, 800], off: [1140, 0] },
+    { name: 'Serenity & Comfort', recipe: 'silent', label: 'Silent Night', box: [1225, 880, 2145, 1130], off: [1140, 345] },
+    { name: 'Freshness & Renewal', recipe: 'drift', label: 'Snow Drift', box: [1215, 1195, 2145, 1450], off: [1140, 665] },
   ];
   const MARK_X = 300, MARK_Y = 455;
   const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -263,12 +263,12 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
      Game hook: completeIngredient() / resetQuests().
      ===================================================================== */
   const RECIPES = {
-    santa: { label: '매지컬 산타', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Turmeric', y0: 900, x1: 1906, iy1: 1019, ix1: 1999 }, { name: 'Rose wood', y0: 1109, x1: 1970, iy1: 1229, ix1: 2020 }, { name: 'Lemon', y0: 1320, x1: 1795, iy1: 1441, ix1: 2086 }] },
-    tree: { label: '크리스마스 트리', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Bergamot', y0: 897, x1: 1932, iy1: 1021, ix1: 2086 }, { name: 'Fir Needles', y0: 1109, x1: 1997, iy1: 1229, ix1: 2020 }, { name: 'Mint', y0: 1320, x1: 1747, iy1: 1439, ix1: 1968 }] },
-    ginger: { label: '진저브레드 스파클', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Ginger', y0: 900, x1: 1809, iy1: 1019, ix1: 2020 }, { name: 'Cinnamon', y0: 1110, x1: 1920, iy1: 1229, ix1: 2020 }, { name: 'Benzoin', y0: 1317, x1: 1854, iy1: 1439, ix1: 1999 }] },
-    snowman: { label: '스노우맨 드리밍', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Lavender', y0: 900, x1: 1905, iy1: 1019, ix1: 1968 }, { name: 'Cedarwood', y0: 1110, x1: 1972, iy1: 1229, ix1: 2020 }, { name: 'Coconut Oil', y0: 1320, x1: 2022, iy1: 1439, ix1: 1999 }] },
-    silent: { label: '사일런트 나이트', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Rose', y0: 899, x1: 1728, iy1: 1019, ix1: 1968 }, { name: 'Vanilla', y0: 1110, x1: 1850, iy1: 1229, ix1: 2020 }, { name: 'Benzoin', y0: 1317, x1: 1854, iy1: 1439, ix1: 1999 }] },
-    drift: { label: '스노우드리프트', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Eucalyptus', y0: 898, x1: 1975, iy1: 1019, ix1: 2020 }, { name: 'Lemongrass', y0: 1109, x1: 2012, iy1: 1229, ix1: 1968 }, { name: 'Mint', y0: 1320, x1: 1747, iy1: 1439, ix1: 1968 }] },
+    santa: { label: 'Magical Santa', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Turmeric', y0: 900, x1: 1906, iy1: 1019, ix1: 1999 }, { name: 'Rose wood', y0: 1109, x1: 1970, iy1: 1229, ix1: 2020 }, { name: 'Lemon', y0: 1320, x1: 1795, iy1: 1441, ix1: 2086 }] },
+    tree: { label: 'Christmas Tree', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Bergamot', y0: 897, x1: 1932, iy1: 1021, ix1: 2086 }, { name: 'Fir Needles', y0: 1109, x1: 1997, iy1: 1229, ix1: 2020 }, { name: 'Mint', y0: 1320, x1: 1747, iy1: 1439, ix1: 1968 }] },
+    ginger: { label: 'Gingerbread Sparkle', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Ginger', y0: 900, x1: 1809, iy1: 1019, ix1: 2020 }, { name: 'Cinnamon', y0: 1110, x1: 1920, iy1: 1229, ix1: 2020 }, { name: 'Benzoin', y0: 1317, x1: 1854, iy1: 1439, ix1: 1999 }] },
+    snowman: { label: 'Snowman Dreaming', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Lavender', y0: 900, x1: 1905, iy1: 1019, ix1: 1968 }, { name: 'Cedarwood', y0: 1110, x1: 1972, iy1: 1229, ix1: 2020 }, { name: 'Coconut Oil', y0: 1320, x1: 2022, iy1: 1439, ix1: 1999 }] },
+    silent: { label: 'Silent Night', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Rose', y0: 899, x1: 1728, iy1: 1019, ix1: 1968 }, { name: 'Vanilla', y0: 1110, x1: 1850, iy1: 1229, ix1: 2020 }, { name: 'Benzoin', y0: 1317, x1: 1854, iy1: 1439, ix1: 1999 }] },
+    drift: { label: 'Snow Drift', rows: [{ name: 'Fairy Sugar', y0: 293, x1: 1997, iy1: 413, ix1: 1999 }, { name: 'Star Powder', y0: 488, x1: 2040, iy1: 609, ix1: 1999 }, { name: 'Eucalyptus', y0: 898, x1: 1975, iy1: 1019, ix1: 2020 }, { name: 'Lemongrass', y0: 1109, x1: 2012, iy1: 1229, ix1: 1968 }, { name: 'Mint', y0: 1320, x1: 1747, iy1: 1439, ix1: 1968 }] },
   };
   let curRecipe = 'santa', ING = RECIPES.santa.rows;
   const questDoneOf = {};
@@ -459,7 +459,7 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
       if (a.t >= MARK_DUR + 0.35) {
         const r = EMOTIONS[a.idx].recipe;
         if (r) { useRecipe(r); startFlip('recipe', 1); }
-        else { pageAnim = { type: 'notready', t: 0, idx: a.idx }; toast = `‘${EMOTIONS[a.idx].label}’ 레시피는 아직 준비 중이에요`; ui(); }
+        else { pageAnim = { type: 'notready', t: 0, idx: a.idx }; toast = `The ‘${EMOTIONS[a.idx].label}’ recipe isn’t ready yet`; ui(); }
       }
     } else if (a.type === 'notready') {
       if (a.t > 1.6) { const f = clamp01((a.t - 1.6) / 0.5); drawEmotion(a.idx, 1, 1 - f); drawPage(emoCanvas, emoCanvas); }
@@ -593,7 +593,7 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
   function snapshot() {
     const ing = ING[questDone];
     const msg = toast || (state === 'open'
-      ? ({ emotion: '나누고 싶은 감정을 하나 골라보세요', recipe: RECIPES[curRecipe].label + ' — ' + (ing ? '다음 재료: ' + ing.name : '모든 재료를 모았어요!') }[page] || '')
+      ? ({ emotion: 'Pick one feeling you’d like to share', recipe: RECIPES[curRecipe].label + ' — ' + (ing ? 'Next ingredient: ' + ing.name : 'All ingredients gathered!') }[page] || '')
       : ({ closed: '', opening: '' }[state] || ''));
     return { state, page, view: viewHint, recipe: page === 'recipe' ? curRecipe : null, recipeLabel: page === 'recipe' ? RECIPES[curRecipe].label : null,
       ingredient: page === 'recipe' && ing ? ing.name : null, questDone, questTotal: ING.length, message: msg };

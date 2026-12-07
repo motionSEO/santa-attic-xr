@@ -14,12 +14,12 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 export const BATHBOMBS = {
-  tree:    { label: '크리스마스 트리',   name: 'Christmas Tree',      height: 0.090 },
-  santa:   { label: '매지컬 산타',       name: 'Magical Santa',       height: 0.100 },
-  ginger:  { label: '진저브레드 스파클', name: 'Gingerbread Sparkle', height: 0.090 },
-  drift:   { label: '스노우드리프트',    name: 'Snow Drift',          height: 0.074 },
-  snowman: { label: '스노우맨 드리밍',   name: 'Snowman Dreaming',    height: 0.095 },
-  silent:  { label: '사일런트 나이트',   name: 'Silent Night',        height: 0.077 },
+  tree:    { label: 'Christmas Tree',   name: 'Christmas Tree',      height: 0.090 },
+  santa:   { label: 'Magical Santa',       name: 'Magical Santa',       height: 0.100 },
+  ginger:  { label: 'Gingerbread Sparkle', name: 'Gingerbread Sparkle', height: 0.090 },
+  drift:   { label: 'Snow Drift',    name: 'Snow Drift',          height: 0.074 },
+  snowman: { label: 'Snowman Dreaming',   name: 'Snowman Dreaming',    height: 0.095 },
+  silent:  { label: 'Silent Night',   name: 'Silent Night',        height: 0.077 },
 };
 export const BATHBOMB_IDS = Object.keys(BATHBOMBS);
 
