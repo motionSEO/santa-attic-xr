@@ -1,8 +1,10 @@
 // Kitchen props: a light oil bottle, a lemon that can be cut ONCE with a knife, and the knife. All can be picked up
 // (hands: close the fist on it, mouse: hold the left button); let go and they fall onto whatever is below.
 // Classic script (not an ES module) so double-clicking the html (file://) works. Needs herbs.js (input hub), kitchen.data.js.
+const KITCHEN_SRC = document.currentScript ? document.currentScript.src : location.href.replace(/[^/]*$/, 'modules/kitchen.js');
 window.kitchenReady = (async () => {
 const THREE = await import('three');
+const { makeOilBottle } = await import(new URL('oil-bottle.js', KITCHEN_SRC).href);   // the oil-bottle-pack bottle + name tag v2
 const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
 await window.herbsReady;
 
@@ -43,7 +45,7 @@ class Grab {
 }
 const boxOf = (sx, sy, sz) => new THREE.Box3(new THREE.Vector3(-sx / 2, -sy / 2, -sz / 2), new THREE.Vector3(sx / 2, sy / 2, sz / 2));
 
-// ---------------------------------------------------------------- bottles: liquid = slim glass bottle with a liquid level; powder = wide jar filled with matte grains
+// ---------------------------------------------------------------- bottles (BOTTLES is kept for anything that reads the names / colours)
 const BOTTLES = {   // word/word2 = label lines, sub = small line, fill = colour, kind = liquid | powder
   coconut:  { word: 'coconut', word2: 'oil',   sub: '코코넛 오일 · 액체', kind: 'liquid', fill: 0xffd488, emissive: 0x5a3a10 },
   benzoin:  { word: 'benzoin', word2: '',      sub: '벤조인 · 액체', kind: 'liquid', fill: 0xb8651e, emissive: 0x3a1c06 },
@@ -51,37 +53,9 @@ const BOTTLES = {   // word/word2 = label lines, sub = small line, fill = colour
   stardust: { word: 'star',    word2: 'dust',  sub: '별가루 · 가루', kind: 'powder', fill: 0xa9c4ff, emissive: 0x1e2a58, sparkle: '#fff6c0' },
   turmeric: { word: 'turmeric', word2: '',     sub: '강황 · 가루', kind: 'powder', fill: 0xe0a014, emissive: 0x3a2804, sparkle: null },
 };
-function grains(hex, sparkle) {                         // speckled matte texture for powders
-  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), col = new THREE.Color(hex);
-  x.fillStyle = '#' + col.getHexString(); x.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 900; i++) { const v = Math.random(); x.fillStyle = v < 0.5 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.14)'; x.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
-  if (sparkle) for (let i = 0; i < 70; i++) { x.fillStyle = sparkle; x.globalAlpha = 0.5 + Math.random() * 0.5; x.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
-}
-const OPEN_BOTTLES = true;
-function makeBottle(key = 'coconut') {
-  const P = BOTTLES[key], powder = P.kind === 'powder', S = powder ? 0.05 : 0.056, g = new THREE.Group(); g.name = 'Bottle_' + key;
-  const lathe = (pts, seg = 28) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r * S, y * S)), seg);
-  const GLASS = powder ? [[0.001, -0.8], [0.75, -0.8], [0.85, -0.74], [0.88, -0.6], [0.88, 0.3], [0.82, 0.42], [0.66, 0.5], [0.6, 0.58], [0.001, 0.58]].slice(0, 8)
-    : [[0.001, -1.25], [0.62, -1.25], [0.8, -1.22], [0.88, -1.12], [0.88, 0.5], [0.84, 0.68], [0.66, 0.82], [0.46, 0.93], [0.35, 1.02], [0.32, 1.18], [0.38, 1.24], [0.39, 1.33], [0.34, 1.38], [0.28, 1.36]];
-  const FILL = powder ? [[0.001, -0.74], [0.8, -0.74], [0.84, -0.6], [0.84, 0.1], [0.6, 0.18], [0.001, 0.22]] : [[0.001, -1.15], [0.6, -1.15], [0.8, -1.13], [0.84, -1.04], [0.84, 0.35], [0.001, 0.35]];
-  g.add(new THREE.Mesh(lathe(FILL, 24), powder ? new THREE.MeshLambertMaterial({ map: grains(P.fill, P.sparkle), emissive: P.emissive }) : new THREE.MeshLambertMaterial({ color: P.fill, emissive: P.emissive })));
-  g.add(new THREE.Mesh(lathe(GLASS), new THREE.MeshLambertMaterial({ color: 0xdfe8f2, transparent: true, opacity: powder ? 0.3 : 0.38, depthWrite: false, side: THREE.DoubleSide })));
-  const lw = powder ? 1.5 : 1.15, lh = powder ? 0.62 : 0.72, c = document.createElement('canvas'); c.width = 320; c.height = Math.round(320 * lh / lw); const x = c.getContext('2d'), CW = c.width, CH = c.height;
-  x.fillStyle = 'rgba(255,252,246,0.95)'; x.beginPath(); x.roundRect(4, 4, CW - 8, CH - 8, 16); x.fill(); x.fillStyle = '#1b2748'; x.textAlign = 'center';
-  const two = !!P.word2; x.font = '300 ' + (two ? 40 : 46) + 'px Georgia, serif'; x.fillText(P.word, CW / 2, two ? CH * 0.36 : CH * 0.46); if (two) x.fillText(P.word2, CW / 2, CH * 0.62);
-  x.font = '500 17px sans-serif'; x.fillStyle = '#6b6258'; x.fillText(P.sub, CW / 2, CH * 0.88);
-  const lt = new THREE.CanvasTexture(c); lt.colorSpace = THREE.SRGBColorSpace;
-  const label = new THREE.Mesh(new THREE.PlaneGeometry(lw * S, lh * S), new THREE.MeshBasicMaterial({ map: lt, transparent: true })); label.position.set(0, powder ? -0.1 * S : 0.25 * S, (powder ? 0.9 : 0.9) * S); g.add(label);
-  const k = document.createElement('canvas'); k.width = k.height = 64; const kx = k.getContext('2d'); kx.fillStyle = '#d6b27e'; kx.fillRect(0, 0, 64, 64);
-  for (let i = 0; i < 160; i++) { kx.fillStyle = 'rgba(120,80,40,' + Math.random() * 0.4 + ')'; kx.fillRect(Math.random() * 64, Math.random() * 64, 2, 2); }
-  const kt = new THREE.CanvasTexture(k); kt.colorSpace = THREE.SRGBColorSpace;
-  // v2 (temporary until the new bottle asset): the bottles stand open, so the cork / lid is not added
-  if (!OPEN_BOTTLES) g.add(new THREE.Mesh(lathe(powder ? [[0.001, 0.46], [0.5, 0.46], [0.55, 0.56], [0.7, 0.58], [0.74, 0.64], [0.74, 0.8], [0.7, 0.84], [0.001, 0.84]] : [[0.001, 1.0], [0.27, 1.0], [0.31, 1.14], [0.41, 1.16], [0.43, 1.22], [0.43, 1.36], [0.39, 1.4], [0.001, 1.4]], 20), new THREE.MeshLambertMaterial({ map: kt })));
-  const top = powder ? 0.84 : 1.4, bot = powder ? -0.8 : -1.25, wid = powder ? 0.88 : 0.88;
-  g.userData.base = -bot * S; g.userData.box = new THREE.Box3(new THREE.Vector3(-wid * S, bot * S, -wid * S), new THREE.Vector3(wid * S, top * S, wid * S)); g.userData.kind = P.kind;
-  return g;
-}
+// v2: every ingredient bottle is the oil-bottle-pack bottle (modules/oil-bottle.js): frosted squircle glass, coloured
+// contents that stay level, a cork that pops off when the bottle is picked up, and a paper name tag (Post) wrapped round it.
+function makeBottle(key = 'coconut') { return makeOilBottle(key, { S: 0.056 }); }
 
 // ---------------------------------------------------------------- knife
 function makeKnife() {
