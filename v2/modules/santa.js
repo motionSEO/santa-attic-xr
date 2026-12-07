@@ -42,7 +42,7 @@ function createSanta(THREE, opts = {}) {
   const st = {
     walking: false, talking: false, voiced: false, waving: false, pose: null, poseT: 0, prevPose: null,
     walkTask: null, turnTask: null, time: 0, lastStep: 0, speed: 0.6,
-    squeeze: 0, sq: 0, faceTo: null, lookUp: 0, yaw: 0, pitch: 0, nodT: -1,
+    squeeze: 0, sq: 0, faceTo: null, sideways: true, lookUp: 0, yaw: 0, pitch: 0, nodT: -1,
     wL: 0, wR: 0, lean: 0, eyes: [1, 1],
   };
   const EXPR = { neutral: [1, 1], happy: [1.06, 0.62], surprised: [1.2, 1.25], sad: [0.95, 0.8], closed: [1, 0.1] };
@@ -184,18 +184,19 @@ function createSanta(THREE, opts = {}) {
   const tgtL = V(), tgtR = V(), poleL = V(), poleR = V();
   function armTargets(t) {
     const p = st.pose, k = st.poseT;
+    // (hands held over the table stay above its 0.905 m top: the mittens hang ~0.17 m below the wrist)
     let wl = 0, wr = 0, lean = 0, twL = 0, twR = 0;
     if (p === 'offer') {                                                // both hands out, palms up, a small inviting bob
       const b = Math.sin(t * 2.2) * 0.012;
-      tgtL.set(0.2, 0.68 + b, 0.55); tgtR.set(-0.2, 0.68 + b, 0.55); wl = wr = 1; lean = 0.06; twL = -0.9; twR = 0.9;
+      tgtL.set(0.17, 1.07 + b, 0.5); tgtR.set(-0.17, 1.07 + b, 0.5); wl = wr = 1; lean = 0.06; twL = -0.9; twR = 0.9;
     } else if (p === 'take') {                                          // catches it, closes in and pulls it to his chest
       const e = smooth(k / 0.45);
-      tgtL.set(0.2 - 0.07 * e, 0.68 + 0.1 * e, 0.55 - 0.12 * e); tgtR.set(-0.2 + 0.07 * e, 0.68 + 0.1 * e, 0.55 - 0.12 * e);
+      tgtL.set(0.17 - 0.06 * e, 1.07, 0.5 - 0.12 * e); tgtR.set(-0.17 + 0.06 * e, 1.07, 0.5 - 0.12 * e);
       wl = wr = 1; lean = 0.06 * (1 - e); twL = -0.9 * (1 - e); twR = 0.9 * (1 - e);
     } else if (p === 'give') {                                          // leans in and holds the gift out toward you, a little push
       const e = smooth(k / 0.7), push = Math.sin(Math.min(1, k / 0.9) * Math.PI) * 0.05;
-      const z = 0.45 + 0.17 * e + push, y = 0.72 + 0.1 * e;
-      tgtL.set(0.14, y, z); tgtR.set(-0.14, y, z); wl = wr = 1; lean = 0.18 * e; twL = -0.6; twR = 0.6;
+      const z = 0.42 + 0.12 * e + push, y = 1.04 + 0.08 * e;
+      tgtL.set(0.14, y, z); tgtR.set(-0.14, y, z); wl = wr = 1; lean = 0.1 * e; twL = -0.6; twR = 0.6;
     } else if (p === 'pocket') {                                        // right hand behind him to the back pocket
       tgtR.set(-0.3, 0.55, -0.32); wr = 1; lean = -0.04;
     } else if (p === 'ponder') {                                        // right hand up to the head, scratching
@@ -231,7 +232,7 @@ function createSanta(THREE, opts = {}) {
           let sgn = 1;
           if (st.faceTo) { const dx = st.faceTo.x - root.position.x, dz = st.faceTo.z - root.position.z;
             sgn = Math.sin(goal + 1.35) * dx + Math.cos(goal + 1.35) * dz >= Math.sin(goal - 1.35) * dx + Math.cos(goal - 1.35) * dz ? 1 : -1; }
-          goal += sgn * st.sq * 1.35;
+          if (st.sideways) goal += sgn * st.sq * 1.35;
         }
         root.rotation.y += wrapAngle(goal - root.rotation.y) * Math.min(1, dt * 10);
       }
@@ -245,7 +246,7 @@ function createSanta(THREE, opts = {}) {
       if (tr.t >= 1) { st.turnTask = null; tr.resolve(); }
     }
     st.sq += (st.squeeze - st.sq) * Math.min(1, dt * 6);
-    body.scale.z = 1 - 0.12 * st.sq;
+    body.scale.z = 1 - (st.sideways ? 0.12 : 0.05) * st.sq;
     if (st.walking && t - st.lastStep > 0.5 / Math.min(2.2, st.speed / 0.32)) { st.lastStep = t; tone(90 + Math.random() * 20, 0.08, 'triangle', 0.2); }
     if (!rig) return;
 
@@ -273,6 +274,13 @@ function createSanta(THREE, opts = {}) {
     const at = armTargets(t), ka = Math.min(1, dt * 7);
     st.wL += (at.wl - st.wL) * ka; st.wR += (at.wr - st.wR) * ka; st.lean += (at.lean - st.lean) * ka;
     if (Math.abs(st.lean) > 0.002) { rotWorld(B.spine, _right, st.lean); B.spine.updateMatrixWorld(true); }
+
+    // ---- arms a little closer to his sides than the clips hold them (they stuck out 0.67 m), and tucked in at a doorway;
+    // the IK motions below take over from this where they are on
+    const tuck = 0.2 + 0.4 * st.sq;
+    _fwd.set(0, 0, 1).applyQuaternion(root.quaternion);
+    if (st.wL < 0.999) { rotWorld(B.armL, _fwd, -tuck * (1 - st.wL)); B.armL.updateMatrixWorld(true); }
+    if (st.wR < 0.999) { rotWorld(B.armR, _fwd, tuck * (1 - st.wR)); B.armR.updateMatrixWorld(true); }
 
     // ---- head: follows the player (or what he looks at), tilts up, nods
     let yaw = 0, pitch = 0;
@@ -318,7 +326,11 @@ function createSanta(THREE, opts = {}) {
     parts: { body, head: headRef },
     expressions: Object.keys(EXPR),
     anchors: { hands: handsAnchor, pocket: pocketAnchor },
-    setSqueeze(k, faceTo = null) { st.squeeze = k; st.faceTo = faceTo; },
+    // k 0..1 near a doorway: arms tucked in, belly in; sideways = also turn side-on (a doorway narrower than his belly)
+    setSqueeze(k, faceTo = null, sideways = true) { st.squeeze = k; st.faceTo = faceTo; st.sideways = sideways; },
+    // his footprint (metres, from the model in its clips: belly 0.49 m in front, mittens ~0.6 m to the sides with the
+    // arms relaxed): the room's walkable map keeps this far from everything
+    radius: 0.55, bodyHalfWidth: 0.47,
     walkTo, walkPath, turnTo, talk, wave, pose, lookUp, nod, setExpression, stop, update, dispose,
     get isWalking() { return st.walking; },
     get rig() { return rig; },
