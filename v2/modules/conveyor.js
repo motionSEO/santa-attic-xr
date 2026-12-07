@@ -20,12 +20,10 @@ export const LANE = {
 const DESK_PARTS = ['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026'];   // top, apron, four legs
 
 export function createConveyor({ scene, root, colliders = [], garden = null }) {
-  const planes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), -LANE.rightZ), new THREE.Plane(new THREE.Vector3(0, 0, -1), LANE.leftZ)];
-  const clipped = new Set();
-  const clip = (obj) => obj.traverse(o => {
-    if (!o.isMesh && !o.isPoints && !o.isLine) return;
-    for (const m of [].concat(o.material)) if (m && !clipped.has(m)) { clipped.add(m); m.clippingPlanes = planes; m.needsUpdate = true; }
-  });
+  // v2 perf: the tables no longer slide through the walls (they swap in place, see swap()), so nothing ever reaches the planes.
+  // Cutting them off anyway gave every material on a table a second shader variant (= a compile right when table 1 left) and
+  // cost a clip test per pixel. clip() is kept as a no-op so callers stay the same; step() (sliding) is unused in v2.
+  const clip = (obj) => {};
   const live = (obj) => obj.traverse(o => { o.matrixAutoUpdate = true; o.updateMatrix(); });   // index.html froze the static room
 
   // v2: no hatches in the walls any more (the tables swap in place with the magic effect)
@@ -101,5 +99,5 @@ export function createConveyor({ scene, root, colliders = [], garden = null }) {
       j.resolve();
     }
   }
-  return { LANE, planes, t1, deskCopy, adopt, clip, live, step, swap, update, get moving() { return !!job; } };
+  return { LANE, planes: null, t1, deskCopy, adopt, clip, live, step, swap, update, get moving() { return !!job; } };
 }

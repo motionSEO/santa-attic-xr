@@ -31,7 +31,7 @@ import { createBathBombs } from './bathbombs/BathBombs.js';
 // the paper roll rack from PaperRollRack_Share (web/src/wrapping-paper.js, used as it came): pull a roll, the paper comes off it
 import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
 import { createRollVanish } from './roll-vanish.js';
-import { tableVanish, patchTableVanish } from './table-vanish.js';
+import { tableVanish, patchTableVanish, tableVanishWarmPoints } from './table-vanish.js';
 // every effect drawn on the GPU (GLSL): particles, glitter, the basin water, the bath bomb melting, candle flicker
 import { GpuParticles, glitterPoints, waterMaterial, dissolveMaterial, dissolveUniforms, candleFlicker, tickShaderFX } from './shaderfx.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
@@ -617,7 +617,7 @@ export class Flow {
     this.setHint('', '');
     this.prewarmWhenReady();
     // the headset draws with other settings (no shadows, straight to the display): warm up again under the VR logo
-    const rewarm = () => { this.warmDone = null; setTimeout(() => this.prewarm(), 300); };
+    const rewarm = () => { this.warmDone = null; this.litWarmScene = true; setTimeout(() => this.prewarm(), 300); };
     this.renderer.xr.addEventListener('sessionstart', rewarm);
     this.renderer.xr.addEventListener('sessionend', rewarm);
   }
@@ -827,7 +827,13 @@ export class Flow {
     for (const m of [fx.waterMat, fx.bubbles.mat, fx.sparks.mat]) m.userData.warmShare = true;
     const pool = this.basinPool = { sim, fx, idle: 99, acc: 0, skip: 0, every: 6 };
     const audio = this.basinAudio = new BasinAudio(window.Audio3D?.ctx || null);
-    const light = new THREE.PointLight(0xffcc88, 0.02, 1.6, 1.5); light.position.set(center.x, center.y + 0.1, center.z + 0.2); v.add(light);
+    // v2 perf: the candle glow light still turns on with table 3, but every shader is compiled for it ahead of time (warmTick:
+    // a second pass with this light on). A light that appears changes the scene's light count, and three.js then needs a new
+    // shader for every lit material in the room: compiled in that one frame, that was the long freeze when the basin came in.
+    // It hangs in the scene (shown / placed in update()), so the warm-up can switch it on without showing table 3.
+    const light = new THREE.PointLight(0xffcc88, 0.02, 1.6, 1.5); light.name = 'BasinGlow'; light.visible = false;
+    light.userData.local = V(center.x, center.y + 0.1, center.z + 0.2); light.userData.frame = v;
+    this.scene.add(light); this.basinLight = light; this.litWarmScene = true;
     this.basinBombs = new BathBombs({ scene: v, pools: [pool], audio, floorY: -10, light, onHaptic: (a, ms) => this.basinHaptic(null, a, ms) });
     this.basinStir = { mouse: new Stirrer(pool, this.basinBombs, audio), bomb: new Stirrer(pool, null, audio) };
     try { sim.step(1 / 60); fx.update(1 / 60, this.renderer); } catch (e) { console.warn('basin warm', e); }   // its shaders compile now, not on first touch
@@ -1495,6 +1501,7 @@ export class Flow {
     if (this.santa || !window.createSanta) return;
     const S = this.santa = window.createSanta(THREE, { height: 1.62 });    // the rigged Santa (modules/santa/santa.glb), 1.62 m with the hat: fits under the 1.74 m door
     S.object.visible = false; this.scene.add(S.object);
+    S.ready?.then?.(() => this.warm([S.object]));                            // v2 perf: his shaders compile in the background once the model is in
     const floorY = (x, z) => {                                               // floor height under a point (room + snow outside)
       const r = new THREE.Raycaster(V(x, 1.5, z), V(0, -1, 0), 0, 2.5);
       const h = r.intersectObject(this.root || this.scene, true).find(h => h.object.visible && !h.object.isPoints);
@@ -2250,6 +2257,7 @@ export class Flow {
     this.setHint('배쓰밤 완성!', '이제 선물을 포장하러 가볼까요?');
     this.setMarkers([]);
     this.warmStage();                                    // anything new on the desk since the title screen: ready before the belt runs
+    this.prepareLeaving([this.conv.t1, ...this.t1Objects(true)]);
     this.later(1.8, () => this.toWrap());
   }
 
@@ -2280,6 +2288,7 @@ export class Flow {
     this.setHint('배쓰밤 완성!', '이제 선물을 포장하러 가볼까요?');
     this.setMarkers([]);
     this.warmStage();                                    // anything new on the desk since the title screen: ready before the belt runs
+    this.prepareLeaving([this.conv.t1, ...this.t1Objects(true)]);
     this.later(1.8, () => this.toWrap());
   }
   sprinkleOn(n) {
@@ -2303,35 +2312,35 @@ export class Flow {
   // finds everything ready.
   warm(objs) {
     const kit = this.warmKit ||= Object.assign(new THREE.Group(), { name: 'WarmUp' });
-    const done = this.warmDone ||= [new WeakSet(), new WeakSet()];
-    const planes = this.conv?.planes;
+    // v2 perf: a material is warmed again when it changed since (material.version: a new onBeforeCompile pass such as the
+    // tables' dissolve, its own clipping planes, ...), so a patch applied after the title screen is compiled ahead too
+    const done = this.warmDone ||= new WeakMap();
+    const sig = m => m.version + '|' + (m.clippingPlanes?.length || 0);
     for (const r of objs) r?.traverse?.(o => {
       if (!(o.isMesh || o.isPoints || o.isLine) || !o.geometry) return;
       const src = [].concat(o.material);
       if (src.some(m => m?.isShaderMaterial)) {            // (cloning those would re-upload their textures)
-        // our own GLSL materials (shaderfx.js) are drawn once as they are, sharing the material: one program, nothing to copy
-        if (src.every(m => m?.userData.warmShare) && !done[0].has(src[0])) {
-          src.forEach(m => done[0].add(m));
+        // GLSL materials (shaderfx.js, the bottles' glitter, the dissolve glitter, ...) are drawn once as they are, sharing the
+        // material: one program, nothing to copy (v2 perf: all of them now, not only the ones marked warmShare)
+        if (src.every(m => m) && src.some(m => done.get(m) !== sig(m))) {
+          src.forEach(m => done.set(m, sig(m)));
           const p = new (o.isPoints ? THREE.Points : THREE.Mesh)(o.geometry, o.material); p.frustumCulled = false; kit.add(p);
         }
         return;
       }
-      for (const [vi, clip] of [[0, null], [1, planes]]) {
-        if (vi && !clip) continue;
-        const todo = src.filter(m => m && !done[vi].has(m) && !(vi === 0 && m.clippingPlanes?.length));
-        if (!todo.length) continue;
-        todo.forEach(m => done[vi].add(m));
-        const mats = src.map(m => { if (!m) return m; const n = m.clone(); n.onBeforeCompile = m.onBeforeCompile; n.customProgramCacheKey = m.customProgramCacheKey; n.clippingPlanes = clip; return n; });
-        const mm = Array.isArray(o.material) ? mats : mats[0];
-        let p;
-        if (o.isSkinnedMesh) { p = new THREE.SkinnedMesh(o.geometry, mm); p.bindMode = o.bindMode; p.bind(o.skeleton, o.bindMatrix); }
-        else if (o.isInstancedMesh) { p = new THREE.InstancedMesh(o.geometry, mm, o.count); p.instanceMatrix = o.instanceMatrix; p.instanceColor = o.instanceColor; }
-        else if (o.isPoints) p = new THREE.Points(o.geometry, mm);
-        else if (o.isLine) p = new (o.isLineSegments ? THREE.LineSegments : o.isLineLoop ? THREE.LineLoop : THREE.Line)(o.geometry, mm);
-        else p = new THREE.Mesh(o.geometry, mm);
-        p.frustumCulled = false; p.castShadow = o.castShadow; p.receiveShadow = o.receiveShadow;
-        kit.add(p);
-      }
+      if (!src.some(m => m && done.get(m) !== sig(m))) return;
+      src.forEach(m => m && done.set(m, sig(m)));
+      const mats = src.map(m => { if (!m) return m; const n = m.clone(); n.onBeforeCompile = m.onBeforeCompile; n.customProgramCacheKey = m.customProgramCacheKey; n.clippingPlanes = m.clippingPlanes; return n; });
+      const mm = Array.isArray(o.material) ? mats : mats[0];
+      let p;
+      if (o.isSkinnedMesh) { p = new THREE.SkinnedMesh(o.geometry, mm); p.bindMode = o.bindMode; p.bind(o.skeleton, o.bindMatrix); }
+      else if (o.isInstancedMesh) { p = new THREE.InstancedMesh(o.geometry, mm, o.count); p.instanceMatrix = o.instanceMatrix; p.instanceColor = o.instanceColor; }
+      else if (o.isPoints) p = new THREE.Points(o.geometry, mm);
+      else if (o.isLine) p = new (o.isLineSegments ? THREE.LineSegments : o.isLineLoop ? THREE.LineLoop : THREE.Line)(o.geometry, mm);
+      else p = new THREE.Mesh(o.geometry, mm);
+      p.frustumCulled = false; p.castShadow = o.castShadow; p.receiveShadow = o.receiveShadow;
+      p.userData.warmClone = true;
+      kit.add(p);
     });
     this.warmPending ||= kit.children.length > 0;
   }
@@ -2339,21 +2348,74 @@ export class Flow {
   // browser's parallel shader compile, so frames keep coming), then the stand-ins are drawn a few at a time under the floor,
   // one small batch per frame, so the texture uploads are spread out instead of all landing in one long frame.
   warmTick() {
+    this.linkTick();
+    if (this.litUndo) { this.litUndo(); this.litUndo = null; }
     const kit = this.warmKit; if (!kit) return;
-    if (this.warmShown) { for (const o of this.warmShown) o.removeFromParent(); this.warmShown = null; }
+    if (this.warmShown) {
+      // v2 perf: each batch is drawn a second frame with the basin's candle light on (at zero brightness: nothing changes on
+      // screen), so the programs for when that light is on are compiled and linked now too (see setupBasin)
+      if (!this.warmShownLit && this.basinLight && !this.basinLight.visible) { this.warmShownLit = true; this.litUndo = this.lightFrame(false); return; }
+      for (const o of this.warmShown) o.removeFromParent(); this.warmShown = null;
+    }
     if (this.warmPending && !this.warmCompiling) {
       this.warmPending = false;
       const list = [...kit.children]; kit.clear();
       const tmp = new THREE.Group(); tmp.add(...list);
       this.warmCompiling = true;
       const done = () => { tmp.clear(); (this.warmQ ||= []).push(...list); this.warmCompiling = false; };
-      try { (this.renderer.compileAsync ? this.renderer.compileAsync(tmp, this.camera, this.scene) : Promise.resolve()).then(done, done); } catch (e) { done(); }
+      try { (this.renderer.compileAsync ? this.litCompile(tmp) : Promise.resolve()).then(done, done); } catch (e) { done(); }
+    } else if (this.litWarmScene && !this.warmCompiling && this.basinLight) {
+      // v2 perf: the whole room once more with the basin's light on, compiled in the background, then drawn once (one frame,
+      // everything, light at zero) so it is linked too; again when the headset starts (its programs differ from the page's)
+      this.litWarmScene = false; this.warmCompiling = true;
+      const done = () => { this.warmCompiling = false; this.litSceneFrame = true; };
+      try { this.litCompile(this.scene).then(done, done); } catch (e) { done(); }
     }
     if (this.warmQ?.length) {
       const g = this.warmHolder ||= Object.assign(new THREE.Group(), { name: 'WarmUp' });
       if (!g.parent) { g.position.set((LANE.x0 + LANE.x1) / 2, -3, LANE.stopZ); g.scale.setScalar(0.001); this.scene.add(g); }
-      const batch = this.warmQ.splice(0, 6); g.add(...batch); this.warmShown = batch;
+      const batch = this.warmQ.splice(0, 6); g.add(...batch); this.warmShown = batch; this.warmShownLit = false;
+    } else if (this.litSceneFrame && !this.warmCompiling && !this.warmShown) {
+      this.litSceneFrame = false; this.litUndo = this.lightFrame(true);
     } else if (this.warmHolder?.parent && !this.warmShown) this.warmHolder.removeFromParent();
+  }
+  // the basin's light on at zero brightness for one frame (all: and nothing culled, so every material in the scene draws)
+  lightFrame(all) {
+    const bl = this.basinLight; if (!bl || bl.visible) return null;
+    const i0 = bl.intensity, unculled = [];
+    bl.intensity = 0; bl.visible = true;
+    if (all) this.scene.traverseVisible(o => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.frustumCulled) { o.frustumCulled = false; unculled.push(o); } });
+    return () => { bl.visible = !!this.table3?.visible; bl.intensity = i0; for (const o of unculled) o.frustumCulled = true; };
+  }
+  // compile objs for the scene's lights as they are now, and (v2 perf) also with the basin's candle light on: three.js picks
+  // the matching program when that light turns on, instead of compiling every material again in that frame
+  litCompile(objs) {
+    const R = this.renderer, bl = this.basinLight, jobs = [], prev = R.getRenderTarget();
+    // compile() builds each program for the render target set right now. On the page the room is drawn through the bloom
+    // composer (into a render target: no tone mapping, linear colour); in the headset straight to its layer (like the canvas).
+    // So on the page a small stand-in target is set for the compile, or the programs would not be the ones drawn later.
+    R.setRenderTarget(R.xr.isPresenting ? null : (this.compileRT ||= new THREE.WebGLRenderTarget(1, 1)));
+    try {
+      jobs.push(R.compileAsync(objs, this.camera, this.scene));
+      if (bl && !bl.visible) {
+        bl.visible = true;                                 // (compile() reads the lights now; compileAsync only waits afterwards)
+        try { jobs.push(R.compileAsync(objs, this.camera, this.scene)); } finally { bl.visible = false; }
+      }
+    } finally { R.setRenderTarget(prev); }
+    return Promise.all(jobs);
+  }
+  // v2 perf: without KHR_parallel_shader_compile, compileAsync() cannot wait for the driver, and a compiled program is only
+  // linked when it first draws (the stall the warm-up is meant to avoid, e.g. all the programs for the basin's light). So a
+  // program made ahead is linked here, one per frame, while nothing depends on it yet. (With the extension: nothing to do.)
+  linkTick() {
+    const R = this.renderer;
+    if (this.parallelCompile ??= R.extensions.has('KHR_parallel_shader_compile')) return;
+    const gl = R.getContext(), seen = this.linked ||= new WeakSet();
+    for (const p of R.info.programs) {
+      if (seen.has(p)) continue;
+      seen.add(p); gl.getProgramParameter(p.program, gl.LINK_STATUS);
+      break;
+    }
   }
   // the things that only appear later, built now (kept for when their step comes)
   warmExtras() {
@@ -2365,6 +2427,7 @@ export class Flow {
     g.add(PH.envelope());
     for (const shape of new Set(Object.values(RECIPES).map(r => r.shape))) g.add(PH.bathbomb(shape, '#ffffff'));
     g.add(new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.03), mat('#bfe6ff', { metalness: 0.3, roughness: 0.4 })));
+    g.add(tableVanishWarmPoints());                     // v2 perf: the tables' dissolve glitter
     return g;
   }
   // everything of the coming steps; once on the title screen, again (for the headset's settings) when VR starts / ends
@@ -2373,8 +2436,9 @@ export class Flow {
       const hl = this.ensureHandLetter();
       this.warmX ||= this.warmExtras();
       // the tables' dissolve pass (table-vanish.js) goes in now, so its programs are compiled with the warm-up
-      for (const r of [this.table2, this.table3, this.group, ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n))]) patchTableVanish(r, this.scene);
-      this.warm([this.table2, this.table3, this.group, this.book, hl?.anchor, this.warmX,
+      patchTableVanish([this.table2, this.table3, this.group, this.book, ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n))], this.scene);
+      try { this.setupSanta(); } catch (e) { console.warn('santa', e); }      // v2 perf: the rigged Santa is built and warmed here, not when the door opens
+      this.warm([this.table2, this.table3, this.group, this.book, hl?.anchor, this.warmX, this.santa?.object,
         ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n)),
         ...(this.garden?.items || []).map(it => it.mesh || it.obj)]);
     } catch (e) { console.warn('prewarm', e); }
@@ -2396,15 +2460,27 @@ export class Flow {
 
   // ================================================================ conveyor: one table out to the left, the next one in from the right
   // modules/conveyor.js. Table 1 is the room's desk: when the bath bomb is done, the desk and everything still standing on it ride out.
-  t1Objects() {
+  t1Objects(peek = false) {
     const keep = new Set([this.bomb, this.hint?.mesh]);
     const onT1 = (o) => { const p = wp(o); return p.x > LANE.x0 - 0.12 && p.x < LANE.x1 + 0.06 && p.z > -0.95 && p.z < 0.9 && p.y > 0.6 && p.y < 1.6; };
     const flowObjs = this.group.children.filter(o => !keep.has(o) && o.visible !== false && onT1(o));
     // the herb tray and the mug stay on the side desk (beside the lane): not in this list
     const room = ['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n));
     const loose = (this.garden?.items || []).map(it => it.mesh || it.obj).filter(o => o && o.parent && onT1(o));   // picked herbs left lying on the desk
-    this.unfollow(this.book);
+    if (!peek) this.unfollow(this.book);
     return [...room, this.book, ...flowObjs, ...loose];
+  }
+  // v2 perf: what will leave with the next table gets its dissolve pass now and is warmed up (compiled in the background),
+  // a few seconds before the swap, instead of compiling in the frame the table starts to vanish
+  prepareLeaving(objs) {
+    try {
+      objs = objs.filter(Boolean);
+      patchTableVanish(objs, this.scene);
+      this.warm(objs);
+    } catch (e) { console.warn('prepareLeaving', e); }
+  }
+  table2Leaving(box = this.recvBox) {
+    return this.group.children.filter(o => o !== box && o !== this.hint?.mesh && (() => { const p = wp(o); return p.x > LANE.x0 - 0.1 && p.x < LANE.x1 + 0.05 && p.y > 0.8 && p.y < 1.3 && Math.abs(p.z - LANE.stopZ) < 0.9; })());
   }
   beltSound(dur) {
     try {
@@ -2830,14 +2906,48 @@ export class Flow {
   // shelf would look stuck in it), and the board does not cover his face or his held-out hands. The first free spot wins;
   // the current one is kept while it stays free (checked a few times a second), so the board does not jump around.
   uiObstacles() {
-    const dyn = [this.santa?.object, this.table2, this.table3, this.rack?.root, this.group, this.basin].filter(Boolean);
+    const dyn = [this.santaRayProxy(), this.table2, this.table3, this.rack?.root, this.group, this.basin].filter(Boolean);
     return [...(this.colliders || []), ...dyn];
+  }
+  // v2 perf: a ray against a skinned mesh poses every vertex of every triangle it tests, again for each ray. The board check
+  // casts ~30 rays, so Nicolas's posed vertices are worked out once per frame into plain stand-in meshes (same triangles,
+  // same material, never drawn) and the rays test those. A hit reports the real mesh, so everything else stays the same.
+  santaRayProxy(pose = false) {
+    const S = this.santa; if (!S?.object) return null;
+    const frame = this.renderer.info.render.frame;
+    let P = this.santaRay;
+    if (!P) {
+      P = this.santaRay = { group: new THREE.Group(), list: [], frame: -1 };
+      S.object.traverse(o => {
+        if (!o.isSkinnedMesh) return;
+        const g = new THREE.BufferGeometry(); if (o.geometry.index) g.setIndex(o.geometry.index);
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.geometry.attributes.position.count * 3), 3));
+        g.groups = o.geometry.groups;
+        const m = new THREE.Mesh(g, o.material); m.matrixAutoUpdate = false; m.userData.real = o;
+        P.list.push(m); P.group.add(m);
+      });
+    }
+    if (pose && P.frame !== frame) {
+      P.frame = frame;
+      const v = V();
+      for (const m of P.list) {
+        const o = m.userData.real, pos = m.geometry.attributes.position, n = pos.count;
+        m.visible = o.visible && (() => { for (let q = o.parent; q; q = q.parent) if (!q.visible) return false; return true; })();
+        if (!m.visible) continue;
+        o.updateWorldMatrix(true, false); m.matrixWorld.copy(o.matrixWorld);
+        for (let i = 0; i < n; i++) { o.getVertexPosition(i, v); pos.setXYZ(i, v.x, v.y, v.z); }
+        pos.needsUpdate = true; m.geometry.computeBoundingSphere(); m.geometry.boundingBox = null;
+      }
+    }
+    return P.group;
   }
   uiRayHit(from, to, objs) {
     const r = this.uiRay ||= new THREE.Raycaster(), d = V().subVectors(to, from), len = d.length(); if (len < 1e-4) return null;
     r.set(from, d.divideScalar(len)); r.near = 0; r.far = len; r.firstHitOnly = true;
+    if (this.santaRay && objs.includes(this.santaRay.group)) this.santaRayProxy(true);   // pose the stand-ins (once a frame)
     const isUI = (o) => { for (let q = o; q; q = q.parent) { if (!q.visible || q.userData?.panel || q === this.guide || q === this.hint?.mesh) return true; } return false; };
     for (const h of r.intersectObjects(objs, true)) {
+      if (h.object.userData.real) h.object = h.object.userData.real;          // (Nicolas's ray stand-ins)
       const o = h.object; if (!o.isMesh) continue;
       if ([].concat(o.material).every(m => m && (m.depthTest === false || m.transparent && m.opacity < 0.2))) continue;
       if (this.markers.some(m => { for (let q = o; q; q = q.parent) if (q === m.obj) return true; return false; })) continue;
@@ -3025,7 +3135,7 @@ export class Flow {
       const p0 = wp(this.recvBox);
       this.tween(0.9, k => { const e = ease.inOut(k); this.recvBox.position.copy(this.group.worldToLocal(p0.clone().lerp(wp(S.anchors.hands, V(0, -0.03, 0)), e))); this.recvBox.scale.setScalar(0.3 + 0.7 * e); },
         () => {
-          this.s.step = 'receive'; this.sfx('arrive'); this.warmStage();
+          this.s.step = 'receive'; this.sfx('arrive'); this.warmStage(); this.prepareLeaving([this.table2, ...this.table2Leaving()]);
           this.setHint('다른 산타의 선물이 도착했어요!', '니콜라스가 내민 선물 상자를 손으로 만지거나 잡아서 받아주세요. (PC: 클릭)');
           this.setMarkers([this.recvBox]);
         });
@@ -3041,7 +3151,7 @@ export class Flow {
     this.santa?.pose(null); this.santa?.nod?.();
     // v2: Nicolas stays where he handed it over (he used to walk back across the desk here)
     this.setHint('수반 테이블', '포장 테이블이 넘어가고, 수반이 있는 테이블이 들어와요.');
-    const rest = this.group.children.filter(o => o !== box && o !== this.hint?.mesh && (() => { const p = wp(o); return p.x > LANE.x0 - 0.1 && p.x < LANE.x1 + 0.05 && p.y > 0.8 && p.y < 1.3 && Math.abs(p.z - LANE.stopZ) < 0.9; })());
+    const rest = this.table2Leaving(box);
     this.later(1.2, () => {
       this.conv.adopt(this.table2, rest);
       this.runBelt(this.table2, this.table3).then(() => {
@@ -3708,6 +3818,9 @@ export class Flow {
     for (const x of [...this.timers]) { x.t -= dt; if (x.t <= 0) { this.timers.splice(this.timers.indexOf(x), 1); x.fn(); } }
     for (const x of [...this.tweens]) { x.t += dt; const k = Math.min(1, x.t / x.dur); x.upd(k); if (k >= 1) { this.tweens.splice(this.tweens.indexOf(x), 1); x.done?.(); } }
     this.conv?.update(dt);
+    const bl = this.basinLight;                            // the basin's candle glow is on while table 3 is there
+    if (bl && bl.visible !== !!this.table3?.visible) bl.visible = !!this.table3?.visible;
+    if (bl?.visible) bl.position.copy(bl.userData.local).applyMatrix4(bl.userData.frame.matrixWorld);
     this.warmTick();
     for (const d of this.drawers) {
       if (d.ds && d.ds.t > 0.12 && !(d.item && d.item.parent)) this.spawnDrawerItem(d);   // an open drawer holds its ingredient
