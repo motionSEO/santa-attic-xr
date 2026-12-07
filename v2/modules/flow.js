@@ -1484,7 +1484,7 @@ export class Flow {
   // Santa is modules/santa.js (window.createSanta). The door is the room's 'DoorLeaf' node (index.html passes it as ctx.door).
   setupSanta() {
     if (this.santa || !window.createSanta) return;
-    const S = this.santa = window.createSanta(THREE, { scale: 1.1 });       // ~1.62 m with the hat: fits under the 1.74 m door
+    const S = this.santa = window.createSanta(THREE, { height: 1.62 });    // the rigged Santa (modules/santa/santa.glb), 1.62 m with the hat: fits under the 1.74 m door
     S.object.visible = false; this.scene.add(S.object);
     const floorY = (x, z) => {                                               // floor height under a point (room + snow outside)
       const r = new THREE.Raycaster(V(x, 1.5, z), V(0, -1, 0), 0, 2.5);
@@ -2974,15 +2974,16 @@ export class Flow {
   giveToSanta(o) {
     this.forceRelease(o); this.ungrab(o); this.unfloat(o); this.sfx('click');
     const S = this.santa, hands = wp(S.anchors.hands);
-    this.tweenTo(o, hands, null, 0.35, () => {
-      // into the back pocket
+    S.pose('take'); S.nod?.();                                               // he catches it and pulls it to his chest ...
+    this.tweenTo(o, hands, null, 0.35, () => this.tween(0.4, () => o.position.copy(this.group.worldToLocal(wp(S.anchors.hands))), () => {
+      // ... then into the back pocket
       S.pose('pocket');
       this.later(0.45, () => {
         const s0 = o.scale.clone(), p0 = wp(o);
         this.tween(0.6, k => { o.position.copy(this.group.worldToLocal(p0.clone().lerp(wp(S.anchors.pocket), ease.inOut(k)))); o.scale.copy(s0).multiplyScalar(1 - 0.85 * k); },
           () => { o.visible = false; if (this.given < 2 || this.s.step === 'give') S.pose('offer'); });
       });
-    });
+    }));
     this.given++;
     if (this.given === 1) this.toast('하나 더! 남은 것도 니콜라스에게 건네주세요.');
     if (this.given >= 2) { this.s.step = 'given'; this.setMarkers([]); this.later(1.1, () => this.receive()); }
@@ -3002,9 +3003,9 @@ export class Flow {
     this.later(0.9, () => {
       this.recvBox = this.make('giftBox', () => PH.giftBox(this.wrapTexFor(0.11, this.otherWrapKey()), '#bfe6ff'));
       this.recvBox.position.copy(this.group.worldToLocal(wp(S.anchors.pocket))); this.recvBox.scale.setScalar(0.3); this.group.add(this.recvBox);
-      S.pose('offer');
+      S.pose('give');                                                        // leans in and holds it out to you
       const p0 = wp(this.recvBox);
-      this.tween(0.8, k => { const e = ease.inOut(k); this.recvBox.position.copy(this.group.worldToLocal(p0.clone().lerp(wp(S.anchors.hands, V(0, -0.03, 0)), e))); this.recvBox.scale.setScalar(0.3 + 0.7 * e); },
+      this.tween(0.9, k => { const e = ease.inOut(k); this.recvBox.position.copy(this.group.worldToLocal(p0.clone().lerp(wp(S.anchors.hands, V(0, -0.03, 0)), e))); this.recvBox.scale.setScalar(0.3 + 0.7 * e); },
         () => {
           this.s.step = 'receive'; this.sfx('arrive'); this.warmStage();
           this.setHint('다른 산타의 선물이 도착했어요!', '니콜라스가 내민 선물 상자를 손으로 만지거나 잡아서 받아주세요. (PC: 클릭)');
@@ -3019,7 +3020,7 @@ export class Flow {
     const box = this.recvBox; this.stopTween(box);
     this.setMarkers([]);
     this.tweenTo(box, L.hold.clone(), new THREE.Quaternion(), 0.8, () => this.float(box, L.hold));
-    this.santa?.pose(null);
+    this.santa?.pose(null); this.santa?.nod?.();
     // v2: Nicolas stays where he handed it over (he used to walk back across the desk here)
     this.setHint('수반 테이블', '포장 테이블이 넘어가고, 수반이 있는 테이블이 들어와요.');
     const rest = this.group.children.filter(o => o !== box && o !== this.hint?.mesh && (() => { const p = wp(o); return p.x > LANE.x0 - 0.1 && p.x < LANE.x1 + 0.05 && p.y > 0.8 && p.y < 1.3 && Math.abs(p.z - LANE.stopZ) < 0.9; })());
