@@ -843,6 +843,7 @@ function onRoom(gltf) {
   };
 
   // window garland: shrink the bare bulbs, tone them down, and give each a soft halo instead of a hard glare
+  const winHalos = [];
   root.traverse(o => {
     if (!o.isMesh || !/^GLBWIN_.*Bulb/.test(o.name)) return;
     o.updateWorldMatrix(true, false);
@@ -856,12 +857,10 @@ function onRoom(gltf) {
     for (let i = 0; i < gp.count; i++) { const c = cl[owner[i]].c; v.fromBufferAttribute(gp, i).sub(c).multiplyScalar(0.6).add(c); gp.setXYZ(i, v.x, v.y, v.z); }
     gp.needsUpdate = true;
     o.material = o.material.clone(); o.material.emissiveIntensity = 1.3;
-    for (const c of cl) {
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: new THREE.Color(1.0, 0.68, 0.3), transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
-      sp.position.copy(o.localToWorld(c.c.clone())); sp.scale.setScalar(0.12); sp.userData.ph = Math.random() * 6.28;
-      scene.add(sp); fireFx.halos.push(sp);
-    }
+    // (optimisation) one soft twinkling glow per bulb, all in ONE point cloud (lightHalos) instead of ~30 sprites = 30 draw calls
+    for (const c of cl) winHalos.push({ p: o.localToWorld(c.c.clone()), c: new THREE.Color(1.0, 0.68, 0.3).multiplyScalar(0.45), s: 1 });
   });
+  if (winHalos.length) scene.add(lightHalos(winHalos, { size: 0.12, gain: 1 }));
 
   // soft warm fill: two low, wide lamps (no shadows) so shadows/contrast stay intact
   for (const p of (LITE ? [[0.1, 1.8, -0.2]] : [[0.3, 1.8, 0.3], [-0.4, 1.7, -0.7]])) {
@@ -1192,7 +1191,11 @@ function onRoom(gltf) {
   root.traverse(o => { if (o.isMesh && ['WestWallRound', 'RoomShell', 'Cube'].includes(o.name)) [].concat(o.material).forEach(logWall); });
 
   // (b) Quest: the tree's baubles/lights are ~300k vertices of tiny spheres. Each ball is its own connected piece, so
-  // find the pieces (union-find over the index buffer) and draw them as ONE InstancedMesh of a 80-triangle sphere.
+  // find the pieces (union-find over the index buffer) and draw them as ONE InstancedMesh of a small ball.
+  // the balls are only 3-8 mm across (a few pixels from where you stand): an 8-triangle octahedron with round (smooth)
+  // normals shades like a sphere there. ~26,000 balls x 8 = ~210k triangles, down from ~2 million.
+  const ballGeo = () => { const g = new THREE.OctahedronGeometry(1, 0), p = g.attributes.position, n = g.attributes.normal;
+    for (let i = 0; i < p.count; i++) { const v = new THREE.Vector3().fromBufferAttribute(p, i).normalize(); n.setXYZ(i, v.x, v.y, v.z); } return g; };
   if (LITE) root.traverse(o => {
     if (!o.isMesh || !o.geometry.index || !/Tree_Ornaments_Bauble|Tree_Lights$/.test(o.name)) return;
     const g = o.geometry, P = g.attributes.position, I = g.index.array, par = new Int32Array(P.count).map((_, i) => i);
@@ -1200,7 +1203,7 @@ function onRoom(gltf) {
     for (let i = 0; i < I.length; i += 3) { par[find(I[i])] = find(I[i + 1]); par[find(I[i + 1])] = find(I[i + 2]); }
     const cl = new Map();
     for (let i = 0; i < P.count; i++) { const r = find(i); let c = cl.get(r); if (!c) cl.set(r, c = { s: new THREE.Vector3(), n: 0, v: [] }); c.s.x += P.getX(i); c.s.y += P.getY(i); c.s.z += P.getZ(i); c.n++; c.v.push(i); }
-    const inst = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), o.material, cl.size), M = new THREE.Matrix4(), C = new THREE.Vector3(), V = new THREE.Vector3();
+    const inst = new THREE.InstancedMesh(ballGeo(), o.material, cl.size), M = new THREE.Matrix4(), C = new THREE.Vector3(), V = new THREE.Vector3();
     let k = 0; for (const c of cl.values()) {
       C.copy(c.s).multiplyScalar(1 / c.n); let r = 0;
       for (const i of c.v) r = Math.max(r, V.fromBufferAttribute(P, i).distanceTo(C));
@@ -1260,6 +1263,27 @@ function onRoom(gltf) {
         const merged = mergeGeometries(geos, false); geos.forEach(g => g.dispose()); if (!merged) continue;
         const m = new THREE.Mesh(merged, list[0].material); m.castShadow = list[0].castShadow; m.receiveShadow = list[0].receiveShadow; m.name = n + '_merged';
         m.renderOrder = list[0].renderOrder; R.add(m); m.updateMatrix(); m.matrixAutoUpdate = R.matrixAutoUpdate; victims.push(...list);
+      }
+      victims.forEach(v => v.removeFromParent());
+    }
+    // (optimisation, merge request) loose static deco straight under the room: planters, macrame hangers, the two
+    // garland bulb strings, curtain rings / rod parts -> one mesh per material (~60 draw calls -> ~10). The light halos
+    // above were sampled from the bulbs before this; the swaying vines and anything that moves stay separate.
+    {
+      const LOOSE = /^(DecoPlanter_|DecoHanger_|GarN_bulb|GarS_bulb|CurtainRing\d|RodFinial|RodBracket)/;
+      root.updateMatrixWorld(true);
+      const inv = root.matrixWorld.clone().invert(), buckets = new Map(), victims = [];
+      for (const c of root.children) {
+        if (!LOOSE.test(c.name) || !c.isMesh || c.isInstancedMesh || Array.isArray(c.material) || !c.visible || c.children.length) continue;
+        const g = c.geometry, key = c.material.uuid + '|' + Object.keys(g.attributes).sort().join(',') + '|' + (g.index ? 'i' : 'n');
+        (buckets.get(key) || buckets.set(key, []).get(key)).push(c);
+      }
+      for (const list of buckets.values()) {
+        if (list.length < 2) continue;
+        const geos = list.map(m => m.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld)));
+        const merged = mergeGeometries(geos, false); geos.forEach(g => g.dispose()); if (!merged) continue;
+        const m = new THREE.Mesh(merged, list[0].material); m.castShadow = list[0].castShadow; m.receiveShadow = list[0].receiveShadow;
+        m.name = 'LooseDeco_merged'; m.renderOrder = list[0].renderOrder; root.add(m); m.matrixAutoUpdate = false; m.updateMatrix(); victims.push(...list);
       }
       victims.forEach(v => v.removeFromParent());
     }
