@@ -76,7 +76,7 @@ function createSanta(THREE, opts = {}) {
       armL: bone('arm.L'), foreL: bone('forearm.L'), handL: bone('hand.L'),
       armR: bone('arm.R'), foreR: bone('forearm.R'), handR: bone('hand.R'),
     };
-    headRef.removeFromParent(); headRef.position.set(0, 0, 0); B.head.add(headRef);
+    headRef.removeFromParent(); headRef.position.set(0, 1.0, 0.4); B.head.add(headRef);   // (bone units) his face, between the eyes
 
     const mixer = new THREE.AnimationMixer(model);
     const clip = (n) => gltf.animations.find(a => a.name === n);
