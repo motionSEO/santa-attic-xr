@@ -1499,7 +1499,7 @@ export class Flow {
   // Santa is modules/santa.js (window.createSanta). The door is the room's 'DoorLeaf' node (index.html passes it as ctx.door).
   setupSanta() {
     if (this.santa || !window.createSanta) return;
-    const S = this.santa = window.createSanta(THREE, { height: 1.62 });    // the rigged Santa (modules/santa/santa.glb), 1.62 m with the hat: fits under the 1.74 m door
+    const S = this.santa = window.createSanta(THREE, { height: 1.75 });    // the rigged Santa (modules/santa/santa.glb), 1.75 m with the hat: under the 2.0 m door
     S.object.visible = false; this.scene.add(S.object);
     S.ready?.then?.(() => this.warm([S.object]));                            // v2 perf: his shaders compile in the background once the model is in
     const floorY = (x, z) => {                                               // floor height under a point (room + snow outside)
@@ -1528,11 +1528,15 @@ export class Flow {
       via: [at(centre.clone().addScaledVector(n, -0.25)), at(centre.clone().addScaledVector(n, (S.radius || 0.45) + 0.1))],   // in far enough that his belly clears the wall
       stop: at(L.santa.clone()),
       doorLook: centre.clone().setY(1.25),
+      clear: null,                                                           // (set below: past the open door leaf)
       doorC: centre.clone()
     };
     // a doorway wider than his belly: he walks straight through (arms tucked in); a narrow one: sideways, belly in
     const doorW = door ? (() => { const sz = new THREE.Box3().setFromObject(door).getSize(V()); return Math.max(sz.x, sz.z); })() : 0.7;
     this.santaPath.sideways = doorW < 2 * (S.bodyHalfWidth || 0.5) + 0.04;
+    // coming in, the door swings into the room: he walks straight on until he is past the open leaf's free edge, and only
+    // then turns toward his spot (so he never brushes the leaf); going out it swings outward instead (see farewell)
+    this.santaPath.clear = at(centre.clone().addScaledVector(n, doorW + (S.radius || 0.5) * 0.5));
     S.object.position.copy(out); S.object.rotation.y = Math.atan2(n.x, n.z);
     // his spots, moved (once) to where his whole body fits: clear of furniture, the fireplace and the table's edge
     if (!L.snapped) {
@@ -1542,17 +1546,23 @@ export class Flow {
     }
   }
   // the free cell (navGrid) nearest to p: where Nicolas can stand without any part of him inside something
-  freeSpot(p) {
-    const N = this.navGrid(), { C, x0, z0, nx, nz, free } = N;
-    const i0 = Math.floor((p.x - x0) / C), k0 = Math.floor((p.z - z0) / C);
-    const ok = (i, k) => i >= 0 && k >= 0 && i < nx && k < nz && free[i * nz + k];
-    if (ok(i0, k0)) return p.clone();
-    let best = null, bd = Infinity;
-    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) if (free[i * nz + k]) {
-      const x = x0 + (i + 0.5) * C, z = z0 + (k + 0.5) * C, d = (x - p.x) ** 2 + (z - p.z) ** 2;
-      if (d < bd) { bd = d; best = V(x, p.y, z); }
-    }
-    return best || p.clone();
+  // margin: extra room around him on top of his body radius (e.g. in front of the fireplace)
+  freeSpot(p, margin = 0) {
+    const N = this.navGrid(), { C, x0, z0, nx, nz, free, solid, R } = N;
+    const i0 = Math.floor((p.x - x0) / C), k0 = Math.floor((p.z - z0) / C), m = Math.ceil((R + margin) / C);
+    const roomy = (i, k) => {                                                // nothing solid (nor a wall) within R + margin
+      if (!free[i * nz + k]) return false;
+      if (!margin) return true;
+      if (i < m || k < m || i >= nx - m || k >= nz - m) return false;
+      for (let a = -m; a <= m; a++) for (let b = -m; b <= m; b++) if (a * a + b * b <= m * m && solid[(i + a) * nz + k + b]) return false;
+      return true;
+    };
+    if (i0 >= 0 && k0 >= 0 && i0 < nx && k0 < nz && roomy(i0, k0)) return p.clone();
+    const cells = [];
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) if (free[i * nz + k]) cells.push([(i - i0) ** 2 + (k - k0) ** 2, i, k]);
+    cells.sort((a, b) => a[0] - b[0]);
+    for (const [, i, k] of cells) if (roomy(i, k)) return V(x0 + (i + 0.5) * C, p.y, z0 + (k + 0.5) * C);
+    return p.clone();
   }
   // sounds (a manifest file wins; otherwise a tiny synthesized one)
   tone(f, d, type = 'sine', v = 0.15, glide = 0) {
@@ -1627,7 +1637,8 @@ export class Flow {
     this.later(0.8, () => {
       this.setHint('Nicolas, chief of Santa’s village', '');
       this.santaWalking = true;
-      S.walkTo(P.via[1], { via: P.via[0], speed: 0.6 })                  // through the door (curved path via the threshold)
+      S.walkTo(P.via[1], { via: P.via[0], speed: 0.6 })                  // through the door (straight in, across the threshold)
+        .then(() => S.walkTo(P.clear, { speed: 0.6 }))                     // on past the door leaf, open into the room
         .then(() => this.santaGo(P.stop))                                  // then around the furniture to his spot
         .then(() => { this.santaWalking = false; this.closeDoor(); return S.turnTo(this.headPos(), 0.7); })
         .then(() => this.startTalk());
@@ -3367,12 +3378,12 @@ export class Flow {
     const P = this.santaPath;
     // v2: on the way out he stops at the fireplace and wonders about the chimney (the Santa way out) ... then thinks better
     // of it and takes the door after all
-    const fire = L.chimney.clone(), spot = V(fire.x + 0.55, 0, fire.z);
+    const fire = L.chimney.clone(), spot = this.freeSpot(V(fire.x + 0.55, 0, fire.z), 0.35);   // a good step back from the fireplace
     const pause = (s) => new Promise(res => this.later(s, res));
     this.later(4.2, () => {
       S.wave(false);
       this.santaWalking = true;
-      this.santaGo(spot, 0.55)
+      this.santaGo(spot, 0.55, true)
         .then(() => { this.santaWalking = false; this.santaLook = fire.clone().add(V(0, 0.6, 0)); return S.turnTo(fire, 0.6); })
         .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); this.santaSay('Hmm... the chimney would be the quickest way out, wouldn’t it?', 3.6); return pause(3.8); })
         .then(() => { S.lookUp?.(0.5); this.fx.emit(fire.clone().add(V(0, 0.25, 0)), { color: '#bfb7ad', count: 14, speed: 0.12, gravity: -0.25, life: 1.4, kind: 'dust', size: 1.6 }); return pause(1.4); })
@@ -3382,7 +3393,7 @@ export class Flow {
         .then(() => {
         this.creak();
         const d = this.door;
-        if (d) { const q0 = this.doorQ0, q1 = q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), this.doorOpen));
+        if (d) { const q0 = this.doorQ0, q1 = q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), -this.doorOpen));   // out: the door swings outward, away from him
           this.tween(1.1, k => d.quaternion.slerpQuaternions(q0, q1, ease.inOut(k))); }
         return new Promise(res => this.later(0.9, res));
       }).then(() => S.walkTo(P.start, { via: P.via[0], speed: 0.6 }))

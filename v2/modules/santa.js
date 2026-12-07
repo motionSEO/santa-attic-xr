@@ -29,13 +29,14 @@ const SANTA_GLB_URL = (() => { try { return new URL('santa/santa.glb', document.
 
 function createSanta(THREE, opts = {}) {
   const { height = 1.62, sounds = true } = opts;
+  const K = height / 1.62;                                              // every distance below was set on a 1.62 m Santa
   const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
   const root = new THREE.Group(); root.name = 'Santa';
   const body = new THREE.Group(); root.add(body);                       // squeeze (belly in) lives here
   // where things he holds go (root space, metres): between his palms, and his back pocket. Both follow his hands.
-  const handsAnchor = new THREE.Object3D(); handsAnchor.name = 'SantaHands'; handsAnchor.position.set(0, 0.82, 0.45); root.add(handsAnchor);
-  const pocketAnchor = new THREE.Object3D(); pocketAnchor.name = 'SantaPocket'; pocketAnchor.position.set(-0.3, 0.55, -0.36); root.add(pocketAnchor);
+  const handsAnchor = new THREE.Object3D(); handsAnchor.name = 'SantaHands'; handsAnchor.position.set(0, 1.0 * K, 0.5 * K); root.add(handsAnchor);
+  const pocketAnchor = new THREE.Object3D(); pocketAnchor.name = 'SantaPocket'; pocketAnchor.position.set(-0.3 * K, 0.55 * K, -0.36 * K); root.add(pocketAnchor);
   const headRef = new THREE.Object3D(); headRef.name = 'SantaHead'; headRef.position.set(0, 1.3, 0.05); root.add(headRef);
 
   /* ---------- state ---------- */
@@ -211,6 +212,7 @@ function createSanta(THREE, opts = {}) {
     if (st.waving) poleR.set(-0.6, 0.6, 0.0);
     if (p === 'pocket') poleR.set(-0.5, 1.0, 0.3);
     if (p === 'ponder') poleR.set(-0.6, 1.1, 0.3);
+    tgtL.multiplyScalar(K); tgtR.multiplyScalar(K); poleL.multiplyScalar(K); poleR.multiplyScalar(K);
     return { wl, wr, lean, twL, twR };
   }
 
@@ -247,7 +249,7 @@ function createSanta(THREE, opts = {}) {
     }
     st.sq += (st.squeeze - st.sq) * Math.min(1, dt * 6);
     body.scale.z = 1 - (st.sideways ? 0.12 : 0.05) * st.sq;
-    if (st.walking && t - st.lastStep > 0.5 / Math.min(2.2, st.speed / 0.32)) { st.lastStep = t; tone(90 + Math.random() * 20, 0.08, 'triangle', 0.2); }
+    if (st.walking && t - st.lastStep > 0.5 / Math.min(2.2, st.speed / (0.32 * K))) { st.lastStep = t; tone(90 + Math.random() * 20, 0.08, 'triangle', 0.2); }
     if (!rig) return;
 
     // ---- clips: blend weights toward the current state
@@ -255,7 +257,7 @@ function createSanta(THREE, opts = {}) {
     const goal = st.walking ? 'walk' : st.pose === 'ponder' ? 'fluster' : st.talking ? 'talk' : 'idle';
     const kw = Math.min(1, dt * 6);
     for (const k in W) { if (!A[k]) continue; W[k] += ((k === goal ? 1 : 0) - W[k]) * kw; A[k].setEffectiveWeight(W[k]); }
-    if (A.walk) A.walk.timeScale = Math.min(2.2, st.speed / 0.32);   // the clip's feet travel ~0.31 m/s: match his pace so they don't slide
+    if (A.walk) A.walk.timeScale = Math.min(2.2, st.speed / (0.32 * K));   // the clip's feet travel ~0.31 m/s: match his pace so they don't slide
     // the mixer only writes a property when the clip value changes, so the offsets below would pile up frame after
     // frame: put the clip's own values back first, then let the mixer run, then remember what it left
     const SN = rig.snap ||= [B.eyes, B.spine, B.head, B.armL, B.foreL, B.armR, B.foreR].map(b => ({ b, q: b.quaternion.clone(), s: b.scale.clone() }));
@@ -307,7 +309,7 @@ function createSanta(THREE, opts = {}) {
     // ---- anchors follow the hands: between the palms, and the right hand while it is at the pocket
     if (st.wL > 0.5 && st.wR > 0.5 && !st.waving) {
       B.handL.getWorldPosition(_a); B.handR.getWorldPosition(_b); _a.add(_b).multiplyScalar(0.5);
-      root.worldToLocal(_a); _a.y += 0.05; _a.z += 0.04;
+      root.worldToLocal(_a); _a.y += 0.05 * K; _a.z += 0.04 * K;
       handsAnchor.position.lerp(_a, Math.min(1, dt * 12));
     }
   }
@@ -330,7 +332,7 @@ function createSanta(THREE, opts = {}) {
     setSqueeze(k, faceTo = null, sideways = true) { st.squeeze = k; st.faceTo = faceTo; st.sideways = sideways; },
     // his footprint (metres, from the model in its clips: belly 0.49 m in front, mittens ~0.6 m to the sides with the
     // arms relaxed): the room's walkable map keeps this far from everything
-    radius: 0.55, bodyHalfWidth: 0.47,
+    radius: 0.55 * K, bodyHalfWidth: 0.47 * K, height,
     walkTo, walkPath, turnTo, talk, wave, pose, lookUp, nod, setExpression, stop, update, dispose,
     get isWalking() { return st.walking; },
     get rig() { return rig; },
