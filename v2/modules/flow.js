@@ -2173,7 +2173,8 @@ export class Flow {
       this.s.step = 'powder'; this.later(0.2, () => Foley.chime(c));
       this.toast('Powder done!');
       this.setHint('Powder done!', `You made ${this.s.recipe.powderDesc.replace(/^An? /, m => m.toLowerCase())}.`);
-      this.later(1.2, () => this.toPour());
+      this.later(0.6, () => this.showMold());                                // only now does the mold come onto the desk
+      this.later(1.4, () => this.toPour());
     }
   }
 
@@ -2181,13 +2182,22 @@ export class Flow {
   makeMold() {
     if (this.mold) return;
     this.mold = this.make('mold_' + this.s.recipe.shape, () => PH.mold(this.s.recipe.shape)); this.mold.position.copy(L.mold); this.group.add(this.mold);
-    const tag = labelPlane('Mold', 0.05); tag.position.set(0.075, 0.03, 0); tag.rotation.y = Math.PI / 2; this.mold.add(tag);
+    // the mold stays off the desk until the powder is ready (showMold): the mortar has the middle of the table to itself till then.
+    // Made (and its shaders warmed) now, so it pops in later without a hitch.
+    this.mold.visible = false; this.warm([this.mold]);
     this.zones.mold = { obj: this.mold, off: V(0, 0.03, 0), r: 0.1, hover: 0.13 };
+  }
+  showMold() {               // the powder is done: the mold appears on the desk with a soft sparkle, ready for the pour
+    this.makeMold(); const m = this.mold; if (m.visible) return;
+    m.visible = true; m.scale.setScalar(0.01);
+    this.tween(0.6, k => m.scale.setScalar(Math.max(0.01, ease.back(k))));
+    const c = wp(m, V(0, 0.04, 0)), col = this.s.recipe.powder;
+    this.fx.emit(c, { color: '#fff3b0', count: 26, speed: 0.35, life: 0.9, kind: 'spark' }); this.fx.emit(c, { color: col, count: 14, speed: 0.2, life: 1.2, kind: 'glow', size: 1.2 });
   }
   toPour() {
     this.s.step = 'pour';
     this.setGrabEnabled(this.mortar, true); this.forceRelease(this.pestle); this.goHome(this.pestle);
-    this.setHint('06 Pour into the mold', 'Pick up the mortar and tilt it over the mold on the left to pour the powder. (PC: drag the mortar over the mold and hold R)');
+    this.setHint('06 Pour into the mold', 'Pick up the mortar and tilt it over the mold that just appeared beside it to pour the powder. (PC: drag the mortar over the mold and hold R)');
     this.setMarkers([this.mortar]); this.stageSay('pour');
   }
   moldFilled() {
