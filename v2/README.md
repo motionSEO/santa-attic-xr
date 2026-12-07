@@ -21,6 +21,12 @@ https://motionseo.github.io/santa-attic-xr/v2/
 - 전구·트리에 반짝이는 후광 (VR은 블룸이 꺼져 있어서)
 - 최적화: 서랍장·장식 메시 합치기로 드로우콜 약 475 → 300, 물 쉐이더 마블 연산은 염료가 있는 곳만
 
+## 재료 병 · 안내 UI 새 에셋 (12월)
+- 재료 병 5개(코코넛 오일·벤조인·요정설탕·별가루·강황)를 oil-bottle-pack 병으로 교체 (`modules/oil-bottle.js`): 반투명 유리, 기울여도 수평을 유지하며 출렁이는 내용물, 코르크 마개(병을 들면 빠지고 선반에 돌아가면 다시 닫힘). 가루 병은 팩의 가루 셰이더. 헤드셋 브라우저나 `?lite` 에서는 팩의 가벼운 모드.
+- 병마다 Name Tag v2(Post 폰트) 종이 이름표를 몸통에 둘러 붙임 (`modules/nametag-v2/`).
+- 손동작 안내 패널: Hand_motion v2 의 2D 스프라이트 칠판으로 교체 (`modules/hand-motion-v2/`). 부러뜨리는 재료(로즈우드·시더우드·시나몬·바닐라)를 손에 들면 두 손 SNAP 안내.
+- 안내 마커: Marker v2 (`modules/marker-v2/`). 대상 크기를 재서 책상 위 물건은 밑동에 눕힌 링, 서랍 이름표는 세운 링으로 맞춤. 분필 선 굵기·화살표 크기는 그대로.
+
 # 컨베이어 테이블 버전 (복제본)
 
 https://motionseo.github.io/santa-attic-xr/conveyor/

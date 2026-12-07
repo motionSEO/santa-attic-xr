@@ -13,7 +13,9 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // chalkboard UI kit (rush-xr-ui): Santa's dialogue board, the ingredient marker (ring + arrow) and the hand-motion guide
-import { DialoguePanel, GuidePanel, Marker, boardTexture, GESTURES, UI_FONT, fontReady } from './rush-xr-ui.js';
+import { DialoguePanel, GuidePanel, boardTexture, GESTURES, UI_FONT, fontReady } from './rush-xr-ui.js';
+import { SpriteGuidePanel } from './hand-motion-v2/handmotion.js';   // Hand_motion v2: the motion guide as a pre-rendered 2D chalkboard sprite (+ two-hand SNAP)
+import { Marker } from './marker-v2/marker.js';                      // Marker v2: ring + arrow fitted to each kind of object
 // the LUSH recipe book module (modules/recipe-book, used as it came): opening animation, emotion page, recipe page + quests
 import { createRecipeBook } from './recipe-book/src/RecipeBook.js';
 const RB_SCALE = 0.7;
@@ -145,7 +147,7 @@ const RACK = {
 };
 const LID_UP = 0.09;           // how high the mold lid hovers before the hands press it down
 // hand-motion guide board: fixed on the far edge of the making desk (x = far edge, z = across the desk), leaning back `tilt` degrees
-const GUIDE = { x: 0.19, z: -0.32, lift: 0.04, tilt: 45, scale: 0.9, stageComp: 1 };
+const GUIDE = { x: 0.19, z: -0.32, lift: 0.04, tilt: 45, scale: 0.9 };
 const josa = (w, a, b) => { const c = w.charCodeAt(w.length - 1); return (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28) ? a : b; };
 
 // ------------------------------------------------------------------ layout in the attic (world metres)
@@ -394,6 +396,17 @@ const PH = {
         const l = mesh(leaf, lm); l.position.set(sd * 0.009, 0.025 + i * (h - 0.03) / 6 + (sd > 0 ? 0.006 : 0), 0); l.rotation.set(0, a + sd * 0.3, sd * 0.4); l.scale.setScalar(1 - i * 0.07); stem.add(l);
       }
     }
+    // (optimisation) the 48 leaves + 4 stems were 52 draw calls; the garden only ever wiggles / picks the plant as a whole,
+    // so bake them into one leaf mesh and one stem mesh in the plant's own space
+    plant.updateMatrixWorld(true);
+    const inv = plant.matrixWorld.clone().invert(), parts = new Map();
+    plant.traverse(o => { if (o.isMesh) (parts.get(o.material) || parts.set(o.material, []).get(o.material)).push(o); });
+    for (const [m, list] of parts) {
+      const geos = list.map(o => o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)));
+      const merged = mergeGeometries(geos, false); geos.forEach(x => x.dispose()); if (!merged) continue;
+      list.forEach(o => o.removeFromParent()); plant.add(mesh(merged, m));
+    }
+    for (const c of [...plant.children]) if (c.isGroup && !c.children.length) plant.remove(c);
     g.userData.plant = plant; return g;
   },
   bathbomb(shape, color) {
@@ -534,38 +547,30 @@ function useSpaceModels(K) {
   PH.fruitHalf = (id) => id === 'lemon' ? onFloor(K.lemonHalf(1), K.LEMON_LEN / 2) : half(id);
 }
 
-// Bottle looks on top of the space package's bottles (kitchen.js keeps its colours, grain texture and labels):
-// a soft highlight streak on the glass of every bottle, and twinkling glitter inside the fairy sugar and star dust jars.
+// Bottle looks on top of the oil-bottle-pack bottles (modules/oil-bottle.js keeps their glass, colours and name tags):
+// twinkling glitter inside the fairy sugar and star dust bottles. (The old glass highlight streak is gone: the new frosted
+// glass draws its own soft outline.)
 const GLITTER = { fairy: '#ffffff', stardust: '#fff3b0' };
-let _streakTex = null;
 function bottleFx(b, key) {
-  const kind = b.userData.kind, S = kind === 'powder' ? 0.05 : 0.056;
-  const top = kind === 'powder' ? 0.3 : 0.5, bot = kind === 'powder' ? -0.74 : -1.18, r = 0.885 * S;
-  if (!_streakTex) {
-    const c = document.createElement('canvas'); c.width = 64; c.height = 8; const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 64, 0);
-    gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(0.35, 'rgba(255,255,255,0.55)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.8)');
-    gr.addColorStop(0.65, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 8);
-    _streakTex = new THREE.CanvasTexture(c); _streakTex.colorSpace = THREE.SRGBColorSpace;
-  }
-  // highlight: a narrow strip of the glass wall, front-left of the label, glowing softly (as if it caught the fire light)
-  const streak = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.01, r * 1.01, (top - bot) * S * 0.92, 10, 1, true, -1.42, 0.36),
-    new THREE.MeshBasicMaterial({ map: _streakTex, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-  streak.position.y = (top + bot) / 2 * S; streak.name = 'GlassStreak'; streak.raycast = () => {}; b.add(streak);
   const col = GLITTER[key]; if (!col) return b;
-  // glitter: points spread through the powder, each twinkling on its own beat
-  const N = 70, pos = new Float32Array(N * 3);
-  const fillBot = -0.72 * S, fr = 0.84 * S;
+  // glitter: points spread through the powder, each twinkling on its own beat. Pack units x S (the bottle's own scale):
+  // the powder is the inner shell (half-width ~0.8) from the bottom (-1.15) up to its level (fill x 1.95 above that)
+  const S = 0.056, N = 70, pos = new Float32Array(N * 3), fr = 0.78 * S, bot = -1.1 * S, lvl = (-1.15 + (b.userData.fill ?? 0.85) * 1.95) * S;
+  const topY = Math.min(lvl, 0.45 * S);                                     // the straight body (the shoulder narrows above)
   for (let i = 0; i < N; i++) {
-    // on the powder's surface (the powder itself is opaque): its side against the glass, and its top under the lid
-    const a = Math.random() * Math.PI * 2, side = i < N * 0.7, rr = side ? fr * 1.03 : 0.7 * S * Math.sqrt(Math.random());
-    const y = side ? fillBot + Math.random() * (0.08 * S - fillBot) : (0.22 - 0.06 * rr / (0.7 * S)) * S + 0.0015;   // the dome top
-    pos.set([Math.cos(a) * rr, y, Math.sin(a) * rr], i * 3);
+    // on the powder against the glass (squircle-ish: pushed out toward the corners), and on its top surface
+    const a = Math.random() * Math.PI * 2, side = i < N * 0.75, c = Math.cos(a), sn = Math.sin(a), e = 2 / 4.6;
+    const rr = side ? fr : fr * 0.8 * Math.sqrt(Math.random());
+    const x = side ? rr * Math.sign(c) * Math.abs(c) ** e : Math.cos(a) * rr, z = side ? rr * Math.sign(sn) * Math.abs(sn) ** e : Math.sin(a) * rr;
+    const y = side ? bot + Math.random() * (topY - bot) : lvl - 0.003;
+    pos.set([x, y, z], i * 3);
   }
   // the twinkle runs in the shader (modules/shaderfx.js): each point flashes into a little star on its own beat
   const pts = glitterPoints(pos, col, 0.008);
   pts.name = 'Glitter'; pts.frustumCulled = false; pts.raycast = () => {}; b.add(pts);   // never picked (Points pick within 1 m)
   return b;
 }
+const bottleCap = (o, open) => o?.traverse(c => c.userData.setCapOpen?.(open));   // the cork comes out while a bottle is in hand
 
 // which hand motion the guide board shows. Only these moments get one: pouring a bottle into the mortar (pour),
 // pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the shelf to the left (pinch, naturalsHint), stirring in the mortar (pound = the kit's circular 'Grind' loop) and pressing
@@ -1152,6 +1157,7 @@ export class Flow {
   }
   goHome(obj, dur = 0.6) {
     const hm = obj.userData.home; if (!hm) return;
+    if (this.bottles && Object.values(this.bottles).includes(obj)) bottleCap(obj, false);   // back on the shelf: cork back in
     this.group.attach(obj);
     this.tweenTo(obj, hm.pos, hm.quat, dur);
   }
@@ -1359,29 +1365,29 @@ export class Flow {
   unfollow(obj) { this.follows = this.follows.filter(f => f.obj !== obj); }
   float(obj, base) { this.unfloat(obj); this.floaters.push({ obj, base: base.clone(), ph: Math.random() * 6 }); }
   unfloat(obj) { this.floaters = this.floaters.filter(f => f.obj !== obj); }
-  // where to go next: the chalk Marker from rush-xr-ui. On the desk / shelf it is a ring around the thing with an arrow
-  // bobbing above it ('down'); around something floating in the air the ring stands up and faces the player ('forward').
-  // { obj, off } puts the ring at an offset from the object (a drawer's name tag, a plant's leaves).
-  // Each marker is sized to its object so it never sits on it: the ring goes around the object's footprint (or, for
-  // a floating thing / drawer tag, stands up around it), and the arrow floats clear above its top.
+  // where to go next: the chalk Marker (Marker v2). marker.fitTo() measures the object and fits the chalk ring to it, per kind:
+  //  - on the desk / shelf (bottles, pestle, mold, ...): 'down', the ring lies flat round the object's foot, the arrow spins above its top
+  //  - something floating in the air (a gift, a bath bomb): 'forward', the ring lies flat round its underside, the arrow above it
+  //  - a drawer's name tag on the cabinet front ({ obj, mode: 'forward' }): the ring stands up round the tag, facing the player
+  // The ring is redrawn for each size, so the chalk line and the arrow stay the same size whatever it goes round.
   setMarkers(targets) {
-    for (const m of this.markers) m.obj.removeFromParent();
+    for (const m of this.markers) { m.obj.removeFromParent(); m.obj.ring.material.map?.dispose(); m.obj.arrow.material.map?.dispose(); }
     this.markers = targets.filter(Boolean).map(t => {
-      const target = t.obj || t, floating = t.mode ? t.mode === 'forward' : this.floaters.some(f => f.obj === target);
+      const target = t.obj || t, upright = t.mode === 'forward', floating = upright || this.floaters.some(f => f.obj === target);
       target.updateWorldMatrix(true, true);
-      const box = new THREE.Box3().setFromObject(target), size = box.getSize(V()), center = box.getCenter(V());
-      if (box.isEmpty()) { size.set(0.06, 0.06, 0.06); center.copy(wp(target)); }
-      const foot = Math.max(size.x, size.z) / 2;
-      // ring radius ~ the kit's drawn circle (0.36 of a plane 2.8 x radius wide) clears the object by a few cm
-      const radius = THREE.MathUtils.clamp((floating ? Math.max(foot, size.y / 2) : foot) * 1.15 + 0.03, 0.05, 0.35);
-      const height = floating ? 0 : size.y + 0.02;                          // 'down': arrow tip just above the top (it bobs up 5 cm)
-      const g = new Marker({ mode: floating ? 'forward' : 'down', radius, height, gap: 0.03 });
+      const box = new THREE.Box3().setFromObject(target);
+      if (box.isEmpty()) box.setFromCenterAndSize(wp(target), V(0.06, 0.06, 0.06));
+      const g = new Marker({ mode: floating ? 'forward' : 'down', arrowHeight: 0, gap: 0.03, pad: 0.035 });
       g.arrow.scale.setScalar(0.32);                                         // an ~11 cm arrow instead of the demo's 34 cm
       g.traverse(o => { if (o.isMesh) { o.material.toneMapped = false; o.renderOrder = 5; } });
       this.scene.add(g);
-      // anchor: footprint centre on the bottom (down) or the middle (forward), kept relative to the object as it moves
-      const anchor = floating ? center : V(center.x, box.isEmpty() ? center.y : box.min.y + 0.012, center.z);   // +1 cm: rounded models dip into the desk
-      return { obj: g, target, rel: anchor.sub(wp(target)), floating };
+      g.fitTo(box, { lay: upright ? 'upright' : 'flat' });
+      if (!floating) g.position.y += 0.009;                                  // +1 cm: rounded models dip into the desk
+      if (upright) {                                                         // a tag on a cabinet front: stand the ring 5 cm out toward the player so it never cuts into the cabinet
+        const out = this.camera.getWorldPosition(V()).sub(g.position).setY(0); if (out.lengthSq() > 1e-6) g.position.addScaledVector(out.normalize(), 0.05);
+      }
+      g.update(0, this.camera);
+      return { obj: g, target, rel: g.position.clone().sub(wp(target)), floating };
     });
   }
 
@@ -1435,14 +1441,13 @@ export class Flow {
   // It stands fixed on the far edge of the desk, tilted 45 degrees towards the player, and hides when the step needs no special motion.
   setGuide(name) {
     if (!this.guide) {
-      const g = this.guide = new GuidePanel();
-      for (const l of g.children.filter(o => o.isLight)) g.remove(l);        // the kit lights its demo; our room has its own lights
-      g.traverse(o => { if (o.isMesh || o.isLineSegments) o.renderOrder = 12; });
+      const g = this.guide = new SpriteGuidePanel();                         // v2: a flat 2D sprite board (12-frame loop), no 3D hands or lights
+      g.traverse(o => { if (o.isMesh) { o.renderOrder = 12; o.material.toneMapped = false; } });
       g.visible = false; this.scene.add(g);
     }
     const g = this.guide;
     if (!name) { g.visible = false; this.guideName = null; return; }
-    if (name !== this.guideName) { this.guideName = name; g.play(name); g.userData.placed = false; }
+    if (name !== this.guideName) { this.guideName = name; g.playFor(name); g.userData.placed = false; }
     g.visible = true;
   }
   // the thing the current motion is done with: the next bottle (or the mortar while a bottle is in hand), the next drawer,
@@ -1463,10 +1468,9 @@ export class Flow {
     g.update(dt);
     if (g.userData.placed) return;
     // fixed in the room: standing on the far edge of the making desk (right of the recipe book), leaning back 45 degrees
-    // like a lectern so it faces the player's eyes. The hands inside keep their own viewing angle (the board's tilt is taken
-    // off their stage), so the motion reads the same as on an upright board.
+    // like a lectern so it faces the player's eyes. v2: the board is one flat 2D sprite (0.33 x 0.30 m), drawn straight on.
     g.userData.placed = true;
-    const S = GUIDE.scale, T = THREE.MathUtils.degToRad(GUIDE.tilt), h = 0.27 * 1.06 * S;
+    const S = GUIDE.scale, T = THREE.MathUtils.degToRad(GUIDE.tilt), h = 0.2982 * S;
     g.scale.setScalar(S);
     const foot = V(GUIDE.x, DESK_Y + GUIDE.lift, GUIDE.z);
     const toP = V(L.stand.x - foot.x, 0, L.stand.z - foot.z).normalize();
@@ -1474,7 +1478,6 @@ export class Flow {
     const n = toP.clone().multiplyScalar(Math.cos(T)).add(V(0, Math.sin(T), 0));
     g.position.copy(foot).addScaledVector(up, h / 2);
     g.lookAt(g.position.clone().add(n));
-    if (g.stage) g.stage.rotation.x -= T * GUIDE.stageComp;
   }
 
   // ================================================================ 00 opening: Nicolas opens the door, walks in, waves and talks
@@ -2091,6 +2094,7 @@ export class Flow {
     this.fx.emit(p, { color: ING[id].color, count: 24, speed: 0.3, gravity: 0.8, life: 0.6, kind: 'dust' });
     this.toast(ING[id].action === 'tear' ? '찢었어요! 절구에 넣어주세요' : '부러뜨렸어요! 절구에 넣어주세요');
     if (!pieces.userData.holder) this.restBelow(pieces);
+    if (this.guideName === 'snap') this.setGuide(this.s.step === 'naturals' ? 'grab' : null);   // snapped: back to the drawer guide
   }
 
   // knife: cut what lies on the board
@@ -3498,6 +3502,9 @@ export class Flow {
     if (o === this.recvBomb && this.recvOpen) this.later(0.4, () => this.dropOpenBox());
     this.grabSound(o);
     if (this.s.step === 'naturals' && ING[o.userData.ing]?.action === 'pour' && this.bottles[o.userData.ing] === o) this.setGuide('pour');   // a bottle in hand: pour it
+    if (this.bottles && this.bottles[o.userData.ing] === o) bottleCap(o, true);   // a bottle in hand: its cork pops out
+    // v2: a stick to snap in two (rosewood, cedarwood, cinnamon, vanilla) in hand: the two-hand SNAP guide
+    if (o.userData.breakable && !o.userData.broken && ING[o.userData.ing]?.action === 'break') this.setGuide('snap');
     if (o === this.fruits.bergamot || o === this.fruits.lemon) { if (this.board.userData.item === o) this.board.userData.item = null; }
     if (o.userData.onBoard) { o.userData.onBoard = false; if (this.board.userData.item === o) this.board.userData.item = null; }
     const d = this.drawers.find(x => x.item === o); if (d) this.unfloat(o);
