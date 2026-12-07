@@ -125,6 +125,7 @@ export function expandRoom(THREE, root, PLAY_AREA) {
       if (!N) return; n.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
       if (Math.abs(n.x) > 0.9 && v.x < -1.3 && v.y < eave + 0.05) { v.z = Z0 + (v.z - Z0) * (top - wallTop) / (top - eave); v.y = wallTop; } });
   } }
+  { const r = byName('CeilRidge'); if (r) r.visible = false; }      // the long round log along the ceiling: removed (asked for)
   for (const o of rafters) { const c = o.clone(); c.name = o.name + '_x'; moveW(c, -D, 0, 0); root.add(c); }   // fill the gap
   // floor: 135 plank boxes of 24 vertices. Planks in front of the split move -D, the 4 planks behind it are copied into the gap
   { const f = byName('Cube007'); if (f) { done.add(f);
