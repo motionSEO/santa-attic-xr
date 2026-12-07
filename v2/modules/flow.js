@@ -1525,12 +1525,34 @@ export class Flow {
     const out = at(centre.clone().addScaledVector(n, -0.9));
     this.santaPath = {
       start: out,
-      via: [at(centre.clone().addScaledVector(n, -0.25)), at(centre.clone().addScaledVector(n, 0.45))],
+      via: [at(centre.clone().addScaledVector(n, -0.25)), at(centre.clone().addScaledVector(n, (S.radius || 0.45) + 0.1))],   // in far enough that his belly clears the wall
       stop: at(L.santa.clone()),
       doorLook: centre.clone().setY(1.25),
       doorC: centre.clone()
     };
+    // a doorway wider than his belly: he walks straight through (arms tucked in); a narrow one: sideways, belly in
+    const doorW = door ? (() => { const sz = new THREE.Box3().setFromObject(door).getSize(V()); return Math.max(sz.x, sz.z); })() : 0.7;
+    this.santaPath.sideways = doorW < 2 * (S.bodyHalfWidth || 0.5) + 0.04;
     S.object.position.copy(out); S.object.rotation.y = Math.atan2(n.x, n.z);
+    // his spots, moved (once) to where his whole body fits: clear of furniture, the fireplace and the table's edge
+    if (!L.snapped) {
+      L.snapped = true;
+      for (const k of ['santa', 'santaGive', 'santaAside']) L[k].copy(this.freeSpot(L[k]));
+      this.santaPath.stop.copy(L.santa).setY(floorY(L.santa.x, L.santa.z));
+    }
+  }
+  // the free cell (navGrid) nearest to p: where Nicolas can stand without any part of him inside something
+  freeSpot(p) {
+    const N = this.navGrid(), { C, x0, z0, nx, nz, free } = N;
+    const i0 = Math.floor((p.x - x0) / C), k0 = Math.floor((p.z - z0) / C);
+    const ok = (i, k) => i >= 0 && k >= 0 && i < nx && k < nz && free[i * nz + k];
+    if (ok(i0, k0)) return p.clone();
+    let best = null, bd = Infinity;
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) if (free[i * nz + k]) {
+      const x = x0 + (i + 0.5) * C, z = z0 + (k + 0.5) * C, d = (x - p.x) ** 2 + (z - p.z) ** 2;
+      if (d < bd) { bd = d; best = V(x, p.y, z); }
+    }
+    return best || p.clone();
   }
   // sounds (a manifest file wins; otherwise a tiny synthesized one)
   tone(f, d, type = 'sine', v = 0.15, glide = 0) {
@@ -1692,7 +1714,7 @@ export class Flow {
     // v2: near the doorway he turns sideways and squeezes through (the opening is narrower than his belly)
     if (this.santaPath?.doorC && S.setSqueeze) {
       const p = S.object.position, d = Math.hypot(p.x - this.santaPath.doorC.x, p.z - this.santaPath.doorC.z);
-      S.setSqueeze(this.santaWalking ? THREE.MathUtils.smoothstep(0.75 - d, 0, 0.35) : 0, head);
+      S.setSqueeze(this.santaWalking ? THREE.MathUtils.smoothstep(0.9 - d, 0, 0.35) : 0, head, this.santaPath.sideways);
     }
     // head follows the player once he is inside (during the walk he looks where he goes)
     S.update(dt, this.santaWalking ? null : (this.santaLook || head));
@@ -3017,29 +3039,45 @@ export class Flow {
   // in it below his height (looking straight down from 1.5 m, the first thing hit is above the floor) or it is on the
   // conveyor lane; blocked cells grow by his body's radius. A route is the shortest path over the free cells (A*), pulled
   // straight wherever the way is clear, and he walks it as one smooth curve.
+  // Where Nicolas can stand: a 5 cm grid over the room's floor (inside its walls, up to the conveyor lane). A cell is blocked
+  // when anything is between ankle and hat height (0.1..1.66 m) there; then every cell closer than his body radius R to a
+  // blocked cell or a wall is not free. R = the rigged Santa's own footprint (santa.js: belly + mittens), so his body never
+  // goes into furniture, posts, the fireplace or the tables.
   navGrid() {
     if (this.nav) return this.nav;
-    const C = 0.05, x0 = -1.2, x1 = LANE.x0, z0 = -2.05, z1 = 1.12, R = 0.28;
+    const R = this.santa?.radius || 0.5, C = 0.05;
+    // the room's inside from its wall frame (the old fixed box no longer matched the room); the lane edge is a wall too
+    const shell = this.root?.getObjectByName('WallFrame_merged') || this.root?.getObjectByName('RoomShell');
+    const sb = shell ? new THREE.Box3().setFromObject(shell) : new THREE.Box3(V(-1.2, 0, -2.05), V(0, 0, 1.12));
+    const x0 = sb.min.x, x1 = LANE.x0, z0 = sb.min.z, z1 = sb.max.z;
     const nx = Math.ceil((x1 - x0) / C), nz = Math.ceil((z1 - z0) / C), solid = new Uint8Array(nx * nz);
-    const skip = /^(DecoVine_|Mistletoe_|GLBWIN_|XmasLights|Rug_|DoorLeaf|DoorPanel|DoorThreshold|Table\d)/;
-    const objs = (this.colliders || []).filter(o => !skip.test(o.name));
-    const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
+    const skip = /^(DecoVine_|Mistletoe_|GLBWIN_|XmasLights|Rug_|DoorLeaf|DoorPanel|DoorKnob|DoorThreshold|DoorSnowRamp|Rafter_|Roof)/;
+    const bb = new THREE.Box3(), sz = V();
+    const objs = [], tall = [];
+    for (const o of (this.colliders || [])) {
+      if (skip.test(o.name)) continue;
+      bb.setFromObject(o); bb.getSize(sz);
+      if (Math.max(sz.x, sz.z) > 3 || bb.max.y < 0.1 || bb.min.y > 1.66) continue;           // walls / floor / shell, or out of his height
+      if (bb.max.y > 1.85 && Math.min(sz.x, sz.z) < 0.4) tall.push(bb.clone());                 // posts: a ray from inside them sees nothing
+      else objs.push(o);
+    }
+    const ray = new THREE.Raycaster(); ray.far = 1.8;
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
-      ray.set(V(x0 + (i + 0.5) * C, 1.5, z0 + (k + 0.5) * C), V(0, -1, 0)); ray.far = 1.5;
-      const h = ray.intersectObjects(objs, false)[0];
-      if (h && h.point.y > 0.1) solid[i * nz + k] = 1;
+      const x = x0 + (i + 0.5) * C, z = z0 + (k + 0.5) * C;
+      ray.set(V(x, 1.9, z), V(0, -1, 0));
+      if (ray.intersectObjects(objs, false).some(h => h.point.y > 0.1 && h.point.y < 1.66)) solid[i * nz + k] = 1;
+      else for (const b of tall) if (x > b.min.x - C / 2 && x < b.max.x + C / 2 && z > b.min.z - C / 2 && z < b.max.z + C / 2) { solid[i * nz + k] = 1; break; }
     }
     const n = Math.ceil(R / C), free = new Uint8Array(nx * nz);
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
-      let ok = i < nx - n;                                                  // the lane edge (x1) counts as a wall
+      let ok = i >= n && i < nx - n && k >= n && k < nz - n;                  // the walls and the lane edge
       for (let a = -n; ok && a <= n; a++) for (let b = -n; ok && b <= n; b++) {
         if (a * a + b * b > n * n) continue;
-        const ii = i + a, kk = k + b;
-        if (ii < 0 || kk < 0 || kk >= nz || ii < nx && solid[ii * nz + kk]) ok = false;   // the map's edges are the room's walls
+        if (solid[(i + a) * nz + k + b]) ok = false;
       }
       free[i * nz + k] = ok ? 1 : 0;
     }
-    return (this.nav = { C, x0, z0, nx, nz, free });
+    return (this.nav = { C, x0, z0, nx, nz, free, solid, R });
   }
   santaRoute(from, to) {
     const N = this.navGrid(), { C, x0, z0, nx, nz, free } = N;
@@ -3081,8 +3119,9 @@ export class Flow {
     out.push(to.clone());
     return out.filter((p, q) => q === 0 || p.distanceTo(out[q - 1]) > 0.04);
   }
-  santaGo(to, speed = 0.6) {
+  santaGo(to, speed = 0.6, exact = false) {
     const S = this.santa; this.santaWalking = true;
+    if (!exact) to = this.freeSpot(to);                                      // never ends with part of him inside something
     let pts; try { pts = this.santaRoute(S.object.position, to); } catch (e) { console.warn('santaRoute', e); pts = [S.object.position.clone(), to.clone()]; }
     return (S.walkPath ? S.walkPath(pts, { speed }) : S.walkTo(to, { speed }));
   }
@@ -3339,7 +3378,7 @@ export class Flow {
         .then(() => { S.lookUp?.(0.5); this.fx.emit(fire.clone().add(V(0, 0.25, 0)), { color: '#bfb7ad', count: 14, speed: 0.12, gravity: -0.25, life: 1.4, kind: 'dust', size: 1.6 }); return pause(1.4); })
         .then(() => { S.pose(null); S.lookUp?.(0); this.santaLook = null; S.setExpression?.('happy'); return S.turnTo(this.headPos(), 0.5); })
         .then(() => { this.santaSay('Ho ho ho! No, no… not with this belly. The door it is!', 3.6); return pause(3.8); })
-        .then(() => { this.santaWalking = true; return this.santaGo(P.via[1]); })
+        .then(() => { this.santaWalking = true; return this.santaGo(P.via[1], 0.6, true); })   // (just inside the doorway)
         .then(() => {
         this.creak();
         const d = this.door;
@@ -3991,4 +4030,4 @@ export class Flow {
 }
 
 export function startFlow(ctx) { return new Flow(ctx); }
-export { PH };   // (tests build placeholder props with it)
+export { PH, L, LANE };   // (tests build placeholder props with it; L / LANE: the santa clearance check)
