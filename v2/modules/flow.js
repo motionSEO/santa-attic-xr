@@ -146,8 +146,8 @@ const RACK = {
   rolls: [['Roll_01', 'trees', 0.305], ['Roll_02', 'gingerbread', 0.381], ['Roll_03', 'stripes', 0.457]]   // name, pattern, paper width
 };
 const LID_UP = 0.09;           // how high the mold lid hovers before the hands press it down
-// hand-motion guide board: fixed on the far edge of the making desk (x = far edge, z = across the desk), leaning back `tilt` degrees
-const GUIDE = { x: 0.19, z: -0.32, lift: 0.04, tilt: 45, scale: 0.9 };
+// hand-motion guide board: fixed on the far edge of the making desk, straight behind the recipe book (z = L.book.z) so it reads just above it, leaning back `tilt` degrees
+const GUIDE = { x: 0.19, z: -0.081, lift: 0.04, tilt: 45, scale: 0.9 };
 const josa = (w, a, b) => { const c = w.charCodeAt(w.length - 1); return (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28) ? a : b; };
 
 // ------------------------------------------------------------------ layout in the attic (world metres)
@@ -1467,7 +1467,7 @@ export class Flow {
     g.visible = true;
     g.update(dt);
     if (g.userData.placed) return;
-    // fixed in the room: standing on the far edge of the making desk (right of the recipe book), leaning back 45 degrees
+    // fixed in the room: standing on the far edge of the making desk (right behind the recipe book, so it shows just above it), leaning back 45 degrees
     // like a lectern so it faces the player's eyes. v2: the board is one flat 2D sprite (0.33 x 0.30 m), drawn straight on.
     g.userData.placed = true;
     const S = GUIDE.scale, T = THREE.MathUtils.degToRad(GUIDE.tilt), h = 0.2982 * S;
