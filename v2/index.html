@@ -1299,7 +1299,11 @@ function onRoom(gltf) {
   applyStand();    // stand on the real floor now that it exists
   // v2 (no start-up hitch): compile the room's shaders in the background (parallel shader compile) before the first frame
   // that draws it; the loading screen stays up meanwhile
-  (renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve()).catch(e => console.warn('compileAsync', e))
+  // (v2 perf: into a small render target, like the bloom composer draws the room on the page: otherwise the programs compiled
+  // here were the canvas' variant and the first frame compiled every one of them again)
+  const compileRT = new THREE.WebGLRenderTarget(1, 1); renderer.setRenderTarget(renderer.xr.isPresenting ? null : compileRT);
+  let compiling; try { compiling = renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve(); } finally { renderer.setRenderTarget(null); }
+  compiling.catch(e => console.warn('compileAsync', e))
     .then(() => { sceneReady = true; document.getElementById('loading').classList.add('done'); });
   // the experience: Nicolas comes in through the door and greets you -> recipe book -> make a bath bomb -> wrap -> letter -> send
   import('./modules/flow.js').then(({ startFlow }) => {
