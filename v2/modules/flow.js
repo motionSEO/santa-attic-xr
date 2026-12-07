@@ -49,6 +49,16 @@ const BASIN_PRESET = { tree: 'tree', santa: 'santa', gingerbread: 'gingerbread',
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 const BOMB_OF_SHAPE = { tree: 'tree', santa: 'santa', gingerbread: 'ginger', snowflake: 'drift', round: 'silent', snowman: 'snowman' };
 let bathBombs = null;
+// LUSH_Mortar_module (assets/models/mortar/): the stone mortar + pestle, and one stone mold per bath bomb shape
+// (mold_<id>.glb: Mold_Base, Mold_Lid, Mold_Powder; their BathBomb node was taken out, the LUSH bath bomb model above is used)
+const toolGLB = {};
+const loadTool = (name) => toolGLB[name] ||= new GLTFLoader().loadAsync(new URL('../assets/models/mortar/' + name + '.glb', import.meta.url).href)
+  .then(g => { g.scene.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; }); return g.scene; })
+  .catch(e => { console.warn('mortar module', name, e); return null; });
+// the mortar's cavity (radius at a height, local metres: the module's Blender profile), so the contents sit inside the bowl
+const CAVITY = [[0.0216, 0.0], [0.0232, 0.010], [0.026, 0.022], [0.034, 0.036], [0.046, 0.0475], [0.058, 0.050], [0.074, 0.053]];
+const cavityR = y => { for (let i = 1; i < CAVITY.length; i++) { const [y0, r0] = CAVITY[i - 1], [y1, r1] = CAVITY[i];
+  if (y <= y1) return r0 + (r1 - r0) * Math.max(0, (y - y0) / (y1 - y0)); } return CAVITY[CAVITY.length - 1][1]; };
 const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: the model for a recipe's mold shape
   const id = BOMB_OF_SHAPE[shape]; if (!id) return Promise.resolve(null);
   bathBombs ||= createBathBombs({ assetsUrl: new URL('./bathbombs/', import.meta.url).href });
@@ -665,6 +675,11 @@ export class Flow {
     if (this.manifest) this.applyAsset(holder);
     return holder;
   }
+  useModel(holder, obj) {   // a LUSH module part replaces a placeholder (in the holder's place: grabbing, zones, homes stay as they are)
+    if (!obj) return; obj.removeFromParent();
+    const ph = holder.userData.placeholder; if (ph) ph.visible = false;
+    holder.add(obj); holder.userData.swapped = true;
+  }
   applyAsset(holder) {
     const id = holder.userData.assetId, file = this.manifest?.models?.[id]; if (!file || holder.userData.swapped) return;
     holder.userData.swapped = true;
@@ -712,6 +727,16 @@ export class Flow {
     this.contents.position.y = 0.02; this.contents.visible = false; this.mortar.add(this.contents);
     this.zones.mortar = { obj: this.mortar, off: V(0, 0.07, 0), r: 0.11, hover: 0.14 };
     this.pestle = this.make('pestle', PH.pestle); this.pestle.position.copy(L.pestle); this.pestle.rotation.z = Math.PI / 2; G.add(this.pestle);
+    loadTool('mortar').then(m => {                                           // the stone mortar + wooden pestle replace the placeholders
+      if (!m) return;
+      const bowl = m.getObjectByName('Mortar_Bowl'), pestle = m.getObjectByName('Mortar_Pestle'), powder = m.getObjectByName('Mortar_Powder');
+      this.useModel(this.mortar, bowl);
+      if (pestle) { pestle.position.set(0, 0, 0); pestle.quaternion.identity(); this.useModel(this.pestle, pestle); }   // tip at the origin, like the placeholder
+      if (powder) {                                                          // the finished powder heap, tinted per recipe (shown when the stirring is done)
+        powder.material = powder.material.clone(); powder.visible = false; this.mortar.add(powder); this.mortarPowder = powder;
+      }
+      this.warm([this.mortar, this.pestle]);
+    });
     this.board = this.make('board', PH.board); this.board.position.copy(L.board); this.board.rotation.y = Math.PI / 2; G.add(this.board);
     this.zones.board = { obj: this.board, off: V(0, 0.02, 0), r: 0.19, hover: 0.07 };
     this.knife = this.make('knife', PH.knife); G.add(this.knife);
@@ -1338,7 +1363,7 @@ export class Flow {
     }
     // pressing the mold lid: hands (palms or fingers, one or both) over the mold push the lid down; at the bottom it closes
     if (this.s.step === 'press' && this.lid && !this.held(this.lid)) {
-      const m = wp(this.mold), top = m.y + LID_UP, shut = m.y + 0.036;
+      const m = wp(this.mold), shut = m.y + this.moldRim, top = shut + LID_UP - 0.036;
       let low = Infinity;
       for (const s of this.garden?.hands || []) {
         if (!s.connected) continue;
@@ -2019,8 +2044,8 @@ export class Flow {
     const ids = [...this.s.done]; if (!ids.length) return;
     const col = new THREE.Color(0, 0, 0); ids.forEach(id => col.add(new THREE.Color(ING[id].color))); col.multiplyScalar(1 / ids.length);
     this.contents.material.color.copy(col); this.contents.visible = true;
-    this.contents.position.y = 0.02 + Math.min(ids.length, 5) * 0.006;
-    const s = 0.75 + Math.min(ids.length, 5) * 0.05; this.contents.scale.set(s, 1, s);
+    const y = 0.026 + Math.min(ids.length, 5) * 0.005; this.contents.position.y = y;   // rises inside the bowl's cavity
+    const s = cavityR(y) * 0.96 / 0.058; this.contents.scale.set(s, 1, s);
   }
   toNaturals() {
     this.s.step = 'naturals';
@@ -2203,6 +2228,12 @@ export class Flow {
     this.pages.redraw();
     if (this.s.pounds >= POUNDS) {
       this.s.step = 'powder'; this.later(0.2, () => Foley.chime(c));
+      const heap = this.mortarPowder;                                        // the loose powder heap of the mortar module pops up in the recipe's colour
+      if (heap) {
+        heap.material.color.set(this.s.recipe.powder); heap.visible = true; this.contents.visible = false;
+        this.tween(0.5, k => heap.scale.set(1, Math.max(0.05, ease.back(k)), 1));
+        this.fx.emit(c, { color: this.s.recipe.powder2 || '#fff3b0', count: 22, speed: 0.3, life: 0.9, kind: 'spark' });
+      }
       this.toast('Powder done!');
       this.setHint('Powder done!', `You made ${this.s.recipe.powderDesc.replace(/^An? /, m => m.toLowerCase())}.`);
       this.later(0.6, () => this.showMold());                                // only now does the mold come onto the desk
@@ -2217,6 +2248,17 @@ export class Flow {
     // the mold stays off the desk until the powder is ready (showMold): the mortar has the middle of the table to itself till then.
     // Made (and its shaders warmed) now, so it pops in later without a hitch.
     this.mold.visible = false; this.warm([this.mold]);
+    this.moldRim = 0.036;                                                     // where the lid shuts (above the mold's origin)
+    const mold = this.mold;
+    loadTool('mold_' + (BOMB_OF_SHAPE[this.s.recipe.shape] || 'silent')).then(m => {   // the stone mold in the recipe's own shape
+      if (!m || mold !== this.mold) return;
+      const base = m.getObjectByName('Mold_Base'), lid = m.getObjectByName('Mold_Lid'), powder = m.getObjectByName('Mold_Powder');
+      if (!base || !lid) return;
+      this.useModel(mold, base); this.moldRim = base.position.y;                // the base's rim (its cavity goes down from there)
+      lid.removeFromParent(); lid.position.set(0, 0, 0); this.moldLidModel = lid;
+      if (powder) { powder.removeFromParent(); powder.position.y -= base.position.y; this.moldPowderModel = powder; }
+      this.warm([mold, lid, powder]);                                         // ready (shaders + textures) before it appears
+    });
     this.zones.mold = { obj: this.mold, off: V(0, 0.03, 0), r: 0.1, hover: 0.13 };
   }
   showMold() {               // the powder is done: the mold appears on the desk with a soft sparkle, ready for the pour
@@ -2237,9 +2279,18 @@ export class Flow {
     this.setGuide(null);
     this.forceRelease(this.mortar); this.setGrabEnabled(this.mortar, false); this.goHome(this.mortar);
     this.contents.visible = false;
-    this.fill = new THREE.Mesh(new THREE.CircleGeometry(0.068, 28).rotateX(-Math.PI / 2), mat(this.s.recipe.powder, { roughness: 1 }));
-    this.fill.position.y = 0.022; this.mold.add(this.fill);
-    this.lid = this.make('moldLid', PH.lid); this.lid.position.copy(this.group.worldToLocal(wp(this.mold, V(0, LID_UP, 0)))); this.group.add(this.lid);
+    this.mortarPowder && (this.mortarPowder.visible = false);
+    const pw = this.moldPowderModel;
+    if (pw) {                                                                  // the mold module's powder heap fills the cavity from the bottom up
+      this.fill = new THREE.Group(); this.fill.position.y = this.moldRim; this.fill.add(pw); this.mold.add(this.fill);
+      pw.geometry.computeBoundingBox(); const y0 = pw.position.y, lo = pw.geometry.boundingBox.min.y;
+      this.tween(0.5, k => { const f = Math.max(0.02, ease.out(k)); pw.scale.y = f; pw.position.y = y0 + lo - lo * f; });
+    } else {
+      this.fill = new THREE.Mesh(new THREE.CircleGeometry(0.068, 28).rotateX(-Math.PI / 2), mat(this.s.recipe.powder, { roughness: 1 }));
+      this.fill.position.y = 0.022; this.mold.add(this.fill);
+    }
+    this.lid = this.make('moldLid', PH.lid); this.useModel(this.lid, this.moldLidModel);
+    this.lid.position.copy(this.group.worldToLocal(wp(this.mold, V(0, this.moldRim + LID_UP - 0.036, 0)))); this.group.add(this.lid);
     this.lidPressT = 0;
     this.setHint('06 Press it together', 'Put your hands on the mold and press down to close the lid. (PC: click the lid or press Space)');
     this.setMarkers([this.lid]); this.stageSay('press');
@@ -2248,7 +2299,7 @@ export class Flow {
   closeLid() {
     if (this.s.step !== 'press') return;
     this.s.step = 'closing'; Foley.press(wp(this.mold));                     // 꾸욱
-    const p0 = this.lid.position.clone(), p1 = this.group.worldToLocal(wp(this.mold, V(0, 0.036, 0)));
+    const p0 = this.lid.position.clone(), p1 = this.group.worldToLocal(wp(this.mold, V(0, this.moldRim, 0)));
     this.tween(0.5, k => this.lid.position.lerpVectors(p0, p1, ease.inOut(k)), () => {
       this.fx.emit(wp(this.mold, V(0, 0.04, 0)), { color: '#ffffff', count: 30, speed: 0.4, life: 0.6, kind: 'dust', size: 1.2 });
       this.s.step = 'open';
