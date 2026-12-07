@@ -73,9 +73,9 @@ var t = {
 	...e
 }), u = {
 	grab: {
-		title: "집기",
+		title: "Grab",
 		en: "Grab",
-		hint: "재료를 쥐거나 집어서 당기세요",
+		hint: "Grab or pinch an ingredient and pull",
 		duration: 2.6,
 		view: {
 			yaw: 55,
@@ -203,9 +203,9 @@ var t = {
 		]
 	},
 	pinch: {
-		title: "집어 들기",
+		title: "Pinch",
 		en: "Pinch",
-		hint: "엄지와 검지 끝을 맞대어 집으세요",
+		hint: "Touch your thumb and index fingertips together",
 		duration: 2,
 		view: {
 			yaw: 90,
@@ -354,8 +354,8 @@ var t = {
 		]
 	},
 	pluck: {
-		title: "잎·꽃잎 떼기",
-		hint: "엄지와 검지로 집고 위로 떼어내세요",
+		title: "Pluck",
+		hint: "Pinch with thumb and index, then pull up",
 		duration: 2.4,
 		view: {
 			yaw: 55,
@@ -498,9 +498,9 @@ var t = {
 		]
 	},
 	cut: {
-		title: "손질하기",
+		title: "Prep",
 		en: "Prep",
-		hint: "칼을 눕혀 쥐고 위아래로 썰기",
+		hint: "Hold the knife flat and slice up and down",
 		duration: 2.2,
 		view: {
 			yaw: 42,
@@ -623,8 +623,8 @@ var t = {
 		]
 	},
 	squeeze: {
-		title: "즙 짜기",
-		hint: "감싸 쥔 손을 꽉 쥐어 짜세요",
+		title: "Squeeze",
+		hint: "Close your hand tight to squeeze",
 		duration: 2.2,
 		view: {
 			yaw: 55,
@@ -744,9 +744,9 @@ var t = {
 		]
 	},
 	snap: {
-		title: "부러뜨리기",
+		title: "Snap",
 		en: "Snap",
-		hint: "양손으로 쥐고 가운데를 아래로 꺾으세요",
+		hint: "Hold with both hands and bend the middle down",
 		duration: 2.2,
 		view: {
 			yaw: 0,
@@ -945,8 +945,8 @@ var t = {
 		]
 	},
 	tear: {
-		title: "찢기",
-		hint: "양손으로 집고 앞뒤로 엇갈려 당기세요",
+		title: "Tear",
+		hint: "Pinch with both hands and pull in opposite directions",
 		duration: 2.6,
 		props: {
 			halfL: {
@@ -1154,9 +1154,9 @@ var t = {
 		]
 	},
 	pour: {
-		title: "쏟기",
+		title: "Pour",
 		en: "Pour",
-		hint: "손목을 안쪽으로 기울이세요",
+		hint: "Tilt your wrist inward",
 		duration: 3,
 		props: {
 			bottle: {
@@ -1349,9 +1349,9 @@ var t = {
 		]
 	},
 	pound: {
-		title: "빻기",
+		title: "Grind",
 		en: "Grind",
-		hint: "절굿공이를 쥐고 빙글빙글 돌리세요",
+		hint: "Hold the pestle and turn it round and round",
 		duration: 2.4,
 		view: {
 			yaw: 40,
@@ -1540,9 +1540,9 @@ var t = {
 		]
 	},
 	press: {
-		title: "양손 모으기",
+		title: "Press",
 		en: "Press",
-		hint: "양손으로 누르거나 감싸세요",
+		hint: "Press or cup with both hands",
 		duration: 2.2,
 		props: { mold: {
 			type: "mold",
@@ -1793,8 +1793,8 @@ var t = {
 		]
 	},
 	wrap: {
-		title: "포장지로 감싸기",
-		hint: "양손으로 선물을 감싸듯 모으세요",
+		title: "Wrap",
+		hint: "Bring both hands together around the gift",
 		duration: 2.4,
 		props: { gift: {
 			type: "gift",

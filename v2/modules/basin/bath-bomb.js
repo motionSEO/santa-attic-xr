@@ -10,12 +10,12 @@ import { makeShapedBomb } from './bomb-shapes.js';
 // 크리스마스 배스밤 6종 — 모양은 bomb-shapes.js, 색은 물에 풀릴 때 번지는 물감 (사진 참고)
 //   shell: 겉색(부스러기 · 칩 아이콘) · speck: 가루 알갱이 · dye: 물에 번지는 색 차례 · glitter: 반짝이 (없으면 물감색)
 export const BOMB_PRESETS = [
-  { id: 'tree',        name: '크리스마스 트리', icon: '🎄', shell: '#7cc462', speck: '#b8692c', dye: ['#4fb32a', '#b8db3a', '#2e9a3a', '#8fd84a'], glitter: '#d08a3c' },
-  { id: 'santa',       name: '산타',           icon: '🎅', shell: '#f2949c', speck: '#ffffff', dye: ['#ff3f94', '#ff8a2a', '#ffc83a', '#ff5fae', '#e0a030'], glitter: '#f2c35a', multi: 'around' },   // 분홍 · 주황 · 노랑 + 금색 펄
-  { id: 'gingerbread', name: '진저브레드',     icon: '🍪', shell: '#eda22a', speck: '#8a4a1c', dye: ['#f2a514', '#ffcf3a', '#e07a12'], glitter: '#ffb84a' },
-  { id: 'snowflake',   name: '눈꽃',           icon: '❄️', shell: '#eef6f6', speck: '#9fd8ee', dye: ['#2fa8ec', '#e8f6ff', '#7fd4f5', '#1f7fd8'] },
-  { id: 'starry',      name: '별밤',           icon: '⭐', shell: '#6f78e6', speck: '#e8e8ff', dye: ['#2a3cff', '#22c8ff', '#ff3fb8', '#7a4cff', '#18b0ff', '#ff6fd0'], glitter: '#e8ecff', multi: 'around' },   // 둘레 전체로 여러 색
-  { id: 'snowman',     name: '눈사람',         icon: '⛄', shell: '#f4f2ec', speck: '#ffffff', dye: ['#1f3cff', '#00b8e8', '#18c43c', '#ffc800', '#ff2a3c', '#ff3aa8', '#9a2aff'], multi: true },   // multi: 여러 색이 한쪽으로 한꺼번에 무지개처럼
+  { id: 'tree',        name: 'Christmas Tree', icon: '🎄', shell: '#7cc462', speck: '#b8692c', dye: ['#4fb32a', '#b8db3a', '#2e9a3a', '#8fd84a'], glitter: '#d08a3c' },
+  { id: 'santa',       name: 'Santa',           icon: '🎅', shell: '#f2949c', speck: '#ffffff', dye: ['#ff3f94', '#ff8a2a', '#ffc83a', '#ff5fae', '#e0a030'], glitter: '#f2c35a', multi: 'around' },   // 분홍 · 주황 · 노랑 + 금색 펄
+  { id: 'gingerbread', name: 'Gingerbread',     icon: '🍪', shell: '#eda22a', speck: '#8a4a1c', dye: ['#f2a514', '#ffcf3a', '#e07a12'], glitter: '#ffb84a' },
+  { id: 'snowflake',   name: 'Snowflake',           icon: '❄️', shell: '#eef6f6', speck: '#9fd8ee', dye: ['#2fa8ec', '#e8f6ff', '#7fd4f5', '#1f7fd8'] },
+  { id: 'starry',      name: 'Starry Night',           icon: '⭐', shell: '#6f78e6', speck: '#e8e8ff', dye: ['#2a3cff', '#22c8ff', '#ff3fb8', '#7a4cff', '#18b0ff', '#ff6fd0'], glitter: '#e8ecff', multi: 'around' },   // 둘레 전체로 여러 색
+  { id: 'snowman',     name: 'Snowman',         icon: '⛄', shell: '#f4f2ec', speck: '#ffffff', dye: ['#1f3cff', '#00b8e8', '#18c43c', '#ffc800', '#ff2a3c', '#ff3aa8', '#9a2aff'], multi: true },   // multi: 여러 색이 한쪽으로 한꺼번에 무지개처럼
 ];
 
 export const BOMB = {

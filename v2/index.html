@@ -69,25 +69,25 @@
 <body>
 <div id="app"></div>
 
-<div id="loading"><div style="color:#ffd9a8;font-size:14px">작업실 불러오는 중…</div><div id="bar"><i></i></div></div>
+<div id="loading"><div style="color:#ffd9a8;font-size:14px">Loading the workshop…</div><div id="bar"><i></i></div></div>
 
 <div id="hud">
   <div class="panel">
-    <h1>Santa Attic · 1인칭</h1>
+    <h1>Santa Attic · First person</h1>
     <div class="row" id="cams"></div>
-    <label class="slider">밝기 <input id="exp" type="range" min="0.2" max="3" step="0.05" value="1.23"><b id="expv">1.23</b></label>
-    <label class="slider">블룸 <input id="blm" type="range" min="0" max="0.8" step="0.02" value="0.16"><b id="blmv">0.16</b></label>
-    <label class="slider">조명 <input id="lit" type="range" min="0.2" max="3" step="0.05" value="1"><b id="litv">1.00</b></label>
+    <label class="slider">Brightness <input id="exp" type="range" min="0.2" max="3" step="0.05" value="1.23"><b id="expv">1.23</b></label>
+    <label class="slider">Bloom <input id="blm" type="range" min="0" max="0.8" step="0.02" value="0.16"><b id="blmv">0.16</b></label>
+    <label class="slider">Lights <input id="lit" type="range" min="0.2" max="3" step="0.05" value="1"><b id="litv">1.00</b></label>
     <div class="row" style="margin-top:8px">
-      <button id="mode" aria-pressed="true">1인칭 걷기</button>
-      <button id="shadows" aria-pressed="false">그림자</button>
-      <button id="music" aria-pressed="true">음악</button>
+      <button id="mode" aria-pressed="true">Walk</button>
+      <button id="shadows" aria-pressed="false">Shadows</button>
+      <button id="music" aria-pressed="true">Music</button>
     </div>
   </div>
 </div>
 <div id="start">
   <img class="logo" src="assets/ui/dear-stranger-logo.png" alt="Dear Stranger">
-  <button id="startBtn" type="button" disabled aria-label="시작하기"><img src="assets/ui/start-button.png" alt="START"></button>
+  <button id="startBtn" type="button" disabled aria-label="Start"><img src="assets/ui/start-button.png" alt="START"></button>
 </div>
 <div id="cross"></div>
 <div id="toast"></div>
@@ -203,10 +203,10 @@ const B2T = (p) => new THREE.Vector3(p[0], p[2], -p[1]);
 
 // spawn points (eye position + look target, from the Blender cameras)
 const VIEWS = {
-  '시작 위치': { pos:[1.07, 0.0, 1.60], target:[-0.5, 0.08, 1.05] },
-  '창문':     { pos:[0.45, 0.05, 1.50], target:[-1.05, 0.03, 1.55] },
-  '벽난로':   { pos:[0.15, 0.42, 1.55], target:[-0.52, 1.45, 0.72] },
-  '옷걸이':   { pos:[1.55, 0.70, 1.45], target:[1.92, 1.98, 1.10] }
+  'Start': { pos:[1.07, 0.0, 1.60], target:[-0.5, 0.08, 1.05] },
+  'Window':   { pos:[0.45, 0.05, 1.50], target:[-1.05, 0.03, 1.55] },
+  'Fireplace': { pos:[0.15, 0.42, 1.55], target:[-0.52, 1.45, 0.72] },
+  'Coat rack': { pos:[1.55, 0.70, 1.45], target:[1.92, 1.98, 1.10] }
 };
 
 const P = {
@@ -1119,7 +1119,7 @@ function onRoom(gltf) {
   { const rolls = root.getObjectByName('PaperRollRack'); if (rolls) rolls.visible = false; }   // shown on the wrapping table (conveyor.js)
   if (HerbGarden) try {   // herbs.js: edit there, both pages follow
     let picked = 0;
-    garden = new HerbGarden(root, scene, { colliders: [root], onHarvest: (label, k, it) => toast(`${label} ${it?.count || 1}개 채취 · 모두 ${picked += (it?.count || 1)}개`) });
+    garden = new HerbGarden(root, scene, { colliders: [root], onHarvest: (label, k, it) => toast(`Picked ${it?.count || 1} ${label} · ${picked += (it?.count || 1)} in total`) });
     garden.attachHands(renderer, rig);
     garden.enableMouse(renderer.domElement, camera, 0);   // desktop: left button on a plant/mug; right-drag = look
     if (MugModule && !V2_NO_SIDE_DESK) window.__mug = new MugModule(root, scene, garden, camera);   // mug.js: cocoa, steam, drink at the mouth
@@ -1313,7 +1313,7 @@ function onRoom(gltf) {
     window.__flow = flow;
   }).catch(e => { console.error(e); showErr('flow: ' + e.message); });
 }
-const onRoomErr = (e) => { sceneReady = true; showErr('GLB 로드 실패: ' + (e?.message || e) + '\n→ room.glb.js (또는 room.glb) 파일이 index.html 옆에 있어야 해요.');
+const onRoomErr = (e) => { sceneReady = true; showErr('Failed to load the GLB: ' + (e?.message || e) + '\n→ room.glb.js (or room.glb) must sit next to index.html.');
   document.getElementById('loading').classList.add('done'); };
 window.BIN.room.then(buf => loader.parse(buf, '', onRoom, onRoomErr), onRoomErr);
 
@@ -1333,7 +1333,7 @@ litEl.oninput = () => {
 const modeBtn = document.getElementById('mode');
 modeBtn.onclick = () => {
   walkMode = !walkMode;
-  modeBtn.textContent = walkMode ? '1인칭 걷기' : '자유 비행';
+  modeBtn.textContent = walkMode ? 'Walk' : 'Free fly';
   modeBtn.setAttribute('aria-pressed', String(walkMode));
   if (walkMode) { const fy = colliders.length ? floorAt(camera.position.x, camera.position.y - P.eye, camera.position.z) : null;
     if (fy !== null) P.feet.set(camera.position.x, fy, camera.position.z); }

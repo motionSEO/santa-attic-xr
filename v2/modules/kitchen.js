@@ -47,11 +47,11 @@ const boxOf = (sx, sy, sz) => new THREE.Box3(new THREE.Vector3(-sx / 2, -sy / 2,
 
 // ---------------------------------------------------------------- bottles (BOTTLES is kept for anything that reads the names / colours)
 const BOTTLES = {   // word/word2 = label lines, sub = small line, fill = colour, kind = liquid | powder
-  coconut:  { word: 'coconut', word2: 'oil',   sub: '코코넛 오일 · 액체', kind: 'liquid', fill: 0xffd488, emissive: 0x5a3a10 },
-  benzoin:  { word: 'benzoin', word2: '',      sub: '벤조인 · 액체', kind: 'liquid', fill: 0xb8651e, emissive: 0x3a1c06 },
-  fairy:    { word: 'fairy',   word2: 'sugar', sub: '요정설탕 · 가루', kind: 'powder', fill: 0xffc6e0, emissive: 0x4a2a3a, sparkle: '#ffffff' },
-  stardust: { word: 'star',    word2: 'dust',  sub: '별가루 · 가루', kind: 'powder', fill: 0xa9c4ff, emissive: 0x1e2a58, sparkle: '#fff6c0' },
-  turmeric: { word: 'turmeric', word2: '',     sub: '강황 · 가루', kind: 'powder', fill: 0xe0a014, emissive: 0x3a2804, sparkle: null },
+  coconut:  { word: 'coconut', word2: 'oil',   sub: 'Coconut Oil · liquid', kind: 'liquid', fill: 0xffd488, emissive: 0x5a3a10 },
+  benzoin:  { word: 'benzoin', word2: '',      sub: 'Benzoin · liquid', kind: 'liquid', fill: 0xb8651e, emissive: 0x3a1c06 },
+  fairy:    { word: 'fairy',   word2: 'sugar', sub: 'Fairy Sugar · powder', kind: 'powder', fill: 0xffc6e0, emissive: 0x4a2a3a, sparkle: '#ffffff' },
+  stardust: { word: 'star',    word2: 'dust',  sub: 'Star Powder · powder', kind: 'powder', fill: 0xa9c4ff, emissive: 0x1e2a58, sparkle: '#fff6c0' },
+  turmeric: { word: 'turmeric', word2: '',     sub: 'Turmeric · powder', kind: 'powder', fill: 0xe0a014, emissive: 0x3a2804, sparkle: null },
 };
 // v2: every ingredient bottle is the oil-bottle-pack bottle (modules/oil-bottle.js): frosted squircle glass, coloured
 // contents that stay level, a cork that pops off when the bottle is picked up, and a paper name tag (Post) wrapped round it.
