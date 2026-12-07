@@ -483,8 +483,9 @@ const PH = {
     const flaps = [];
     [0, Math.PI / 2, Math.PI, Math.PI * 1.5].forEach((a, i) => {
       const piv = new THREE.Group(); piv.rotation.y = a; piv.position.set(Math.cos(a) * B / 2, 0.002 + i * 0.0004, -Math.sin(a) * B / 2); g.add(piv);
-      const wall = mesh(new THREE.PlaneGeometry(Hh, B).rotateX(-Math.PI / 2).translate(Hh / 2, 0, 0), m); piv.add(wall);
-      const hinge = new THREE.Group(); hinge.position.x = Hh + i * 0.0014; piv.add(hinge);
+      const W = Hh + i * 0.0014;                                             // later flaps sit a hair higher (no z-fight); the wall reaches the hinge so there is no gap at the fold
+      const wall = mesh(new THREE.PlaneGeometry(W, B).rotateX(-Math.PI / 2).translate(W / 2, 0, 0), m); piv.add(wall);
+      const hinge = new THREE.Group(); hinge.position.x = W; piv.add(hinge);
       const top = mesh(new THREE.PlaneGeometry(T, B).rotateX(-Math.PI / 2).translate(T / 2, 0, 0), m); hinge.add(top);
       const tab = mesh(new THREE.BoxGeometry(0.018, 0.008, 0.05), mat(0xffd34d, { emissive: new THREE.Color(0x664400) }), 'FoldTab');
       tab.material.visible = false;                                          // not drawn: an invisible grab target at the flap's end (ring marks it)
@@ -492,6 +493,13 @@ const PH = {
       flaps.push({ piv, hinge, tab });
     });
     g.userData.flaps = flaps;
+    // one continuous sheet: every panel takes its texture coordinates from where it lies on the flat cross, so the pattern
+    // runs on across the folds instead of restarting on each panel
+    g.updateMatrixWorld(true); const pv = new THREE.Vector3();
+    g.traverse(o => { if (!o.isMesh || o.material !== m) return;
+      const P = o.geometry.attributes.position, U = o.geometry.attributes.uv;
+      for (let k = 0; k < P.count; k++) { pv.fromBufferAttribute(P, k).applyMatrix4(o.matrixWorld); U.setXY(k, pv.x / B + 0.5, -pv.z / B + 0.5); }
+      U.needsUpdate = true; });
     const spool = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.03, 16).rotateZ(Math.PI / 2), mat(0xd8a63a, { metalness: 0.4, roughness: 0.35, emissive: new THREE.Color(0x332200) }), 'RibbonSpool');
     spool.position.set(0, Hh + 0.03, 0); spool.visible = false; g.add(spool);
     g.userData.spool = spool;
