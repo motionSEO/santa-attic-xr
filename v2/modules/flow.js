@@ -2197,7 +2197,7 @@ export class Flow {
   toPour() {
     this.s.step = 'pour';
     this.setGrabEnabled(this.mortar, true); this.forceRelease(this.pestle); this.goHome(this.pestle);
-    this.setHint('06 Pour into the mold', 'Pick up the mortar and tilt it over the mold on the left to pour the powder. (PC: drag the mortar over the mold and hold R)');
+    this.setHint('06 Pour into the mold', 'Pick up the mortar and tilt it over the mold that just appeared beside it to pour the powder. (PC: drag the mortar over the mold and hold R)');
     this.setMarkers([this.mortar]); this.stageSay('pour');
   }
   moldFilled() {
