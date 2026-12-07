@@ -33,6 +33,7 @@ export function expandRoom(THREE, root, PLAY_AREA) {
   const DOOR_M = new THREE.Matrix4().makeTranslation(DOOR_NEW.x, 0, DOOR_NEW.z)
     .multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2)).multiply(new THREE.Matrix4().makeTranslation(-DOOR_OLD.x, 0, -DOOR_OLD.z));
 
+  const DOOR_W = 1.05, DOOR_H = 1.95;               // the door opening (was 0.69 x 1.75)
   const V = new THREE.Vector3();
   const editVerts = (o, fn) => {                       // fn(worldVec) edits in place
     o.updateWorldMatrix(true, false);
@@ -65,6 +66,47 @@ export function expandRoom(THREE, root, PLAY_AREA) {
       else v.z = Wz(v.z);
       v.x = Sx(v.x);
     }); } }
+  // the front wall's two flat faces were one fan of triangles around the old window and door openings. With the window
+  // grown and centred, some of those triangles ran across the top of the glass (seen as a dark slanted band through the
+  // frost). The faces are rebuilt: the wall rectangle with the window arch as its only hole (UVs fitted to the old ones).
+  { const w = byName('WestWallRound'); if (w && w.isMesh && w.geometry.index) {
+    w.updateWorldMatrix(true, false);
+    const g = w.geometry, P = g.attributes.position, UV = g.attributes.uv, I = Array.from(g.index.array), inv = w.matrixWorld.clone().invert();
+    const W = i => new THREE.Vector3().fromBufferAttribute(P, i).applyMatrix4(w.matrixWorld);
+    const keep = [], side = { in: new Map(), out: new Map() }, tri = new THREE.Triangle(), nrm = new THREE.Vector3();
+    for (let t = 0; t < I.length; t += 3) { const v = I.slice(t, t + 3), p = v.map(W);
+      tri.set(...p).getNormal(nrm);
+      if (Math.abs(nrm.x) > 0.99 && p[0].x < -1.5) { const s = Math.abs(p[0].x - (-2.09 - (D - 0.994))) < 0.03 ? side.in : side.out; v.forEach((i, k) => s.set(i, p[k])); }
+      else keep.push(...v); }
+    const fit = m => {                                 // uv = a z + b y + c, least squares
+      const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], bu = [0, 0, 0], bv = [0, 0, 0];
+      for (const [i, p] of m) { const r = [p.z, p.y, 1]; for (let a = 0; a < 3; a++) { for (let b = 0; b < 3; b++) A[a][b] += r[a] * r[b]; bu[a] += r[a] * UV.getX(i); bv[a] += r[a] * UV.getY(i); } }
+      const M = new THREE.Matrix3().set(...A[0], ...A[1], ...A[2]).invert(), cu = new THREE.Vector3(...bu).applyMatrix3(M), cv = new THREE.Vector3(...bv).applyMatrix3(M);
+      return (z, y) => [cu.x * z + cu.y * y + cu.z, cv.x * z + cv.y * y + cv.z]; };
+    if (UV && side.in.size > 8 && side.out.size > 8) {
+      const pts = [...side.out.values()], zs = pts.map(p => p.z), ys = pts.map(p => p.y);
+      const z0 = Math.min(...zs), z1 = Math.max(...zs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      const hole = [], seen = new Set();
+      for (const p of pts) { const k = p.z.toFixed(3) + ',' + p.y.toFixed(3);
+        if (p.z > edgeR - 0.1 && p.z < edgeL + 0.1 && p.y > 0.3 && !seen.has(k)) { seen.add(k); hole.push(new THREE.Vector2(p.z, p.y)); } }
+      const hc = hole.reduce((a, q) => a.add(q), new THREE.Vector2()).divideScalar(hole.length);
+      hole.sort((a, b) => Math.atan2(a.y - hc.y, a.x - hc.x) - Math.atan2(b.y - hc.y, b.x - hc.x));
+      const outer = [new THREE.Vector2(z0, y0), new THREE.Vector2(z1, y0), new THREE.Vector2(z1, y1), new THREE.Vector2(z0, y1)];
+      const faces = THREE.ShapeUtils.triangulateShape(outer, [hole]), all = outer.concat(hole), flip = w.matrixWorld.determinant() < 0;
+      const pos = [], nor = [], uvs = [], idx = [];
+      for (const [m, sgn] of [[side.in, 1], [side.out, -1]]) {
+        const x = [...m.values()][0].x, f = fit(m), base = (P.count + pos.length / 3);
+        for (const q of all) { V.set(x, q.y, q.x).applyMatrix4(inv); pos.push(V.x, V.y, V.z); const nl = new THREE.Vector3(sgn, 0, 0).transformDirection(inv); nor.push(nl.x, nl.y, nl.z); uvs.push(...f(q.x, q.y)); }
+        for (const [a, b, c] of faces) { const A2 = all[a], B2 = all[b], C2 = all[c];
+          const cross = (B2.x - A2.x) * (C2.y - A2.y) - (B2.y - A2.y) * (C2.x - A2.x);   // in (z, y): + means normal -x
+          if (((cross > 0) === (sgn < 0)) !== flip) idx.push(base + a, base + b, base + c); else idx.push(base + a, base + c, base + b); } }
+      for (const [k, a] of Object.entries(g.attributes)) {
+        const add = k === 'position' ? pos : k === 'normal' ? nor : (k === 'uv' || k === 'uv1') ? uvs : null;
+        const arr = new a.array.constructor(a.array.length + all.length * 2 * a.itemSize); arr.set(a.array);
+        if (add) arr.set(add, a.array.length);
+        g.setAttribute(k, new THREE.BufferAttribute(arr, a.itemSize, a.normalized)); }
+      g.setIndex(keep.concat(idx)); g.computeBoundingBox(); g.computeBoundingSphere();
+    } } }
   const ROOF = /^(RoofGable|RidgeBeam|Rafter_[SN]\d|Collar\d|CabinCeiling)$/;
   const rafters = [];
   for (const o of [...root.children]) { if (!ROOF.test(o.name)) continue; done.add(o);
@@ -154,8 +196,25 @@ export function expandRoom(THREE, root, PLAY_AREA) {
   // ---- 2b. the door: to the front end of the right wall (turned 90 deg). The old opening in the front wall is closed up;
   // the right wall gets an opening. Santa's way in and out is worked out from the door leaf (modules/flow.js).
   { const leaf = byName('DoorLeaf'); if (leaf) leaf.quaternion.identity();       // closed (its pivot is the hinge)
-    for (const o of [...root.children]) if (/^Door(Frame|Liner)_[LRT]$|^Door(Leaf|Threshold|SnowRamp)$/.test(o.name)) {
-      moveW(o, -D, 0, 0); o.updateMatrix(); o.applyMatrix4(DOOR_M); done.add(o); }
+    const parts = [...root.children].filter(o => /^Door(Frame|Liner)_[LRT]$|^Door(Leaf|Threshold|SnowRamp)$/.test(o.name));
+    parts.forEach(o => moveW(o, -D, 0, 0)); root.updateMatrixWorld(true);
+    // bigger, so Santa (1.62 m, ~0.9 m across the shoulders) walks straight through facing ahead: 0.69 x 1.75 -> DOOR_W x DOOR_H.
+    // Done in the old (front wall) frame where the parts are unrotated: posts move out, bars / leaf / sill / ramp get wider,
+    // posts and the leaf get taller, the top bars move up. The knobs keep their size.
+    const lf = byName('DoorLeaf'), lt = byName('DoorLiner_T');
+    if (lf && lt) {
+      const lb0 = new THREE.Box3().setFromObject(lf), W0 = lb0.max.z - lb0.min.z, H0 = new THREE.Box3().setFromObject(lt).min.y, zc = (lb0.min.z + lb0.max.z) / 2;
+      const dW = DOOR_W - W0, dH = DOOR_H - H0;
+      for (const o of parts) {
+        const b = new THREE.Box3().setFromObject(o), c = b.getCenter(new THREE.Vector3()), sz = b.getSize(new THREE.Vector3()), dz = c.z - zc;
+        const wide = sz.z > W0 * 0.8, tall = sz.y > H0 * 0.8, low = /Threshold|SnowRamp/.test(o.name);
+        const sZ = wide ? (sz.z + dW) / sz.z : 1, sY = tall && !low ? (sz.y + dH) / sz.y : 1;
+        const t = new THREE.Vector3(c.x, tall && !low ? b.min.y + sz.y * sY / 2 : low ? c.y : c.y + dH, wide ? c.z : zc + Math.sign(dz) * (Math.abs(dz) + dW / 2));
+        o.position.set(t.x - (c.x - o.position.x), t.y - sY * (c.y - o.position.y), t.z - sZ * (c.z - o.position.z));
+        o.scale.multiply(new THREE.Vector3(1, sY, sZ));
+        if (o === lf) for (const k of o.children) if (/Knob/.test(k.name)) k.scale.multiply(new THREE.Vector3(1, 1 / sY, 1 / sZ));
+      } }
+    for (const o of parts) { o.updateMatrix(); o.applyMatrix4(DOOR_M); done.add(o); }
     if (leaf) leaf.userData.closedQ = leaf.quaternion.clone();
     root.updateMatrixWorld(true);
     const lb = new THREE.Box3(); ['DoorLiner_L', 'DoorLiner_R', 'DoorLiner_T'].forEach(n => { const o = byName(n); if (o) lb.expandByObject(o); });
