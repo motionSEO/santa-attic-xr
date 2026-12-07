@@ -121,6 +121,34 @@ export function expandRoom(THREE, root, PLAY_AREA) {
     const M = new THREE.Matrix4().makeTranslation(P.x, 0, P.z).multiply(new THREE.Matrix4().makeScale(k, k, k)).multiply(new THREE.Matrix4().makeTranslation(-P.x, 0, -P.z));
     for (const n of ['Fire', 'ChimneyStack', 'ChimneyFlash', 'Cylinder001', 'Torus013', 'CTRL_garland', 'CTRL_baubles', 'CTRL_stock_red', 'CTRL_stock_cream', 'HearthFire']) {
       const o = byName(n); if (o && o.parent === root) o.applyMatrix4(M); } } }
+  // where the chimney goes through the sloped ceiling: a timber collar lying on the roof slope around the stack (a wide frame on the
+  // ceiling and a narrower one stepped down below it), so the stack meets the ceiling in a frame instead of just piercing it
+  { const st = byName('ChimneyStack'), wf = byName('WallFrame'); let tm = null; wf?.traverse(m => { if (!tm && m.isMesh) tm = m.material; });
+    if (st && tm) { root.updateMatrixWorld(true);
+      const a = Math.atan2(3.90 - 2.07, Mz(1.87) - Z0), roofY = z => 3.90 - (z - Z0) * Math.tan(a);
+      // the column is turned a little (its node is rotated) and wider at the hood: frame the column's own cross-section, in its own axes
+      const ex = new THREE.Vector3(1, 0, 0).transformDirection(st.matrixWorld); ex.y = 0; ex.normalize();
+      const U = ex, W2 = new THREE.Vector3(-ex.z, 0, ex.x), SP = st.geometry.attributes.position;
+      let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+      for (let i = 0; i < SP.count; i++) { V.fromBufferAttribute(SP, i).applyMatrix4(st.matrixWorld); if (V.y < 1.95 || V.y > 4.5) continue;   // the column, above the hood's taper
+        const u = V.x * U.x + V.z * U.z, v = V.x * W2.x + V.z * W2.z; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+      const N = new THREE.Vector3(0, Math.cos(a), Math.sin(a));                      // roof normal (pointing down into the room is -N)
+      const at = (u, v) => U.clone().multiplyScalar(u).add(W2.clone().multiplyScalar(v));
+      const g = new THREE.Group(); g.name = 'ChimneyCollar';
+      const ring = (w, th, drop) => {
+        // a board along the direction d (U or W2), centred at (u, v), lying on the ceiling slope just under it
+        const board = (d, len, u, v) => {
+          const X = d.clone().addScaledVector(N, -d.dot(N)).normalize(), Z = new THREE.Vector3().crossVectors(X, N).normalize();
+          const m = new THREE.Mesh(new THREE.BoxGeometry(len, th, w), tm); m.castShadow = m.receiveShadow = true;
+          const c = at(u, v); c.y = roofY(c.z); c.addScaledVector(N, -(th / 2 + drop));
+          m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, N, Z)); m.position.copy(c); g.add(m); };
+        const k = 1 / Math.max(0.3, Math.abs(Math.cos(a)));                       // boards running down the slope are longer
+        const LU = (u1 - u0 + 2 * w) * (Math.abs(U.z) > 0.5 ? k : 1), LV = (v1 - v0 + 2 * w) * (Math.abs(W2.z) > 0.5 ? k : 1);
+        board(U, LU, (u0 + u1) / 2, v0 - w / 2); board(U, LU, (u0 + u1) / 2, v1 + w / 2);
+        board(W2, LV, u0 - w / 2, (v0 + v1) / 2); board(W2, LV, u1 + w / 2, (v0 + v1) / 2);
+      };
+      ring(0.10, 0.05, 0.0); ring(0.06, 0.035, 0.035);
+      root.add(g); done.add(g); } }
 
   // ---- 2b. the door: to the front end of the right wall (turned 90 deg). The old opening in the front wall is closed with a piece
   // of the same wall; the right wall gets an opening. Santa's way in and out is worked out from the door leaf (modules/flow.js).
@@ -173,7 +201,7 @@ export function expandRoom(THREE, root, PLAY_AREA) {
   // ---- 3. the window: moves with the front wall and grows 1.5x; no bars, no snow on the bars, frosted pane
   for (const n of ['ArchMuntin_V1', 'ArchMuntin_V2', 'ArchMuntin_H1', 'ArchMuntin_H2', 'ArchMuntin_H3', 'ArchMuntin_H4', 'ArchMuntin_Spring', 'WindowSnow']) {
     const o = byName(n); if (o) { o.visible = false; done.add(o); } }
-  const winScale = ['RoundGlass', 'RoundRing', 'WinSill', 'XmasLights'];                 // reshaped: every vertex
+  const winScale = ['RoundGlass', 'RoundRing', 'WinSill'];                 // reshaped: every vertex
   for (const n of winScale) { const o = byName(n); if (!o) continue; done.add(o);
     for (const m of meshes(o)) {
       const mb = new THREE.Box3().setFromObject(m), ms = mb.getSize(new THREE.Vector3());
@@ -184,7 +212,7 @@ export function expandRoom(THREE, root, PLAY_AREA) {
   { // the sill: a flat board, put under the new glass bottom
     const s = byName('WinSill'); if (s) { const bb = new THREE.Box3().setFromObject(s), [, yb] = winYZ(0.775, 0.5); moveW(s, 0, yb - bb.max.y, 0); } }
   // things hanging on the window / its wall keep their place relative to the window (moved, not resized)
-  const winMove = ['CTRL_wreath', 'CTRL_garland_window', 'WindowSwitch'];
+  const winMove = ['CTRL_garland_window', 'WindowSwitch'];
   for (const n of winMove) { const o = byName(n); if (!o) continue; done.add(o);
     const bb = new THREE.Box3().setFromObject(o), c = bb.isEmpty() ? o.getWorldPosition(new THREE.Vector3()) : bb.getCenter(new THREE.Vector3());
     let [z, y] = winYZ(c.y, c.z);
@@ -205,6 +233,36 @@ export function expandRoom(THREE, root, PLAY_AREA) {
       moveW(o, -D, c.y * (ROD_Y / ROD_Y0 - 1), curZ(c.z) - c.z);
     } else moveW(o, -D, ROD_Y - ROD_Y0, curZ(c.z) - c.z);
   }
+  // the wreath hangs at the top centre of the window, on the frame (not in the middle of the glass)
+  { const w = byName('CTRL_wreath'); if (w) { done.add(w); const bb = new THREE.Box3().setFromObject(w), c = bb.getCenter(new THREE.Vector3());
+    const [zc] = winYZ(0, WIN.c.x), top = winYZ(2.34, 0)[1];                     // glass top
+    moveW(w, (-1.10 - D + 0.10) - c.x, (top - 0.03 - (bb.max.y - bb.min.y) / 2) - c.y, zc - c.z); } }
+  // the string of lights: no longer across the middle of the glass, but along the top of the arch, just outside the frame.
+  // Same bulbs and sockets (so the halos in index.html still find them by name), new wire.
+  { const X = byName('XmasLights'); if (X) { done.add(X); X.updateMatrixWorld(true);
+    const ring = new THREE.Box3(); const rr = byName('RoundRing'); if (rr) ring.setFromObject(rr);
+    const zc = (ring.min.z + ring.max.z) / 2, A = (ring.max.z - ring.min.z) / 2 + 0.05;
+    const ys = winYZ(1.88, 0)[1], B = ring.max.y - ys + 0.05, xw = -1.10 - D + 0.035;   // arch spring (old 1.88 m), radius just outside the frame
+    const arc = t => new THREE.Vector3(xw, ys + B * Math.sin(t), zc + A * Math.cos(t));
+    const kids = X.children.filter(c => c.isMesh), bulbs = kids.filter(c => /^XmasBulb_/.test(c.name)).sort((a, b) => a.name.localeCompare(b.name));
+    const sockOf = b => kids.find(c => /Socket/i.test(c.name) && c.name.replace(/\D/g, '') === b.name.replace(/\D/g, ''));
+    const n = bulbs.length, t0 = -0.12, t1 = Math.PI + 0.12, anchors = [];
+    bulbs.forEach((b, i) => {
+      const t = t0 + (t1 - t0) * (n > 1 ? i / (n - 1) : 0.5), a = arc(t); anchors.push(a);
+      const s = sockOf(b), bc = new THREE.Box3().setFromObject(b).getCenter(new THREE.Vector3());
+      const sc = s ? new THREE.Box3().setFromObject(s).getCenter(new THREE.Vector3()) : null;
+      const top = sc ? new THREE.Vector3(bc.x, Math.max(bc.y, sc.y) + 0.012, bc.z) : bc.clone().setY(bc.y + 0.03);
+      const d = a.clone().sub(top);                                              // the socket's top goes onto the wire
+      moveWorld(b, d); if (s) moveWorld(s, d);
+      const glow = X.children.find(c => /^XmasGlow_/.test(c.name) && c.name.replace(/\D/g, '') === b.name.replace(/\D/g, '')); if (glow) moveWorld(glow, d);
+    });
+    // wire: sags a little between the sockets
+    const pts = []; anchors.forEach((a, i) => { pts.push(a); if (i < anchors.length - 1) pts.push(a.clone().lerp(anchors[i + 1], 0.5).setY((a.y + anchors[i + 1].y) / 2 - 0.035)); });
+    const old = kids.find(c => /Wire/i.test(c.name));
+    if (old && pts.length > 1) { const wire = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), pts.length * 8, 0.004, 5, false), old.material);
+      wire.name = 'XmasWindowWire'; root.add(wire); done.add(wire); old.visible = false; }
+    kids.filter(c => !/^XmasBulb_|Socket|Wire/i.test(c.name)).forEach(c => { c.visible = false; });   // (anything else of the old string)
+  } }
   const glass = byName('RoundGlass');
   if (glass) glass.material = frostedGlass(THREE, glass);
 
