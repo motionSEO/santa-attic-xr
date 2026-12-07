@@ -107,7 +107,7 @@
 <!-- v2 (load speed): the big models are plain binary .glb files fetched in parallel right away, instead of multi-MB base64
      scripts that had to be parsed and decoded on the main thread (room 16 MB + trees 12 MB + turntable 8 MB of text) -->
 <script>
-  window.BIN = Object.fromEntries([['room', 'assets/bin/room.glb'], ['trees', 'assets/bin/trees.glb'], ['turntable', 'modules/turntable.glb']]
+  window.BIN = Object.fromEntries([['room', 'assets/bin/room.glb'], ['trees', 'assets/bin/trees.glb'], ['turntable', 'modules/turntable.glb'], ['santa', 'modules/santa/santa.glb']]
     .map(([k, u]) => [k, fetch(u).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(u + ' ' + r.status)))]));
   for (const k in window.BIN) window.BIN[k].catch(() => {});
 </script>
