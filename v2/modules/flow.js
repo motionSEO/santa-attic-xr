@@ -3218,7 +3218,14 @@ export class Flow {
           this.tween(1.1, k => d.quaternion.slerpQuaternions(q0, q1, ease.inOut(k))); }
         return new Promise(res => this.later(0.9, res));
       }).then(() => S.walkTo(P.start, { via: P.via[0], speed: 0.6 }))
-        .then(() => { S.object.visible = false; this.santaWalking = false; this.closeDoor(); this.later(7, () => this.fadeOut()); });   // v2: the room stays a while after he has gone
+        .then(() => {
+          S.object.visible = false; this.santaWalking = false; this.closeDoor();
+          // v2: once he is out, his sleigh takes off behind the house and flies past the moon (seen through the window);
+          // the room stays until it has gone
+          const v = window.__village; let wait = 7;
+          if (v?.sleigh) { this.later(1.6, () => v.sleigh()); wait = 1.6 + (v.sleighDuration || 13) + 0.5; }
+          this.later(wait, () => this.fadeOut());
+        });
     });
   }
   // fade to black (PC: a full-screen layer; VR: a black shell around the head), then back to the title screen
