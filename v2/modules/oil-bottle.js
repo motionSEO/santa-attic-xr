@@ -71,6 +71,14 @@ function frost(mat, k, key) {     // soft grey-blue fresnel outline at the glass
   mat.customProgramCacheKey = () => key + (LITE ? '-lite' : '');
   return mat;
 }
+function newGlass() {                                                       // the pack's glass, one per bottle (each bottle gets its own light)
+  const glass = frost(new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, thickness: 0.9, ior: 1.4, roughness: 0.4, metalness: 0, specularIntensity: 0.6 }), [2.8, 0.95], 'frost');
+  glass.depthWrite = false;
+  // without the transmission pass (performance), a white lit shell over the contents reads as milky haze in the dim room.
+  // Real (transmissive) glass lets the colours through and only shows its edges and highlights: a dark, thin shell does that.
+  if (LITE) { glass.transmission = 0; glass.transparent = true; glass.opacity = 0.22; glass.color.setHex(0x353b44); }
+  return glass;
+}
 let _mats = null;
 function glassMats() {
   if (_mats) return _mats;
@@ -194,6 +202,64 @@ function wrapOnBody(tag, rOut, yCentre) {
   p.needsUpdate = true; tag.geometry.computeVertexNormals(); tag.geometry.computeBoundingSphere(); tag.geometry.computeBoundingBox();
 }
 
+// ---------------------------------------------------------------- the room's light, shone on from outside
+// The asset's own shaders stay as they are. Each bottle measures the light that reaches its spot in the room (the scene's
+// ambient / hemisphere light + the nearby lamps, with their colour, falloff and direction, the same way three.js lights
+// a surface) and that light is laid over the finished colour of its contents, glass outline and name tag, like a lamp
+// shining on it. So it is warm and dim where the room is, and brighter on the side that faces a lamp.
+let _lights = null, _lightsAt = 0;
+const _lp = new THREE.Vector3(), _ld = new THREE.Vector3(), _lt = new THREE.Vector3(), _lc = new THREE.Color(), _dirSum = new THREE.Vector3();
+function sceneLights(scene) {
+  const now = performance.now();
+  if (!_lights || now - _lightsAt > 2000) { _lights = []; scene.traverse(o => { if (o.isLight) _lights.push(o); }); _lightsAt = now; }
+  return _lights;
+}
+const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+function roomLightAt(scene, p, U) {
+  const amb = U.uRoomAmb.value.setRGB(0, 0, 0), key = U.uRoomKey.value.setRGB(0, 0, 0); _dirSum.set(0, 0, 0);
+  let keyW = 0;
+  for (const l of sceneLights(scene)) {
+    if (!shown(l) || !l.intensity) continue;
+    if (l.isAmbientLight) { amb.add(_lc.copy(l.color).multiplyScalar(l.intensity)); continue; }
+    if (l.isHemisphereLight) { amb.add(_lc.copy(l.color).lerp(l.groundColor, 0.4).multiplyScalar(l.intensity)); continue; }
+    let att = 1;
+    if (l.isDirectionalLight) { _ld.copy(l.getWorldPosition(_lp)).sub(l.target.getWorldPosition(_lt)).normalize(); }
+    else if (l.isPointLight || l.isSpotLight) {
+      _ld.copy(l.getWorldPosition(_lp)).sub(p); const d = _ld.length(); _ld.divideScalar(d || 1);
+      if (l.distance > 0) att = Math.pow(THREE.MathUtils.clamp(1 - Math.pow(d / l.distance, 4), 0, 1), 2);
+      att /= Math.max(Math.pow(d, l.decay), 0.01);
+      if (l.isSpotLight) {
+        const sd = l.getWorldPosition(_lt).sub(l.target.getWorldPosition(_lp)).normalize();   // target -> lamp
+        att *= THREE.MathUtils.smoothstep(_ld.dot(sd), Math.cos(l.angle), Math.cos(l.angle * (1 - l.penumbra)));   // inside the cone
+      }
+    } else continue;
+    if (att <= 0) continue;
+    _lc.copy(l.color).multiplyScalar(l.intensity * att); key.add(_lc);
+    const w = _lc.r + _lc.g + _lc.b; _dirSum.addScaledVector(_ld, w); keyW += w;
+  }
+  // lamps on opposite sides don't share one direction: the part of their light that cancels out lights the bottle evenly
+  const focus = keyW > 0 ? Math.min(_dirSum.length() / keyW, 1) : 0;
+  amb.add(_lc.copy(key).multiplyScalar(0.5 * (1 - focus)));
+  key.multiplyScalar(focus);
+  U.uRoomDir.value.copy(_dirSum).normalize();
+  amb.multiplyScalar(1 / Math.PI); key.multiplyScalar(1 / Math.PI);          // three.js: Lambert diffuse = albedo x light / pi
+}
+const roomUniforms = () => ({ uRoomAmb: { value: new THREE.Color(1, 1, 1) }, uRoomKey: { value: new THREE.Color(0, 0, 0) }, uRoomDir: { value: new THREE.Vector3(0, 1, 0) } });
+// add the light on top of a material's own shader (whatever its onBeforeCompile already does, it still does)
+function roomLit(mat, U, onlyRim = false) {
+  const prev = mat.onBeforeCompile, prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.onBeforeCompile = (sh, r) => {
+    prev.call(mat, sh, r); Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRoomN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoomN = normalize(mat3(modelMatrix) * normal);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vRoomN; uniform vec3 uRoomAmb; uniform vec3 uRoomKey; uniform vec3 uRoomDir;\nvec3 roomLight() { return uRoomAmb + uRoomKey * max(dot(normalize(vRoomN), uRoomDir), 0.0); }');
+    if (onlyRim) sh.fragmentShader = sh.fragmentShader.replace('vec3(0.5, 0.56, 0.7)', 'vec3(0.5, 0.56, 0.7) * roomLight()');   // the glass itself is already lit by the room
+    else sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight *= roomLight();\n#include <opaque_fragment>');
+  };
+  mat.customProgramCacheKey = () => prevKey() + '|room' + (onlyRim ? 'R' : '');
+  return mat;
+}
+
 // ---------------------------------------------------------------- the bottle
 const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3(), _n = new THREE.Vector3();
 export function makeOilBottle(key = 'coconut', { S = 0.056, fill = 0.85, tag = true } = {}) {
@@ -204,17 +270,21 @@ export function makeOilBottle(key = 'coconut', { S = 0.056, fill = 0.85, tag = t
   // contents first (drawn under the glass)
   const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
   const oilMat = oilMaterial(P, plane), oil = new THREE.Mesh(G.oil, oilMat); oil.name = 'BottleContents'; inner.add(oil);
-  const glass = new THREE.Mesh(G.glass, M.glass); glass.name = 'BottleGlass'; inner.add(glass);
+  const RU = roomUniforms();                                                  // this bottle's share of the room's light
+  roomLit(oilMat, RU); oilMat.toneMapped = true;                            // and the room's colour grading (AgX), like everything around it
+  const glassMat = roomLit(newGlass(), RU, true);
+  const glass = new THREE.Mesh(G.glass, glassMat); glass.name = 'BottleGlass'; inner.add(glass);
   if (!LITE) { const wall = new THREE.Mesh(G.wall, M.wall); wall.name = 'BottleWall'; inner.add(wall); }
 
   // the level plane: horizontal through the fill height, tipped by a damped slosh as the bottle is moved
   const st = { t: performance.now(), sx: 0, sz: 0, vx: 0, vz: 0, prev: null, pv: new THREE.Vector3(), item: null };
   const lvl = -1.15 + fill * 1.95;
-  oil.onBeforeRender = (renderer) => {
+  oil.onBeforeRender = (renderer, scene) => {
     const now = performance.now(), dt = Math.min((now - st.t) / 1000, 0.05);
     g.matrixWorld.decompose(_p, _q, _s);
     if (dt > 0.001) {                                                         // once per frame (XR renders twice)
       st.t = now;
+      roomLightAt(scene, _p, RU);
       if (st.prev) {
         const vel = _n.copy(_p).sub(st.prev).divideScalar(dt), ax = (vel.x - st.pv.x) / dt, az = (vel.z - st.pv.z) / dt; st.pv.copy(vel);
         const kS = P.powder ? 260 : 90, cS = P.powder ? 24 : 3.2, gS = (P.powder ? 0.015 : 0.05) / S;
@@ -255,7 +325,7 @@ export function makeOilBottle(key = 'coconut', { S = 0.056, fill = 0.85, tag = t
   // name tag (Post font) wrapped round the body, below the shoulder
   if (tag) createNameTag({ text: P.tag, width: 2.35, color: '#3b2412' }).then(t => {   // width in pack units (~13 cm round the glass)
     t.name = 'BottleNameTag'; wrapOnBody(t, 0.885, -0.34);
-    t.material.side = THREE.FrontSide; t.renderOrder = 2; inner.add(t);
+    t.material.side = THREE.FrontSide; roomLit(t.material, RU); t.renderOrder = 2; inner.add(t);
   }).catch(e => console.warn('bottle name tag', e));
 
   const top = 1.7, bot = -1.25, wid = 0.88;
