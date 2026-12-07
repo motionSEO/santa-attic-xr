@@ -916,6 +916,17 @@ function onRoom(gltf) {
   // tree: 0.12 into the room, then 0.15 to the player's RIGHT (player faces -x, right = Blender +y = three -z): net three z -0.03
   ['CTRL_tree', 'CTRL_gifts', 'TreeGlow', 'TreeTop', 'TreeAccent0', 'TreeAccent1', 'TreeAccent2']
     .forEach(n => { const o = root.getObjectByName(n); if (o && o.parent === root) o.position.z -= 0.03; });
+  // v2: the tree (with its gifts and the reindeer, index below) goes into the back-right corner (behind the player, to the
+  // right): TREE_DZ toward the right wall, so its lowest branches just reach it. The coat rack that hung in that corner moves
+  // to the back wall where the tree stood (turned to face the room, a little higher so it clears the turntable).
+  const TREE_DZ = -1.05;
+  ['CTRL_tree', 'CTRL_gifts', 'TreeGlow', 'TreeTop', 'TreeAccent0', 'TreeAccent1', 'TreeAccent2']
+    .forEach(n => { const o = root.getObjectByName(n); if (o && o.parent === root) o.position.z += TREE_DZ; });
+  const RACK_M = (() => {   // world: right wall (z -1.51 - SD) at x 1.90 -> back wall (x 2.72) at z -0.45, 0.40 up, turned -90 deg
+    const c0 = new THREE.Vector3(1.90, 0, -1.51 - roomX.SD), c1 = new THREE.Vector3(2.72, 0.40, -0.45);
+    return new THREE.Matrix4().makeTranslation(c1.x, c1.y, c1.z).multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2)).multiply(new THREE.Matrix4().makeTranslation(-c0.x, -c0.y, -c0.z)); })();
+  { const o = root.getObjectByName('CTRL_CoatRack'); if (o && o.parent === root) { root.updateMatrixWorld(true);
+    const R = root.matrixWorld, Ri = R.clone().invert(); o.updateMatrix(); o.applyMatrix4(Ri.clone().multiply(RACK_M).multiply(R)); } }
   // door: closed by default (the leaf's pivot is its hinge, so zero rotation = shut). Kept dynamic so it can be animated later.
   const doorLeaf = root.getObjectByName('DoorLeaf');
   if (doorLeaf) { doorLeaf.quaternion.copy(doorLeaf.userData.closedQ || new THREE.Quaternion()); doorLeaf.matrixAutoUpdate = true; doorLeaf.userData.dynamic = true; window.doorLeaf = doorLeaf; }
@@ -1033,8 +1044,8 @@ function onRoom(gltf) {
     jukebox.setPosition(new THREE.Vector3(TB.x, tableTop + 0.1, TB.z));                          // the music comes out of the turntable
     const c = bookBox.getCenter(new THREE.Vector3()), boardY = bookBox.min.y - 0.03;            // 3rd floor, left part (where the books were)
     new Prop(scene, 'angel', { scale: 0.30, position: new THREE.Vector3(c.x, boardY, c.z), rotationY: face(c.x, c.z), grab: true, garden });
-    new Prop(scene, 'snow', { scale: 0.32, position: new THREE.Vector3(2.25, 1.55, -1.955 + ROOM_DZ - roomX.SD), rotationY: face(2.25, -1.955 + ROOM_DZ - roomX.SD), garden });   // coat-rack board top y=1.55
-    new Prop(scene, 'deer', { scale: 0.45, position: new THREE.Vector3(1.95, 0.012, -0.40 + ROOM_DZ), rotationY: face(1.95, -0.40 + ROOM_DZ), garden });   // tree centre is at Blender y 1.23, its front edge ~0.46
+    { const sp = new THREE.Vector3(2.25, 1.55, -1.955 + ROOM_DZ - roomX.SD).applyMatrix4(RACK_M); new Prop(scene, 'snow', { scale: 0.32, position: sp, rotationY: face(sp.x, sp.z), garden }); }   // coat-rack board top y=1.55
+    new Prop(scene, 'deer', { scale: 0.45, position: new THREE.Vector3(1.95, 0.012, -0.40 + ROOM_DZ + TREE_DZ), rotationY: face(1.95, -0.40 + ROOM_DZ + TREE_DZ), garden });   // tree centre is at Blender y 1.23, its front edge ~0.46
     // bottles, lemon and knife (kitchen.js) are built by the flow (modules/flow.js) so they can be poured and cut there
     const go = () => jukebox.start();
     ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, go, { passive: true }));
