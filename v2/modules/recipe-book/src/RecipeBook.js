@@ -556,6 +556,12 @@ export async function createRecipeBook({ renderer = null, assetsUrl = './assets/
     const g = m.geometry.clone().applyMatrix4(m.matrixWorld); g.translate(-PF0.x, -PF0.y, 0);
     const fm = new THREE.Mesh(g, m.material); fm.name = 'Book_FrontCover'; frontPivot.add(fm); });
   closedRoot.getObjectByName('Book_Spine').traverse(m => { if (m.isMesh && !spineMat) spineMat = m.material; });
+  // the spine is built in code with its own 0..1 UVs: never inherit a texture transform (e.g. KHR_texture_transform from a
+  // quantized GLB), otherwise the cover art tiles dozens of times along the spine
+  if (spineMat) { spineMat = spineMat.clone();
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) { const t = spineMat[k];
+      if (t && (t.repeat.x !== 1 || t.repeat.y !== 1 || t.offset.x !== 0 || t.offset.y !== 0 || t.rotation !== 0)) {
+        const c = t.clone(); c.repeat.set(1, 1); c.offset.set(0, 0); c.rotation = 0; c.needsUpdate = true; spineMat[k] = c; } } }
   for (const k of ['outer', 'inner', 'cap']) { const sm = new THREE.Mesh(spineGeo[k], spineMat); sm.name = 'Book_Spine_' + k; spineMeshes.push(sm); book.add(sm); }
   // page stacks from the open model, re-shaped every frame by the binding model
   openRoot.children.slice().forEach(n => {
