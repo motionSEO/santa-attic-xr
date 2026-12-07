@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Santa motions test</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0d12;overflow:hidden;font:13px system-ui,sans-serif;color:#e8e3da}
+  #hud{position:fixed;left:12px;top:12px;padding:10px 12px;background:rgba(16,14,12,.72);border-radius:10px;line-height:1.6;max-width:520px}
+  #hud b{color:#e0a05a}
+  button{font:inherit;margin:4px 4px 0 0;padding:6px 12px;border:0;border-radius:6px;background:#2a2622;color:#e8e3da;cursor:pointer}
+  button.on{background:#c0392b;color:#fff}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+} }
+</script></head>
+<body>
+<div id="hud"><b>산타 모션 테스트</b> · 드래그 = 회전, 휠 = 줌<br><span id="btns"></span><div id="msg"></div></div>
+<script>addEventListener('error', e => document.getElementById('msg').innerHTML += '<span style="color:#f77">' + e.message + '</span><br>');</script>
+<script src="modules/santa.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = 1.23;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x3a3530);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(0.3, 1.5, 1.9);
+const controls = new OrbitControls(camera, renderer.domElement); controls.target.set(0, 1.0, 0); controls.update();
+scene.add(new THREE.HemisphereLight(0xfff4e6, 0x3a2a20, 1.6));
+const key = new THREE.DirectionalLight(0xffe2c0, 2.2); key.position.set(1.5, 3, 2.5); scene.add(key);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(2.5, 48), new THREE.MeshLambertMaterial({ color: 0x5a4636 }));
+floor.rotation.x = -Math.PI / 2; scene.add(floor);
+// the player's head and a gift, so the hand-over motions have something to aim at
+const player = new THREE.Object3D(); player.position.set(0, 1.55, 1.0); scene.add(player);
+const gift = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.11), new THREE.MeshLambertMaterial({ color: 0x4aa0d8 })); scene.add(gift);
+
+const santa = window.santa = createSanta(THREE, { height: 1.62 });
+scene.add(santa.object);
+await santa.ready;
+
+const MOTIONS = {
+  '가만히 (Idle)': () => {},
+  '걷기 (Walk)': () => { santa.object.position.set(-1.2, 0, -0.6); santa.walkPath([santa.object.position, new THREE.Vector3(0, 0, -0.2), new THREE.Vector3(1.2, 0, -0.6)]).then(() => { santa.object.position.set(0, 0, 0); return santa.turnTo(player.position); }); },
+  '말하기 (Talk)': () => santa.talk(true),
+  '손 흔들기 (wave)': () => santa.wave(true),
+  '손 내밀기 (offer)': () => santa.pose('offer'),
+  '받기 (take)': () => { santa.pose('offer'); later(0.7, () => santa.pose('take')); later(1.5, () => santa.pose('pocket')); later(2.6, () => santa.pose('offer')); },
+  '뒷주머니 (pocket)': () => santa.pose('pocket'),
+  '건네주기 (give)': () => { santa.pose('pocket'); later(0.9, () => santa.pose('give')); },
+  '고민 (ponder)': () => { santa.pose('ponder'); santa.lookUp(0.35); santa.setExpression('neutral'); },
+  '끄덕 (nod)': () => santa.nod(),
+};
+let cur = null, jobs = [], simT = 0;
+const later = (s, fn) => jobs.push([simT + s, fn]);
+const btns = document.getElementById('btns');
+const reset = () => { jobs = []; santa.talk(false); santa.wave(false); santa.pose(null); santa.lookUp(0); santa.setExpression('happy'); santa.stop(); santa.object.position.set(0, 0, 0); santa.object.rotation.y = 0; };
+window.play = (n) => { reset(); cur = n; MOTIONS[n](); btns.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.textContent === n)); };
+for (const n of Object.keys(MOTIONS)) { const b = document.createElement('button'); b.textContent = n; b.onclick = () => play(n); btns.appendChild(b); }
+play('가만히 (Idle)');
+
+window.step = (dt) => { simT += dt; for (const j of jobs.filter(j => j[0] <= simT)) { jobs.splice(jobs.indexOf(j), 1); j[1](); } santa.update(dt, player.position); const p = santa.anchors.hands.getWorldPosition(new THREE.Vector3()); gift.position.copy(p); gift.visible = /offer|take|give/.test(cur || ''); };
+window.render = () => { controls.update(); renderer.render(scene, camera); };
+window.THREE = THREE; window.camera = camera; window.controls = controls;
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => { if (!window.manual) step(Math.min(0.05, clock.getDelta())); render(); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+</script>
+</body></html>

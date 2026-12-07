@@ -107,7 +107,7 @@
 <!-- v2 (load speed): the big models are plain binary .glb files fetched in parallel right away, instead of multi-MB base64
      scripts that had to be parsed and decoded on the main thread (room 16 MB + trees 12 MB + turntable 8 MB of text) -->
 <script>
-  window.BIN = Object.fromEntries([['room', 'assets/bin/room.glb'], ['trees', 'assets/bin/trees.glb'], ['turntable', 'modules/turntable.glb']]
+  window.BIN = Object.fromEntries([['room', 'assets/bin/room.glb'], ['trees', 'assets/bin/trees.glb'], ['turntable', 'modules/turntable.glb'], ['santa', 'modules/santa/santa.glb']]
     .map(([k, u]) => [k, fetch(u).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error(u + ' ' + r.status)))]));
   for (const k in window.BIN) window.BIN[k].catch(() => {});
 </script>
@@ -147,6 +147,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 // GPU (GLSL) effects: snow, embers, flame tongues — the same clock as the flow's particles / basin water
 import { snowPoints, emberPoints, flameShader, tickShaderFX, lightHalos } from './modules/shaderfx.js';
+import { createVillage } from './modules/village.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const showErr = (m) => { const e = document.getElementById('err'); e.style.display='block'; e.textContent += m + '\n'; };
@@ -768,8 +769,11 @@ function onRoom(gltf) {
   root.traverse(o => { if (o.isMesh && o.material && o.material.name === 'OutFlake') o.visible = false; });
   // ---- night outside: gradient sky + stars, warm fairy lights in the pines, two layers of falling snow
   // outside pines: spots are collected here; the model (assets/trees.glb) is instanced onto them once it has been parsed
+  // v2: the view itself is modules/village.js (snowy cabin village, blue night sky, moon, the ending's sleigh), anchored on the
+  // window glass. The firs below stay only where they frame the view, standing on the village's ground.
+  const village = window.__village = createVillage(THREE, { root, scene, inside: new THREE.Vector3(STAND.feet.x, 1.56, STAND.feet.z), lite: LITE });
   const pines = [];
-  function buildPine(x, y0, z, H, R) { pines.push({ x, y0, z, H, R }); }
+  function buildPine(x, y0, z, H, R) { const y = village.placePine(x, y0, z); if (y != null) pines.push({ x, y0: y, z, H, R }); }
 
   const dc = document.createElement('canvas'); dc.width = dc.height = 32;
   const dg = dc.getContext('2d'), dr = dg.createRadialGradient(16,16,0,16,16,16);
