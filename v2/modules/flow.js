@@ -1986,10 +1986,18 @@ export class Flow {
     const next = this.nextNeeded();
     this.setMarkers([next && this.locationTarget(next)]);                     // only the next ingredient of the recipe
     // motion guide for that ingredient: a drawer one -> pull the drawer (grab), a bottle one -> pour, a herb in the pots on the left shelf -> pinch
-    const loc = ING[next]?.location;
-    this.setGuide(loc === 'drawer' ? 'grab' : loc === 'shelf' ? 'pour' : loc === 'pot' ? 'pinch' : null);
+    this.setGuide(this.naturalsGuide());
     this.pages.redraw();
   }
+  // the motion the next ingredient needs right now: a drawer one -> pull the drawer (grab), a bottle -> pour, a herb in the pots -> pinch,
+  // a fruit -> grab it (cut on the board once it lies there, squeeze the halves = grab)
+  naturalsGuide() {
+    const next = this.nextNeeded(), loc = ING[next]?.location;
+    if (this.board?.userData.item) return 'cut';
+    return loc === 'drawer' ? 'grab' : loc === 'shelf' ? 'pour' : loc === 'pot' ? 'pinch' : loc === 'basket' ? 'grab' : null;
+  }
+  // an ingredient the recipe still waits for (so picking up a wrong / finished one never switches the guide)
+  stillNeeded(id) { return !!id && this.needed().includes(id) && !this.s.done.has(id); }
   locationTarget(id) {
     const loc = ING[id].location;
     if (loc === 'shelf') return this.bottles[id];
@@ -2107,6 +2115,7 @@ export class Flow {
     this.ungrab(item); item.removeFromParent(); this.board.userData.item = null;
     if (item === this.fruits[id]) this.later(1.2, () => this.spawnFruit(id));
     this.setMarkers([]);                                                     // the knife is done: its marker goes
+    if (this.s.step === 'naturals') this.setGuide('grab');                   // cut: now pick the halves / slices up (squeeze = the GRAB loop)
     const making = ['base', 'naturals'].includes(this.s.step);     // after the making steps cutting still works, the step hints stay put
     if (ING[id].action === 'cutSqueeze') {
       [-1, 1].forEach((sgn, i) => {
@@ -3501,10 +3510,10 @@ export class Flow {
   onGrabbed(o) {
     if (o === this.recvBomb && this.recvOpen) this.later(0.4, () => this.dropOpenBox());
     this.grabSound(o);
-    if (this.s.step === 'naturals' && ING[o.userData.ing]?.action === 'pour' && this.bottles[o.userData.ing] === o) this.setGuide('pour');   // a bottle in hand: pour it
+    if (this.s.step === 'naturals' && ING[o.userData.ing]?.action === 'pour' && this.bottles[o.userData.ing] === o && this.stillNeeded(o.userData.ing)) this.setGuide('pour');   // a needed bottle in hand: pour it
     if (this.bottles && this.bottles[o.userData.ing] === o) bottleCap(o, true);   // a bottle in hand: its cork pops out
     // v2: a stick to snap in two (rosewood, cedarwood, cinnamon, vanilla) in hand: the two-hand SNAP guide
-    if (o.userData.breakable && !o.userData.broken && ING[o.userData.ing]?.action === 'break') this.setGuide('snap');
+    if (o.userData.breakable && !o.userData.broken && ['break', 'tear'].includes(ING[o.userData.ing]?.action) && this.stillNeeded(o.userData.ing)) this.setGuide('snap');   // (fir needles tear the same two-hand way)
     if (o === this.fruits.bergamot || o === this.fruits.lemon) { if (this.board.userData.item === o) this.board.userData.item = null; }
     if (o.userData.onBoard) { o.userData.onBoard = false; if (this.board.userData.item === o) this.board.userData.item = null; }
     const d = this.drawers.find(x => x.item === o); if (d) this.unfloat(o);
@@ -3527,6 +3536,8 @@ export class Flow {
   }
   onReleased(o, holder) {
     const st = this.s.step, id = o.userData.ing;
+    // let go of a bottle / stick without using it: the guide goes back to what the next ingredient needs (no POUR / SNAP left behind)
+    if (st === 'naturals' && ['pour', 'snap'].includes(this.guideName)) this.later(0, () => { if (this.s.step === 'naturals') this.setGuide(this.naturalsGuide()); });
     if (o === this.knife) return this.sheathKnife();                         // let go anywhere: the knife slides back into its block
     // ingredients that go to the board first
     if ((ING[id]?.action === 'cutSqueeze' && (o === this.fruits[id])) || (id === 'ginger' && !o.userData.squeeze)) {
@@ -3536,7 +3547,7 @@ export class Flow {
         this.board.userData.item = o; o.userData.onBoard = true;
         this.tweenTo(o, wp(this.board, V(0, 0.024, 0)), new THREE.Quaternion(), 0.3);
         this.setHint('04 손질 · 자르기', `칼꽂이에서 칼을 뽑아 ${ING[id].name} 위로 한 번 내려주세요. (PC: 칼을 클릭한 채 Space)`);
-        this.setMarkers([this.knife]);
+        this.setMarkers([this.knife]); if (this.s.step === 'naturals') this.setGuide('cut');
         return;
       }
       if (this.over(o, this.zones.mortar)) { if (!this.needed().includes(id)) this.warnWrong(id); else this.toast('먼저 도마 위에서 칼로 손질해주세요'); }
