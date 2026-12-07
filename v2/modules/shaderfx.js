@@ -158,31 +158,31 @@ export class GpuParticles {
 }
 
 // ============================================================================ bottle glitter
+// v2: subtle. Each grain slowly fades in and out as a small soft glint (no star rays, no flash), most of them dark at
+// any moment, so the powder just shimmers a little as you look at it.
 const G_VERT = /* glsl */`
 uniform float uTime, uScale, uSize;
 attribute vec2 aTw;        // phase, speed
-varying float vK, vR;
+varying float vK;
 void main() {
-  float k = pow(max(0.0, sin(uTime * aTw.y + aTw.x)), 6.0) * 1.6 + 0.08;
+  float k = pow(max(0.0, sin(uTime * aTw.y + aTw.x)), 4.0) * 0.85 + 0.06;   // a faint rest, a soft peak
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = max(1.0, uSize * (0.6 + 0.7 * k) * uScale / -mv.z);
-  vK = k; vR = aTw.x;
+  gl_PointSize = max(1.0, uSize * (0.7 + 0.5 * k) * uScale / -mv.z);
+  vK = k;
 }`;
 const G_FRAG = /* glsl */`
-uniform vec3 uColor; uniform float uTime;
-varying float vK, vR;
+uniform vec3 uColor;
+varying float vK;
 void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0; float r2 = dot(q, q);
   if (r2 > 1.0) discard;
-  float an = vR + uTime * 0.6; vec2 w = mat2(cos(an), -sin(an), sin(an), cos(an)) * q;
-  float star = max(exp(-abs(w.x) * 16.0) * (1.0 - abs(w.y)), exp(-abs(w.y) * 16.0) * (1.0 - abs(w.x)));
-  float a = exp(-r2 * 7.0) + star * smoothstep(0.5, 1.4, vK);
-  gl_FragColor = vec4(mix(uColor, vec3(1.0), exp(-r2 * 20.0) * 0.5) * vK, a);
+  float a = exp(-r2 * 9.0) * vK;
+  gl_FragColor = vec4(uColor, a);
 }`;
 export function glitterPoints(positions, color, size = 0.008) {
   const N = positions.length / 3, tw = new Float32Array(N * 2);
-  for (let i = 0; i < N; i++) { tw[i * 2] = Math.random() * 6.283; tw[i * 2 + 1] = 1.5 + Math.random() * 3.5; }
+  for (let i = 0; i < N; i++) { tw[i * 2] = Math.random() * 6.283; tw[i * 2 + 1] = 0.6 + Math.random() * 1.2; }   // slow, out of step
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3)); geo.setAttribute('aTw', new THREE.BufferAttribute(tw, 2));
   const mat = new THREE.ShaderMaterial({

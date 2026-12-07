@@ -483,14 +483,23 @@ const PH = {
     const flaps = [];
     [0, Math.PI / 2, Math.PI, Math.PI * 1.5].forEach((a, i) => {
       const piv = new THREE.Group(); piv.rotation.y = a; piv.position.set(Math.cos(a) * B / 2, 0.002 + i * 0.0004, -Math.sin(a) * B / 2); g.add(piv);
-      const wall = mesh(new THREE.PlaneGeometry(Hh, B).rotateX(-Math.PI / 2).translate(Hh / 2, 0, 0), m); piv.add(wall);
-      const hinge = new THREE.Group(); hinge.position.x = Hh + i * 0.0014; piv.add(hinge);
+      const W = Hh + i * 0.0014;                                             // later flaps sit a hair higher (no z-fight); the wall reaches the hinge so there is no gap at the fold
+      const wall = mesh(new THREE.PlaneGeometry(W, B).rotateX(-Math.PI / 2).translate(W / 2, 0, 0), m); piv.add(wall);
+      const hinge = new THREE.Group(); hinge.position.x = W; piv.add(hinge);
       const top = mesh(new THREE.PlaneGeometry(T, B).rotateX(-Math.PI / 2).translate(T / 2, 0, 0), m); hinge.add(top);
       const tab = mesh(new THREE.BoxGeometry(0.018, 0.008, 0.05), mat(0xffd34d, { emissive: new THREE.Color(0x664400) }), 'FoldTab');
+      tab.material.visible = false;                                          // not drawn: an invisible grab target at the flap's end (ring marks it)
       tab.position.set(T - 0.006, 0.004, 0); tab.visible = false; hinge.add(tab);
       flaps.push({ piv, hinge, tab });
     });
     g.userData.flaps = flaps;
+    // one continuous sheet: every panel takes its texture coordinates from where it lies on the flat cross, so the pattern
+    // runs on across the folds instead of restarting on each panel
+    g.updateMatrixWorld(true); const pv = new THREE.Vector3();
+    g.traverse(o => { if (!o.isMesh || o.material !== m) return;
+      const P = o.geometry.attributes.position, U = o.geometry.attributes.uv;
+      for (let k = 0; k < P.count; k++) { pv.fromBufferAttribute(P, k).applyMatrix4(o.matrixWorld); U.setXY(k, pv.x / B + 0.5, -pv.z / B + 0.5); }
+      U.needsUpdate = true; });
     const spool = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.03, 16).rotateZ(Math.PI / 2), mat(0xd8a63a, { metalness: 0.4, roughness: 0.35, emissive: new THREE.Color(0x332200) }), 'RibbonSpool');
     spool.position.set(0, Hh + 0.03, 0); spool.visible = false; g.add(spool);
     g.userData.spool = spool;
@@ -527,7 +536,7 @@ const PH = {
     const board = new DialoguePanel();                  // the asset as it is (its own board, font, typing speed)
     const S = 1.55;                                      // only placed bigger, so it reads above Santa from the desk
     board.scale.setScalar(S);
-    board.traverse(o => { if (o.isMesh) { o.material.depthTest = false; o.material.toneMapped = false; o.renderOrder = o.renderOrder < 0 ? 10 : 11; } });
+    board.traverse(o => { if (o.isMesh) { o.material.depthTest = false; o.material.toneMapped = false; o.material.transparent = true; o.renderOrder = o.renderOrder < 0 ? 10 : 11; } });   // transparent: drawn after the frosted window, not under it
     const panel = { mesh: board, w: 0.46, h: 0.46 * 661 / 1550, board, hitUV: () => 'next' };
     board.userData.panel = panel;
     return panel;
@@ -550,7 +559,7 @@ function useSpaceModels(K) {
 // Bottle looks on top of the oil-bottle-pack bottles (modules/oil-bottle.js keeps their glass, colours and name tags):
 // twinkling glitter inside the fairy sugar and star dust bottles. (The old glass highlight streak is gone: the new frosted
 // glass draws its own soft outline.)
-const GLITTER = { fairy: '#ffffff', stardust: '#fff3b0' };
+const GLITTER = { fairy: '#fff0f6', stardust: '#f6efc8' };   // soft, a little of the powder's own tint
 function bottleFx(b, key) {
   const col = GLITTER[key]; if (!col) return b;
   // glitter: points spread through the powder, each twinkling on its own beat. Pack units x S (the bottle's own scale):
@@ -566,7 +575,7 @@ function bottleFx(b, key) {
     pos.set([x, y, z], i * 3);
   }
   // the twinkle runs in the shader (modules/shaderfx.js): each point flashes into a little star on its own beat
-  const pts = glitterPoints(pos, col, 0.008);
+  const pts = glitterPoints(pos, col, 0.006);
   pts.name = 'Glitter'; pts.frustumCulled = false; pts.raycast = () => {}; b.add(pts);   // never picked (Points pick within 1 m)
   return b;
 }
@@ -1407,7 +1416,7 @@ export class Flow {
         P.text(st.title, P.W / 2, st.body ? 30 : P.H / 2 - 26, { size: 42, weight: 700, color: '#fff', align: 'center' });
         if (st.body) P.text(st.body, P.W / 2, 92, { size: 28, color: '#ffe9e2', align: 'center' });
       } });
-      this.noticePanel.mesh.renderOrder = 10; this.noticePanel.mesh.material.depthTest = false; this.scene.add(this.noticePanel.mesh);
+      this.noticePanel.mesh.renderOrder = 10; this.noticePanel.mesh.material.depthTest = false; this.noticePanel.mesh.material.transparent = true; this.scene.add(this.noticePanel.mesh);
     }
     this.noticePanel.set({ title, body, warn }); this.noticeT = warn ? 2.6 : 1.8;
   }
@@ -2675,7 +2684,7 @@ export class Flow {
     const F = this.foldW.userData.flaps;
     if (this.foldI >= F.length) return this.toRibbon();
     const tab = this.foldTab = F[this.foldI].tab; tab.visible = true; F[this.foldI].u = 0;
-    this.setHint('08 포장 · 접기', `노란 탭을 손으로 집은 채 선물 위까지 들어 올려 넘기면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 탭을 클릭한 채 끌기)`);
+    this.setHint('08 포장 · 접기', `동그라미 표시된 포장지 끝을 손으로 집은 채 선물 위까지 들어 올려 넘기면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 포장지 끝을 클릭한 채 끌기)`);
     this.setMarkers([tab]); if (this.foldI === 0) this.stageSay('wrapCover');
   }
   // v2: folding is done by hand. Hold the yellow tab and carry it along the fold (up the side, then over the top): the flap
@@ -3377,7 +3386,7 @@ export class Flow {
       g.fillText(LABEL, P.W / 2, P.H / 2 + 6);
       P.buttons.push({ id: 'restart', x: 0, y: 0, w: P.W, h: P.H });
     } });
-    const m = pnl.mesh; m.material.depthTest = false; m.renderOrder = 10000;
+    const m = pnl.mesh; m.material.depthTest = false; m.material.transparent = true; m.renderOrder = 10000;
     m.position.copy(this.viewFront(0.7)); m.quaternion.copy(this.viewFrame().q); this.scene.add(m);
     this.follow(m, { dist: 0.7, yOff: 0, speed: 3 });
     this.panels.push(pnl); this.garden?.blockers.push(m);
@@ -3392,7 +3401,7 @@ export class Flow {
     if (this.menu) return;
     this.vol ||= { bgm: 3, sfx: 4 };
     const pnl = this.menu = new Panel({ w: 0.44, h: 0.40, px: 1000, name: 'GameMenu', draw: (g, P) => this.drawMenu(g, P) });
-    const m = pnl.mesh; m.material.depthTest = false; m.renderOrder = 10000; m.visible = false; this.scene.add(m);
+    const m = pnl.mesh; m.material.depthTest = false; m.material.transparent = true; m.renderOrder = 10000; m.visible = false; this.scene.add(m);
     this.panels.push(pnl); this.garden?.blockers.push(m);
     // the first guide gets its own, larger chalkboard
     this.menuMain = pnl;
@@ -3417,7 +3426,7 @@ export class Flow {
       g.beginPath(); g.arc(0, 0, 42, 0, Math.PI * 2); g.fill(); g.beginPath(); g.arc(0, 0, 18, 0, Math.PI * 2); g.fillStyle = '#080808'; g.fill(); g.restore();
       P.buttons.push({ id: 'menu', x: 0, y: 0, w: P.W, h: P.H });
     } });
-    gear.mesh.visible = false; gear.mesh.renderOrder = 9999; gear.mesh.material.depthTest = false; this.scene.add(gear.mesh); this.panels.push(gear);
+    gear.mesh.visible = false; gear.mesh.renderOrder = 9999; gear.mesh.material.depthTest = false; gear.mesh.material.transparent = true; this.scene.add(gear.mesh); this.panels.push(gear);
     this.audioMaster();
   }
   // one master gain for the sound effects (everything on the shared audio context except the music), so 효과음 can be turned down

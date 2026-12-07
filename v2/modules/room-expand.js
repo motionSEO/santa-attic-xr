@@ -22,7 +22,7 @@ export function expandRoom(THREE, root, PLAY_AREA) {
   const Wz = z => z > 1.45 ? z + SD : z < -1.45 ? z - SD : z;                   // walls / floor: only what is at the side walls moves
   const Sx = x => x < XS ? x - D : x;
   // window: about 2x wider (0.97 -> 2.0 m) and 1.25x taller (1.57 -> 1.96 m) around its centre (moved a little up and left)
-  const WIN = { c: new THREE.Vector2(0.535, 1.555), to: new THREE.Vector2(0.55, 1.62), sz: 2.06, sy: 1.25, half: 0.485 };
+  const WIN = { c: new THREE.Vector2(0.535, 1.555), to: new THREE.Vector2((WALL_L + WALL_R) / 2, 1.62), sz: 2.06, sy: 1.25, half: 0.485 };
   const inWin = (y, z) => z > -0.02 && z < 1.09 && y > 0.70 && y < 2.42;
   const winYZ = (y, z) => [WIN.to.x + (z - WIN.c.x) * WIN.sz, WIN.to.y + (y - WIN.c.y) * WIN.sy];
   // curtains / rod parts keep their distance to the nearer window edge (old edges z 0.05 and 1.02)
@@ -61,6 +61,7 @@ export function expandRoom(THREE, root, PLAY_AREA) {
         moveWorld(m, new THREE.Vector3(Sx(c.x) - c.x, 0, Wz(c.z) - c.z)); continue; }
       editVerts(m, v => {
       if (n === 'WestWallRound' && v.x < -1.0 && inWin(v.y, v.z)) { const [z, y] = winYZ(v.y, v.z); v.z = z; v.y = y; }
+      else if (n === 'WestWallRound' && v.x < -1.0 && v.z > -0.62 && v.z < -0.52 && v.y < 1.8) v.z = -1.25;   // the old door opening: closed up (the window comes over here)
       else v.z = Wz(v.z);
       v.x = Sx(v.x);
     }); } }
@@ -150,8 +151,8 @@ export function expandRoom(THREE, root, PLAY_AREA) {
       ring(0.10, 0.05, 0.0); ring(0.06, 0.035, 0.035);
       root.add(g); done.add(g); } }
 
-  // ---- 2b. the door: to the front end of the right wall (turned 90 deg). The old opening in the front wall is closed with a piece
-  // of the same wall; the right wall gets an opening. Santa's way in and out is worked out from the door leaf (modules/flow.js).
+  // ---- 2b. the door: to the front end of the right wall (turned 90 deg). The old opening in the front wall is closed up;
+  // the right wall gets an opening. Santa's way in and out is worked out from the door leaf (modules/flow.js).
   { const leaf = byName('DoorLeaf'); if (leaf) leaf.quaternion.identity();       // closed (its pivot is the hinge)
     for (const o of [...root.children]) if (/^Door(Frame|Liner)_[LRT]$|^Door(Leaf|Threshold|SnowRamp)$/.test(o.name)) {
       moveW(o, -D, 0, 0); o.updateMatrix(); o.applyMatrix4(DOOR_M); done.add(o); }
@@ -182,19 +183,7 @@ export function expandRoom(THREE, root, PLAY_AREA) {
         const wall = new THREE.Mesh(ng, rs.material); wall.name = 'RightWallDoor'; wall.receiveShadow = true; root.add(wall); done.add(wall);
       }
     }
-    // the old opening in the front wall: a piece of the same wall (same material, so the same log pattern), just inside the wall
-    const ww = byName('WestWallRound');
-    if (ww && ww.geometry.attributes.uv) {
-      const P = ww.geometry.attributes.position, UV = ww.geometry.attributes.uv, u = new THREE.Vector2(); let n = 0;
-      for (let i = 0; i < P.count; i++) { V.fromBufferAttribute(P, i).applyMatrix4(ww.matrixWorld);
-        if (V.z < -0.55 && V.z > -1.30 && V.y > 0.3 && V.y < 1.5) { u.x += UV.getX(i); u.y += UV.getY(i); n++; } }
-      if (n) { u.divideScalar(n);
-        const x = -1.10 - D + 0.012, za = -0.54, zb = -1.31, ya = -0.11, yb = 1.78, pos = [];
-        for (const [z, y] of [[za, ya], [zb, ya], [zb, yb], [za, ya], [zb, yb], [za, yb]]) pos.push(x, y, z);
-        const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        pg.setAttribute('uv', new THREE.Float32BufferAttribute(Array(12).fill(0).map((_, i) => i % 2 ? u.y : u.x), 2)); pg.computeVertexNormals();
-        const patch = new THREE.Mesh(pg, ww.material); patch.name = 'FrontWallPatch'; patch.receiveShadow = true; root.add(patch); done.add(patch); }
-    }
+    // (the old opening in the front wall is closed in the wall mesh itself, section 1)
     const c022 = byName('Cube022'); if (c022) c022.visible = false;               // a wall slab behind the right wall: it would fill the opening
   }
 
@@ -311,39 +300,68 @@ function frostedGlass(THREE, glass) {
   for (let i = 0; i < P.count; i++) { V.fromBufferAttribute(P, i).applyMatrix4(glass.matrixWorld);
     uv[i * 2] = (V.z - bb.min.z) / (bb.max.z - bb.min.z); uv[i * 2 + 1] = (V.y - bb.min.y) / (bb.max.y - bb.min.y); }
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  const W = 512, H = Math.round(512 * (bb.max.y - bb.min.y) / (bb.max.z - bb.min.z));
+  // transparent things are drawn far-to-near by their ORIGIN, and the pane's origin was the room's (0,0,0): it counted as nearer
+  // than Santa's speech bubble and the guide panels and was drawn over them. Put its origin in the middle of the pane.
+  if (glass.parent) { const c = bb.getCenter(new THREE.Vector3()), inv = glass.parent.matrixWorld.clone().invert();
+    g.applyMatrix4(glass.matrixWorld); g.translate(-c.x, -c.y, -c.z); g.applyMatrix4(new THREE.Matrix4().extractRotation(inv));
+    const ps = new THREE.Vector3().setFromMatrixScale(glass.parent.matrixWorld); g.scale(1 / ps.x, 1 / ps.y, 1 / ps.z);
+    glass.position.copy(c.applyMatrix4(inv)); glass.quaternion.identity(); glass.scale.set(1, 1, 1); glass.updateMatrixWorld(true);
+    g.computeBoundingBox(); g.computeBoundingSphere(); }
+  // natural window frost: a noisy frost "front" creeping in from the frame (thick at the edges and corners, almost clear in the
+  // middle), grainy crystal texture inside it, and feathery ice ferns growing along curving paths with soft side barbs
+  const W = 1024, H = Math.round(1024 * (bb.max.y - bb.min.y) / (bb.max.z - bb.min.z));
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d');
-  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  // base haze: heavy at the edges, light in the middle (the arch top counts as an edge too)
-  const img = x.createImageData(W, H), d = img.data;
+  let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const PM = new Uint8Array(512); for (let i = 0; i < 256; i++) PM[i] = i;
+  for (let i = 255; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [PM[i], PM[j]] = [PM[j], PM[i]]; } for (let i = 0; i < 256; i++) PM[i + 256] = PM[i];
+  const fade = t => t * t * (3 - 2 * t), hv = (i, j) => PM[PM[i & 255] + (j & 255)] / 255;
+  const vn = (u, v) => { const i = Math.floor(u), j = Math.floor(v), fu = fade(u - i), fv = fade(v - j);
+    return (hv(i, j) * (1 - fu) + hv(i + 1, j) * fu) * (1 - fv) + (hv(i, j + 1) * (1 - fu) + hv(i + 1, j + 1) * fu) * fv; };
+  const fbm = (u, v, o = 5) => { let s = 0, a = 0.5, f = 1; for (let k = 0; k < o; k++) { s += a * vn(u * f, v * f); a *= 0.5; f *= 2.03; } return s; };
+  // 1. the frost body: how far in from the frame the frost reaches is itself noisy, so the edge of the frost is ragged and lobed
+  const img = x.createImageData(W, H), d = img.data, S = 1 / 90;
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
     const u = i / W, v = 1 - j / H;
-    const e = Math.min(u, 1 - u) * 2.0, f = Math.min(v * 1.6, (1 - v) * 1.1);
-    const edge = Math.min(e, f);                                  // 0 at the frame .. ~1 in the middle
-    const n = rnd();
-    const a = Math.max(0.12, Math.min(0.9, 1.05 - edge * 2.2 + (n - 0.5) * 0.14));
-    const k = (j * W + i) * 4; d[k] = 225 + n * 25; d[k + 1] = 236 + n * 15; d[k + 2] = 255; d[k + 3] = a * 255;
+    const e = Math.min(u, 1 - u) * W / H, f = Math.min(v * 0.9, (1 - v) * 1.4);         // distance to the frame (in window heights)
+    const edge = Math.min(e, f);
+    const warp = fbm(i * S * 0.6 + 7.1, j * S * 0.6 + 3.3, 4);
+    const reach = 0.10 + 0.22 * fbm(i * S * 0.35, j * S * 0.35, 3) + 0.06 * Math.sin(warp * 6.0);   // ragged frost front
+    const body = 1 - fade(Math.min(1, Math.max(0, (edge - reach * 0.35) / reach)));
+    const grain = fbm(i * S * 6 + warp * 3, j * S * 6 - warp * 3, 3);                  // fine crystal grain
+    const a = Math.min(0.85, 0.04 + body * (0.35 + 0.5 * grain * grain) + (grain - 0.5) * 0.05);
+    const k = (j * W + i) * 4, w = 228 + grain * 27;
+    d[k] = w - 6; d[k + 1] = w; d[k + 2] = 255; d[k + 3] = Math.max(0, a) * 255;
   }
   x.putImageData(img, 0, 0);
-  // ice ferns growing in from the frame
-  x.lineCap = 'round';
+  // 2. feathery ferns: each one a curving path (its heading wanders), barbs on both sides that curve too and get shorter
+  //    toward the tip; drawn thin and soft, many overlapping, so they read as ice rather than lines
+  x.lineCap = 'round'; x.lineJoin = 'round';
+  const walk = (px, py, ang, len, step, bend) => { const pts = [[px, py]]; let a = ang, b = (rnd() - 0.5) * bend;
+    for (let t = 0; t < len; t += step) { b += (rnd() - 0.5) * bend * 0.5; b *= 0.92; a += b; px += Math.cos(a) * step; py += Math.sin(a) * step; pts.push([px, py, a]); } return pts; };
+  const stroke = (pts, w, al) => { x.strokeStyle = `rgba(250,252,255,${al})`; x.lineWidth = w; x.beginPath(); x.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) x.lineTo(pts[i][0], pts[i][1]); x.stroke(); };
   const fern = (px, py, ang, len, w, depth) => {
-    if (depth > 4 || len < 4) return;
-    const ex = px + Math.cos(ang) * len, ey = py + Math.sin(ang) * len;
-    x.strokeStyle = `rgba(255,255,255,${0.55 + 0.35 * (4 - depth) / 4})`; x.lineWidth = w;
-    x.beginPath(); x.moveTo(px, py); x.lineTo(ex, ey); x.stroke();
-    const n = 3 + Math.floor(rnd() * 3);
-    for (let s = 1; s <= n; s++) { const t = s / (n + 1), bx = px + (ex - px) * t, by = py + (ey - py) * t;
-      fern(bx, by, ang + 0.9 + (rnd() - 0.5) * 0.3, len * (0.42 - t * 0.2), w * 0.6, depth + 1);
-      fern(bx, by, ang - 0.9 + (rnd() - 0.5) * 0.3, len * (0.42 - t * 0.2), w * 0.6, depth + 1); }
+    const spine = walk(px, py, ang, len, 3, 0.10); stroke(spine, w, 0.62 - depth * 0.14);
+    if (depth >= 2) return;
+    for (let k = 2; k < spine.length - 1; k += 2 + Math.floor(rnd() * 2)) {
+      const [bx, by, a] = spine[k], t = k / spine.length, bl = len * (0.34 - 0.26 * t) * (0.7 + rnd() * 0.5);
+      for (const side of [-1, 1]) if (rnd() < 0.85) fern(bx, by, a + side * (0.75 + rnd() * 0.35), bl, w * 0.55, depth + 1);
+    }
   };
-  for (let s = 0; s < 44; s++) {                                  // from the four sides, pointing inward
-    const side = s % 4, t = rnd();
-    const [px, py, ang] = side === 0 ? [0, t * H, 0] : side === 1 ? [W, t * H, Math.PI] : side === 2 ? [t * W, H, -Math.PI / 2] : [t * W, 0, Math.PI / 2];
-    fern(px, py, ang + (rnd() - 0.5) * 0.9, 60 + rnd() * 110, 3.0, 0);
+  // where a fern starts: along the frame, more of them low down and in the corners; they grow inward
+  for (let n = 0; n < 70; n++) {
+    const side = rnd(); let px, py, ang;
+    if (side < 0.35) { px = rnd() * W; py = H; ang = -Math.PI / 2; }                  // bottom
+    else if (side < 0.6) { px = 0; py = H * (0.25 + 0.75 * rnd()); ang = 0; }          // left
+    else if (side < 0.85) { px = W; py = H * (0.25 + 0.75 * rnd()); ang = Math.PI; }   // right
+    else { px = rnd() * W; py = 0; ang = Math.PI / 2; }                                 // top (the arch)
+    fern(px, py, ang + (rnd() - 0.5) * 1.2, 90 + rnd() * 200, 3.2, 0);
   }
-  // fine sparkle
-  for (let s = 0; s < 900; s++) { x.fillStyle = `rgba(255,255,255,${0.2 + rnd() * 0.4})`; x.fillRect(rnd() * W, rnd() * H, 1.2, 1.2); }
+  // 3. a soften pass (slight blur of the whole layer) and tiny glints
+  const sv = document.createElement('canvas'); sv.width = W; sv.height = H; const sx = sv.getContext('2d');
+  sx.filter = 'blur(0.7px)'; sx.drawImage(cv, 0, 0); x.clearRect(0, 0, W, H); x.drawImage(sv, 0, 0);
+  for (let n = 0; n < 1400; n++) { const gx = rnd() * W, gy = rnd() * H, e = Math.min(gx / W, 1 - gx / W, gy / H, 1 - gy / H);
+    if (rnd() > e * 3) { x.fillStyle = `rgba(255,255,255,${0.25 + rnd() * 0.5})`; x.fillRect(gx, gy, 1.5, 1.5); } }
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
   return new THREE.MeshStandardMaterial({ name: 'WindowFrost', map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide,
     color: new THREE.Color().setRGB(0.50, 0.58, 0.74, THREE.LinearSRGBColorSpace), roughness: 0.6, metalness: 0,
