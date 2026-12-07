@@ -19,14 +19,16 @@ export const OIL_PRESETS = {
 };
 const NB = 8;
 
-// light mode (the pack's "가벼운 모드"): no transmission pass on a headset browser, or with ?lite in the address
-const LITE = /OculusBrowser|Quest/i.test(navigator.userAgent) || /[?&]lite\b/.test(location.search);
+// the pack's "가벼운 모드" everywhere: real glass (transmission) re-draws the whole room into a texture every frame just for
+// the bottles (it nearly doubled the draw calls and triangles), so the glass is a see-through frosted shell instead.
+// ?glass in the address turns the transmission glass back on, to compare.
+const LITE = !/[?&]glass\b/.test(location.search);
 
 // ---------------------------------------------------------------- geometry (the pack's loft, unchanged)
 const squareness = y => THREE.MathUtils.lerp(4.6, 2, THREE.MathUtils.smoothstep(y, 0.45, 1.0));
-function loft(pts, { smooth = true, scale = 1, sy = 1, seg = 64 } = {}) {
+function loft(pts, { smooth = true, scale = 1, sy = 1, seg = 40 } = {}) {   // 40 x 44 (the pack: 96 x 90): a 10 cm bottle looks the same, ~4x fewer triangles
   let ps = pts.map(([r, y]) => new THREE.Vector2(r * scale, y * sy));
-  if (smooth) ps = new THREE.SplineCurve(ps).getPoints(70);
+  if (smooth) ps = new THREE.SplineCurve(ps).getPoints(44);
   ps = ps.map(p => new THREE.Vector2(Math.max(p.x, 0.0005), p.y));
   const pos = [];
   for (const p of ps) {
@@ -75,7 +77,7 @@ function glassMats() {
   const glass = frost(new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, thickness: 0.9, ior: 1.4, roughness: 0.4, metalness: 0, specularIntensity: 0.6 }), [2.8, 0.95], 'frost');
   const wall = frost(new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, thickness: 0.4, ior: 1.4, roughness: 0.22, metalness: 0 }), [2.2, 0.75], 'wall');
   for (const m of [glass, wall]) m.depthWrite = false;                         // what is inside (oil, glitter) is never hidden by its own glass
-  if (LITE) { glass.transmission = 0; glass.transparent = true; glass.opacity = 0.4; }
+  if (LITE) { glass.transmission = 0; glass.transparent = true; glass.opacity = 0.28; }   // thin enough that the colours inside stay rich
   return (_mats = { glass, wall });
 }
 function corkTexture() {

@@ -396,6 +396,17 @@ const PH = {
         const l = mesh(leaf, lm); l.position.set(sd * 0.009, 0.025 + i * (h - 0.03) / 6 + (sd > 0 ? 0.006 : 0), 0); l.rotation.set(0, a + sd * 0.3, sd * 0.4); l.scale.setScalar(1 - i * 0.07); stem.add(l);
       }
     }
+    // (optimisation) the 48 leaves + 4 stems were 52 draw calls; the garden only ever wiggles / picks the plant as a whole,
+    // so bake them into one leaf mesh and one stem mesh in the plant's own space
+    plant.updateMatrixWorld(true);
+    const inv = plant.matrixWorld.clone().invert(), parts = new Map();
+    plant.traverse(o => { if (o.isMesh) (parts.get(o.material) || parts.set(o.material, []).get(o.material)).push(o); });
+    for (const [m, list] of parts) {
+      const geos = list.map(o => o.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld)));
+      const merged = mergeGeometries(geos, false); geos.forEach(x => x.dispose()); if (!merged) continue;
+      list.forEach(o => o.removeFromParent()); plant.add(mesh(merged, m));
+    }
+    for (const c of [...plant.children]) if (c.isGroup && !c.children.length) plant.remove(c);
     g.userData.plant = plant; return g;
   },
   bathbomb(shape, color) {
