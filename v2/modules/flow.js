@@ -920,7 +920,8 @@ export class Flow {
         }
         if (m.name === 'M_Web_Greens') { m.transparent = false; m.alphaTest = 0.45; m.depthWrite = true; m.side = THREE.DoubleSide; o.castShadow = false; }
         if (m.name === 'M_Web_Flame') { o.material = candleFlicker(new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xffffff, toneMapped: false })); o.castShadow = false; }
-        if (m.name === 'M_Web_Glass') { m.transparent = true; m.opacity = 0.16; m.roughness = 0.04; m.depthWrite = false; m.side = THREE.FrontSide; o.renderOrder = 3; o.castShadow = false; }
+        if (m.name === 'M_Web_Glass') { m.transparent = true; m.opacity = 0.38;   // v2: semi-transparent glass (0.16 read as almost clear)
+          m.roughness = 0.04; m.depthWrite = false; m.side = THREE.FrontSide; o.renderOrder = 3; o.castShadow = false; }
         if (o.name === 'Vanity_Water') water = o;
       });
       this.liftVanity(v);
