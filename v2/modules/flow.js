@@ -794,8 +794,8 @@ export class Flow {
   // its WrappingPaperRack module, which makes the paper come off a roll as it is pulled and tears it off. Loaded in the
   // background while the player makes the bath bomb; it stands on the wrapping table, which waits behind the right wall.
   // ---------------------------------------------------------------- the basin of table 3: the vanity from GiftBasin_Vanity
-  // (assets/models/Vanity.glb: wooden cabinet + tiled basin + Christmas decorations, KTX2 textures + meshopt, ~7.7万 triangles,
-  // 7 draw calls). It stands on the floor in place of the copied desk and rides the conveyor like the other tables. Its water
+  // (assets/models/Vanity.glb, 12/07 final: wooden cabinet + tiled basin + candles / snow globe, one baked colour+AO texture, KTX2 + meshopt,
+  // ~1.1만 triangles, 6 draw calls, no greenery). It stands on the floor in place of the copied desk and rides the conveyor like the other tables. Its water
   // gets the GLSL water (shaderfx.js). Loaded on the title screen and warmed up with everything else.
   basinWater() { return this.vanityWater || this.basin.userData.placeholder.userData.water; }
   // The demo's basin, as it is: BasinSim (waves + 2D fluid + dye/foam on the GPU) and BasinWaterFX (its water shader, bubbles,
@@ -865,7 +865,7 @@ export class Flow {
   // cabinet body moves up as it is, the cabinet body below it is stretched to fill the gap (still standing on the floor)
   liftVanity(v) {
     v.updateMatrixWorld(true);
-    let top = 0; v.traverse(o => { if (o.isMesh && o.material?.name === 'M_Vanity_Web') top = Math.max(top, new THREE.Box3().setFromObject(o).max.y); });
+    let top = 0; v.traverse(o => { if (o.isMesh && /^M_Vanity_Web/.test(o.material?.name || '')) top = Math.max(top, new THREE.Box3().setFromObject(o).max.y); });
     const vy = new THREE.Box3().setFromObject(v).min.y, k0 = top - vy, lift = LANE.top - (top - vy);
     if (!(top > 0) || Math.abs(lift) < 0.005) return;
     const cut = k0 - 0.09, s = (cut + lift) / cut;                         // below the counter's 9 cm: stretched; above: moved up
@@ -885,7 +885,7 @@ export class Flow {
     });
   }
   async loadVanity() {
-    const VAN = { model: 'assets/models/Vanity.glb?v=1' };
+    const VAN = { model: 'assets/models/Vanity.glb?v=2' };
     try {
       const ktx2 = new KTX2Loader().setTranscoderPath('https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/libs/basis/').detectSupport(this.renderer);
       const g = await new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder).loadAsync(VAN.model);
@@ -895,7 +895,7 @@ export class Flow {
       v.traverse(o => {
         if (!o.isMesh) return;
         const m = o.material; o.castShadow = o.receiveShadow = true;
-        if (m.name === 'M_Vanity_Web') {                       // cabinet + tiles: one baked atlas (colour with AO, normal, ORM)
+        if (/^M_Vanity_Web/.test(m.name)) {                    // cabinet + tiles: one baked atlas (colour with AO baked in; the 12/07 model has no normal / ORM map)
           m.side = THREE.FrontSide; if (m.map) m.map.anisotropy = 4;
           if (m.aoMap) { m.roughnessMap = m.aoMap; m.roughness = 1; }        // ORM: green = roughness (the factor alone is 0 = mirror)
         }
