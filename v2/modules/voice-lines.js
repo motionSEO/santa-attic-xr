@@ -3,82 +3,82 @@
 export const VOICE_LINES = {
  "Ho ho ho! Hello there, little fairy! It’s me, Santa.": {
   "f": "Sound/Voice/lines/open1.mp3",
-  "d": 3.17
+  "d": 3.55
  },
  "Now then, what feeling would you like to give a child this Christmas? Pick one, and we’ll make a bath bomb full of it!": {
   "f": "Sound/Voice/lines/open2.mp3",
-  "d": 5.21
+  "d": 5.83
  },
  "Ahem! Let’s begin. Tip the fairy sugar and star dust into the mortar for me.": {
   "f": "Sound/Voice/lines/base.mp3",
-  "d": 4.44
+  "d": 4.7
  },
  "Ho ho, wonderful! Now let’s gather the natural ingredients from the recipe book, one at a time.": {
   "f": "Sound/Voice/lines/naturals.mp3",
-  "d": 5.57
+  "d": 6.29
  },
  "That’s everything! Give the mortar five good stirs with the pestle, just like a cauldron. Ho ho!": {
   "f": "Sound/Voice/lines/pound.mp3",
-  "d": 5.45
+  "d": 6.91
  },
  "My, what a fine powder! Tip the mortar and pour it into the mold.": {
   "f": "Sound/Voice/lines/pour.mp3",
-  "d": 4.08
+  "d": 4.13
  },
  "Now press the lid down nice and firm with both hands. Hup!": {
   "f": "Sound/Voice/lines/press.mp3",
-  "d": 4.1
+  "d": 4.13
  },
  "Ho ho, here comes the exciting part! Let’s lift the lid.": {
   "f": "Sound/Voice/lines/open.mp3",
-  "d": 3.36
+  "d": 4.2
  },
  "Oh, it needs a little something. Pick up the decoration and place it on top.": {
   "f": "Sound/Voice/lines/decorPlace.mp3",
-  "d": 4.15
+  "d": 3.67
  },
  "Oh, it needs a little sparkle. Tilt the shaker and sprinkle it on. Ho ho!": {
   "f": "Sound/Voice/lines/decorSprinkle.mp3",
-  "d": 4.9
+  "d": 5.5
  },
  "Ho ho! Here comes the wrapping table. Pick a paper you like and pull it off the roll.": {
   "f": "Sound/Voice/lines/wrapPull.mp3",
-  "d": 5.11
+  "d": 5.74
  },
  "Ooh, lovely paper! Now set the bath bomb on it.": {
   "f": "Sound/Voice/lines/wrap.mp3",
-  "d": 3.14
+  "d": 2.95
  },
  "Grab the edge of the paper and fold it over, nice and snug.": {
   "f": "Sound/Voice/lines/wrapCover.mp3",
-  "d": 3.38
+  "d": 3.6
  },
  "Ahem! How about a letter for a Santa you’ve never met? Press Send when you’re done!": {
   "f": "Sound/Voice/lines/letter.mp3",
-  "d": 5.04
+  "d": 4.78
  },
  "Ho ho! Now take the ribbon in both hands and pull. Let’s see what’s inside!": {
   "f": "Sound/Voice/lines/basin.mp3",
-  "d": 4.94
+  "d": 5.57
  },
  "Ho ho ho! I’ll deliver your gift and letter myself. Hand them over!": {
   "f": "Sound/Voice/lines/give.mp3",
-  "d": 4.46
+  "d": 5.59
  },
  "Thank you kindly! And, ahem… this one is a gift another Santa sent just for you.": {
   "f": "Sound/Voice/lines/receive.mp3",
-  "d": 4.99
+  "d": 4.8
  },
  "Well, I’d best be off. So many gifts to deliver! Merry Christmas, little fairy! Ho ho ho!": {
   "f": "Sound/Voice/lines/farewell.mp3",
-  "d": 5.78
+  "d": 5.47
  },
  "Hmm... the chimney would be the quickest way out, wouldn’t it?": {
   "f": "Sound/Voice/lines/chimney.mp3",
-  "d": 2.86
+  "d": 3.65
  },
  "Ho ho ho! No, no… not with this belly. The door it is!": {
   "f": "Sound/Voice/lines/door.mp3",
-  "d": 4.46
+  "d": 4.37
  }
 };

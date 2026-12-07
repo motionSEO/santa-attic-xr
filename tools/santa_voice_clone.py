@@ -1,8 +1,10 @@
-"""Santa's voice lines, v2: cloned from Nicolas's own recording (Sound/Voice/santa_voice1.mp3).
+"""Santa's voice lines, v3: a heavier, deeper Nicolas, cloned from his own recording (Sound/Voice/santa_voice1.mp3).
 
 Pocket TTS (Kyutai, CC-BY-4.0 weights; ONNX via sherpa-onnx: github.com/k2-fsa/sherpa-onnx releases
 'tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26') speaks each line in the voice of the first 12 s of that recording.
-No pitch shifting or voice blending (those made v1 sound mechanical): the model's own breathing and rhythm stay.
+The reference recording is first made deeper and bigger (pitch x0.85 with the formants moved too), and the model speaks
+as that voice: the depth comes out of the model itself, so the result has none of v1's pitch-shifting artefacts.
+"Ho ho ho!" comes from tools/laughs (see laughs() below) and is joined to the rest of the line. No pitch shifting of the output.
 Every line is generated several times; each take is transcribed (Whisper base.en) and compared with the reference voice
 (WeSpeaker embedding), and the best take that says exactly the line wins. Then: a little warmth EQ, -16 LUFS, mono mp3 48 kbps.
   python tools/santa_voice_clone.py <models dir>   (pocket tts, whisper base.en, wespeaker_en_voxceleb_resnet34_LM.onnx)
@@ -46,7 +48,15 @@ def wer(a, b):
         for j in range(1, len(b) + 1): p, d[j] = d[j], min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] != b[j - 1]))
     return d[len(b)] / max(1, len(a))
 
-ref24 = ff(REF, 24000, ['-t', '12.3']); ref_e = emb(ff(REF, 16000))
+DEEPEN = 'rubberband=pitch=0.85:formant=shifted'
+def ffa(src, sr, af, extra=()):
+    return np.frombuffer(subprocess.check_output(['ffmpeg', '-loglevel', 'error', *extra, '-i', src, '-af', af, '-ac', '1', '-ar', str(sr), '-f', 'f32le', '-']), np.float32)
+ref24 = ffa(REF, 24000, DEEPEN, ['-t', '12.3']); ref_e = emb(ffa(REF, 16000, DEEPEN))
+import librosa
+def f0(x16):
+    f = librosa.yin(x16, fmin=60, fmax=400, sr=16000, frame_length=1024, hop_length=256)
+    r = librosa.feature.rms(y=x16, frame_length=1024, hop_length=256)[0][:len(f)]
+    f = f[r > 0.25 * r.max()]; return float(np.median(f)) if len(f) else 999.0
 # spelling hints for words the model tends to swallow (only what it reads; the bubble keeps the real text)
 HINTS = [('Tilt the shaker', 'Now, tilt the shaker'), ('Press Send', 'Press the Send button'), ('Hand them over!', 'Hand them over to me!'),
          ('Now press the lid', 'Now then, press the lid')]
@@ -55,14 +65,42 @@ def speak(text):
     for a, b in HINTS: t = t.replace(a, b)
     return t
 
+def gen(text):
+    g = so.GenerationConfig(); g.reference_audio = ref24; g.reference_sample_rate = 24000; g.reference_text = REF_TEXT
+    a = tts.generate(text, g); return np.array(a.samples, np.float32), a.sample_rate
+
+def trim(x, sr, thr=0.02):
+    i = np.where(np.abs(x) > thr * np.abs(x).max())[0]
+    return x[max(0, i[0] - int(0.03 * sr)): i[-1] + int(0.06 * sr)] if len(i) else x
+
+LAUGH = re.compile(r"^(Ho ho(?: ho)?)[!,]\s*|\s*(Ho ho(?: ho)?)!$")
+_laughs = []
+def laughs(n):
+    # Pocket TTS can't laugh: its "Ho ho ho" comes out high and mumbled. So the belly laughs in tools/laughs were put
+    # together from single deep "Ho." syllables the model said (~100 Hz), strong-softer-longest, 0.13 s apart.
+    # Every laugh in the game is one of them (a full "Ho ho ho", also where the line says "Ho ho").
+    if not _laughs:
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'laughs')
+        for f in sorted(os.listdir(d)):
+            x, sr = sf.read(os.path.join(d, f), dtype='float32'); _laughs.append((0, x, sr))
+    return _laughs
+
 def best_take(text):
+    m = LAUGH.search(text)
+    if m:                                                   # the laugh on its own + the rest of the line
+        lead = m.start() == 0; n = (m.group(1) or m.group(2)).count('o ') + 1
+        rest = (text[m.end():] if lead else text[:m.start()]).strip()
+        L = laughs(n); lx, lsr = L[len(text) % len(L)][1:]
+        score, x, sr, e, h = best_take(rest)
+        if lx is not None:
+            gap = np.zeros(int((0.28 if lead else 0.22) * sr), np.float32)
+            x = np.concatenate([lx, gap, trim(x, sr)] if lead else [trim(x, sr), gap, lx])
+        return score, x, sr, e, h
     best = None
     for k in range(TAKES):
-        g = so.GenerationConfig(); g.reference_audio = ref24; g.reference_sample_rate = 24000; g.reference_text = REF_TEXT
-        a = tts.generate(speak(text), g); x = np.array(a.samples, np.float32); sr = a.sample_rate
-        x16 = librosa_resample(x, sr)
+        x, sr = gen(speak(text)); x16 = librosa_resample(x, sr)
         e, h = wer(words(speak(text)), words(heard(x16))), float(emb(x16) @ ref_e)
-        score = h - 4 * e
+        score = h - 4 * e - 0.006 * max(0.0, f0(x16) - 115)       # right words first, then the deeper, more like the (deepened) reference
         if best is None or score > best[0]: best = (score, x, sr, e, h)
         if e == 0 and h > 0.5 and k >= 5: break
     return best
