@@ -7,6 +7,7 @@
 // makeOilBottle(key, { S }) -> THREE.Group, origin at the bottle's centre (like the pack), sized by S (metres per pack unit).
 //   userData: base (centre -> bottom), box (local hit box), kind ('liquid' | 'powder'), setCapOpen(bool), fill (0..1)
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createNameTag } from './nametag-v2/nametag.js';
 
 // ---------------------------------------------------------------- presets (the pack's coconut + game ingredients in its style)
@@ -74,11 +75,16 @@ function frost(mat, k, key) {     // soft grey-blue fresnel outline at the glass
 function newGlass() {                                                       // the pack's glass, one per bottle (each bottle gets its own light)
   const glass = frost(new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, thickness: 0.9, ior: 1.4, roughness: 0.4, metalness: 0, specularIntensity: 0.6 }), [2.8, 0.95], 'frost');
   glass.depthWrite = false;
-  // without the transmission pass (performance), a white lit shell over the contents reads as milky haze in the dim room.
-  // Real (transmissive) glass lets the colours through and only shows its edges and highlights: a dark, thin shell does that.
-  if (LITE) { glass.transmission = 0; glass.transparent = true; glass.opacity = 0.4; glass.color.setHex(0xa9b3c0); }   // a soft grey-blue frost you can see, still letting the colours through
+  // without the transmission pass (performance) the pack's own "가벼운 모드" glass (40 % opaque, same frost outline);
+  // Its sheen comes from the pack's RoomEnvironment reflections (envMapIntensity 0.7), here dimmed with the room's light (below).
+  // a light cool tint stands in for the frost the transmission pass would blur in (matched against ?glass in the room).
+  if (LITE) { glass.transmission = 0; glass.transparent = true; glass.opacity = 0.42; glass.color.setHex(0xc8d4ea); glass.roughness = 0.3; }
+  glass.userData.env = 0.7;
   return glass;
 }
+// the pack's reflections: a small RoomEnvironment (PMREM, made once, shared by every bottle and the snow globe)
+let _env = null;
+export function roomEnv(renderer) { return _env || (_env = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture); }
 let _mats = null;
 function glassMats() {
   if (_mats) return _mats;
@@ -104,9 +110,9 @@ const corkParts = () => _cork || (_cork = {
   map: corkTexture(),
 });
 
-function oilMaterial(P, plane) {
+function oilMaterial(P, plane, side = THREE.DoubleSide, shared = null) {
   const rng = (seed => () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; })(P.tag.length * 977 + P.tag.charCodeAt(0));
-  const U = {
+  const U = shared || {
     uA: { value: new THREE.Vector3().fromArray(P.A) }, uB: { value: new THREE.Vector3().fromArray(P.B) },
     uBlob: { value: Array.from({ length: NB }, (_, i) => { const a = i < 6 ? (rng() - 0.5) * 2.8 : rng() * Math.PI * 2; return new THREE.Vector4(Math.sin(a) * 0.72, -1.05 + rng() * 1.5, Math.cos(a) * 0.72, 0.4 + rng() * 0.22); }) },
     uBC: { value: Array.from({ length: NB }, (_, i) => new THREE.Vector3().fromArray(P.blobs[i % 3])) },
@@ -114,7 +120,7 @@ function oilMaterial(P, plane) {
     uS: { value: 1 },
     uPowder: { value: P.powder ? 1 : 0 },
   };
-  const m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false, depthWrite: false });
+  const m = new THREE.MeshBasicMaterial({ side, toneMapped: false, depthWrite: false });
   m.clippingPlanes = [plane];
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U);
@@ -269,9 +275,13 @@ export function makeOilBottle(key = 'coconut', { S = 0.056, fill = 0.85, tag = t
 
   // contents first (drawn under the glass)
   const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
-  const oilMat = oilMaterial(P, plane), oil = new THREE.Mesh(G.oil, oilMat); oil.name = 'BottleContents'; inner.add(oil);
+  // the shell's far (inside) wall first, then its near wall: one double-sided draw without depth writes let whichever
+  // triangle came later win, which showed as a saw-tooth of light and dark once the bottle was tipped (pouring)
+  const oilMat = oilMaterial(P, plane, THREE.FrontSide), oil = new THREE.Mesh(G.oil, oilMat); oil.name = 'BottleContents';
+  const backMat = oilMaterial(P, plane, THREE.BackSide, oilMat.userData.U), back = new THREE.Mesh(G.oil, backMat); back.name = 'BottleContentsBack';
+  back.renderOrder = 0.5; oil.renderOrder = 0.6; inner.add(back, oil);        // after the room (0), before the leaf inside (1)
   const RU = roomUniforms();                                                  // this bottle's share of the room's light
-  roomLit(oilMat, RU); oilMat.toneMapped = true;                            // and the room's colour grading (AgX), like everything around it
+  for (const m of [oilMat, backMat]) { roomLit(m, RU); m.toneMapped = true; }   // and the room's colour grading (AgX), like everything around it
   const glassMat = roomLit(newGlass(), RU, true);
   const glass = new THREE.Mesh(G.glass, glassMat); glass.name = 'BottleGlass'; inner.add(glass);
   if (!LITE) { const wall = new THREE.Mesh(G.wall, M.wall); wall.name = 'BottleWall'; inner.add(wall); }
@@ -279,12 +289,15 @@ export function makeOilBottle(key = 'coconut', { S = 0.056, fill = 0.85, tag = t
   // the level plane: horizontal through the fill height, tipped by a damped slosh as the bottle is moved
   const st = { t: performance.now(), sx: 0, sz: 0, vx: 0, vz: 0, prev: null, pv: new THREE.Vector3(), item: null };
   const lvl = -1.15 + fill * 1.95;
-  oil.onBeforeRender = (renderer, scene) => {
+  back.onBeforeRender = (renderer, scene) => {                               // drawn first: sets the level for both walls
     const now = performance.now(), dt = Math.min((now - st.t) / 1000, 0.05);
     g.matrixWorld.decompose(_p, _q, _s);
     if (dt > 0.001) {                                                         // once per frame (XR renders twice)
       st.t = now;
       roomLightAt(scene, _p, RU);
+      if (!glassMat.envMap) { glassMat.envMap = roomEnv(renderer); glassMat.needsUpdate = true; }
+      const a = RU.uRoomAmb.value, k = RU.uRoomKey.value;                    // the reflections only as bright as the room around it
+      glassMat.envMapIntensity = glassMat.userData.env * (0.2126 * (a.r + 0.5 * k.r) + 0.7152 * (a.g + 0.5 * k.g) + 0.0722 * (a.b + 0.5 * k.b));
       if (st.prev) {
         const vel = _n.copy(_p).sub(st.prev).divideScalar(dt), ax = (vel.x - st.pv.x) / dt, az = (vel.z - st.pv.z) / dt; st.pv.copy(vel);
         const kS = P.powder ? 260 : 90, cS = P.powder ? 24 : 3.2, gS = (P.powder ? 0.015 : 0.05) / S;
@@ -299,7 +312,7 @@ export function makeOilBottle(key = 'coconut', { S = 0.056, fill = 0.85, tag = t
     plane.normal.copy(N).negate(); plane.constant = c;
     const U = oilMat.userData.U; U.uPlane.value.set(N.x, N.y, N.z, c); U.uS.value = S * sc;
     // the conveyor clips whole tables at the walls (modules/conveyor.js): keep our level plane on top of theirs
-    if (!oilMat.clippingPlanes.includes(plane)) { oilMat.clippingPlanes = [...oilMat.clippingPlanes, plane]; oilMat.needsUpdate = true; }
+    for (const m of [oilMat, backMat]) if (!m.clippingPlanes.includes(plane)) { m.clippingPlanes = [...m.clippingPlanes, plane]; m.needsUpdate = true; }
     if (!renderer.localClippingEnabled) renderer.localClippingEnabled = true;
     if (st.item) {                                                            // the leaf drifts just under the surface
       const t = now / 1000; st.item.position.set(Math.sin(t * 0.4) * 0.18, lvl - 0.2 + Math.sin(t * 1.7) * 0.02, Math.cos(t * 0.33) * 0.14);
