@@ -76,7 +76,7 @@ function newGlass() {                                                       // t
   glass.depthWrite = false;
   // without the transmission pass (performance), a white lit shell over the contents reads as milky haze in the dim room.
   // Real (transmissive) glass lets the colours through and only shows its edges and highlights: a dark, thin shell does that.
-  if (LITE) { glass.transmission = 0; glass.transparent = true; glass.opacity = 0.22; glass.color.setHex(0x353b44); }
+  if (LITE) { glass.transmission = 0; glass.transparent = true; glass.opacity = 0.32; glass.color.setHex(0x8a95a3); }   // a soft grey-blue frost you can see, still letting the colours through
   return glass;
 }
 let _mats = null;
