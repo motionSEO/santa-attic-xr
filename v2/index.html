@@ -914,7 +914,7 @@ function onRoom(gltf) {
     .forEach(n => { const o = root.getObjectByName(n); if (o && o.parent === root) o.position.z -= 0.03; });
   // door: closed by default (the leaf's pivot is its hinge, so zero rotation = shut). Kept dynamic so it can be animated later.
   const doorLeaf = root.getObjectByName('DoorLeaf');
-  if (doorLeaf) { doorLeaf.quaternion.identity(); doorLeaf.matrixAutoUpdate = true; doorLeaf.userData.dynamic = true; window.doorLeaf = doorLeaf; }
+  if (doorLeaf) { doorLeaf.quaternion.copy(doorLeaf.userData.closedQ || new THREE.Quaternion()); doorLeaf.matrixAutoUpdate = true; doorLeaf.userData.dynamic = true; window.doorLeaf = doorLeaf; }
   // ---- bookshelf: back to where it was (whole shelf 0.20 up, like the desk), and ONLY the first floor's ceiling comes down by
   // SHELF_DROP. So: the shelf bottom, its position and its contact with the desk are exactly as before; the 2nd-floor board is at
   // 0.90 - SHELF_DROP, the boards above follow. The shelf is one 40-vertex box mesh: vertices below y=0.3 (bottom slab) move
