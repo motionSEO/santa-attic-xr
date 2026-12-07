@@ -215,7 +215,7 @@ const mesh = (geo, m, name) => { const x = new THREE.Mesh(geo, m); x.castShadow 
 // ------------------------------------------------------------------ canvas panels (book pages, letters, hints, buttons)
 const INK = { paper: '#fbf3e4', ink: '#3d2a1e', sub: '#8a7360', red: '#b8322c', green: '#2f7a4a', line: '#e3d3bb' };
 const IMAGES = {};          // assets/manifest.json "images": panel name -> background picture
-const INTRO_ROW_Y0 = 240, INTRO_ROW_DY = 205;
+const INTRO_ROW_Y0 = 285, INTRO_ROW_DY = 200;   // rows spread evenly between the subtitle and the START button
 // v2: two motions the motion-guide kit has no clip for, made from its own hand poses (curl: thumb..pinky, rot in degrees)
 const OPEN = { curl: [0.05, 0, 0, 0, 0], opp: 0.1, spread: 0.35 }, POINT = { curl: [0.7, 0, 0.95, 0.95, 0.95], opp: 0.5, spread: 0.05 };
 const PINCHED = { curl: [0.55, 0.62, 0.95, 0.95, 0.95], opp: 0.75, spread: 0.05 };
@@ -3620,8 +3620,8 @@ export class Flow {
     const W = P.W, H = P.H, white = '#f4f1ea', soft = 'rgba(244,241,234,.72)';
     const bt = this._introBoard ||= boardTexture(W, H / W);
     g.drawImage(bt.image, 0, 0, W, H);
-    P.text('Before you start', W / 2, 70, { size: 62, weight: 700, color: white, align: 'center' });
-    P.text('No controllers needed, just your hands', W / 2, 150, { size: 34, color: soft, align: 'center' });
+    P.text('Before you start', W / 2, 100, { size: 62, weight: 700, color: white, align: 'center' });
+    P.text('No controllers needed, just your hands', W / 2, 185, { size: 34, color: soft, align: 'center' });
     // the left of each row is left empty: the 3D chalk hands of the motion-guide panel loop the motion there (introHands)
     const rows = [['Menu', 'Left palm up → tap the gear'], ['Grab', 'Pinch with thumb + index finger'], ['Reach', 'Point, then pinch']];
     let y = INTRO_ROW_Y0;
@@ -3633,7 +3633,7 @@ export class Flow {
     }
     // the start button: the same START image as under the title screen logo (assets/ui/start-button.png, 480 x 223)
     const img = this._startImg ||= Object.assign(new Image(), { src: 'assets/ui/start-button.png', onload: () => this.menuIntro?.redraw() });
-    const bh = 170, bw = Math.round(bh * 480 / 223), bx = (W - bw) / 2, by = H - 215;
+    const bh = 150, bw = Math.round(bh * 480 / 223), bx = (W - bw) / 2, by = H - 240;
     if (img.complete && img.naturalWidth) g.drawImage(img, bx, by, bw, bh);
     P.buttons.push({ id: 'go', x: bx, y: by, w: bw, h: bh });
   }
