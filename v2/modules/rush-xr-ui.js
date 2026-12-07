@@ -2565,7 +2565,10 @@ var ue = class extends e.Group {
 		t.lineWidth = a * .026;
 		let l = (n.height - o.length * c) / 2 + a * .12;
 		o.forEach((e, n) => { t.strokeText(e, 85, l + n * c), t.fillText(e, 85, l + n * c); });
-		y(t, n.width, n.height, .16);
+		// the chalk grain only touches drawn pixels: run it over the text's own area (the rest of the canvas is empty)
+		let x0 = 40, y0 = Math.max(0, Math.floor(l - c * .5)), y1 = Math.min(n.height, Math.ceil(l + o.length * c + c * .5));
+		let x1 = Math.min(n.width, Math.ceil(85 + Math.max(0, ...o.map(e => t.measureText(e).width)) + 40));
+		if (y1 > y0 && x1 > x0) { let G = t.getImageData(x0, y0, x1 - x0, y1 - y0), a = G.data; for (let e = 0; e < a.length; e += 4) a[e + 3] > 0 && Math.random() < .16 && (a[e + 3] *= Math.random() * .4); t.putImageData(G, x0, y0); }
 		return { text: this.text, canvas: f, ctx: t, lines: o, top: l, lh: c, pad: a * .026 };
 	}
 	#t(e) {
