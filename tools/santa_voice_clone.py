@@ -59,7 +59,7 @@ def f0(x16):
     f = f[r > 0.25 * r.max()]; return float(np.median(f)) if len(f) else 999.0
 # spelling hints for words the model tends to swallow (only what it reads; the bubble keeps the real text)
 HINTS = [('Tilt the shaker', 'Now, tilt the shaker'), ('Press Send', 'Press the Send button'), ('Hand them over!', 'Hand them over to me!'),
-         ('Now press the lid', 'Now then, press the lid')]
+         ('Now press the lid', 'Now then, press the lid'), ('Tip the', 'Now, tip the')]
 def speak(text):
     t = text.replace('’', "'").replace('…', '...')
     for a, b in HINTS: t = t.replace(a, b)
@@ -72,6 +72,28 @@ def gen(text):
 def trim(x, sr, thr=0.02):
     i = np.where(np.abs(x) > thr * np.abs(x).max())[0]
     return x[max(0, i[0] - int(0.03 * sr)): i[-1] + int(0.06 * sr)] if len(i) else x
+
+TEMPO = 0.9                    # a little slower than the model speaks (time only, the pitch stays)
+def slower(x, sr):
+    with tempfile.TemporaryDirectory() as d:
+        i, o = os.path.join(d, 'i.wav'), os.path.join(d, 'o.wav'); sf.write(i, x, sr)
+        subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', i, '-af', f'rubberband=tempo={TEMPO}:window=long', o], check=True)
+        return sf.read(o, dtype='float32')[0]
+
+def sentences(text):
+    # whole sentences; a bare "Ahem!" / "Hup!" stays with its neighbour (said alone it comes out garbled)
+    raw = [p.strip() for p in re.findall(r'.+?(?:(?:\.\.\.|…)(?=\s+[A-Z]|$)|[.!?](?=\s|$))|.+$', text) if p.strip()]   # "no, no… not" stays one
+    out = []
+    for p in raw:
+        if out and len(words(p)) < 2: out[-1] += ' ' + p
+        elif out and len(words(out[-1])) < 2: out[-1] += ' ' + p
+        else: out.append(p)
+    return out
+
+def rest_after(sent):
+    if sent.endswith(('...', '…')): return 0.8
+    if sent.endswith('?'): return 0.7
+    return 0.6
 
 LAUGH = re.compile(r"^(Ho ho(?: ho)?)[!,]\s*|\s*(Ho ho(?: ho)?)!$")
 _laughs = []
@@ -92,15 +114,24 @@ def best_take(text):
         rest = (text[m.end():] if lead else text[:m.start()]).strip()
         L = laughs(n); lx, lsr = L[len(text) % len(L)][1:]
         score, x, sr, e, h = best_take(rest)
-        if lx is not None:
-            gap = np.zeros(int((0.28 if lead else 0.22) * sr), np.float32)
-            x = np.concatenate([lx, gap, trim(x, sr)] if lead else [trim(x, sr), gap, lx])
+        if len(sentences(rest)) == 1: x = slower(trim(x, sr), sr)
+        gap = np.zeros(int(0.5 * sr), np.float32)
+        x = np.concatenate([lx, gap, trim(x, sr)] if lead else [trim(x, sr), gap, lx])
         return score, x, sr, e, h
+    parts = sentences(text)
+    if len(parts) > 1:                                      # sentence by sentence, with a rest between them
+        out, es, hs, sc = [], [], [], 0
+        for i, p in enumerate(parts):
+            score, x, sr, e, h = best_take(p); x = slower(trim(x, sr), sr)
+            out.append(x); es.append(e); hs.append(h); sc += score
+            if i < len(parts) - 1: out.append(np.zeros(int(rest_after(p) * sr), np.float32))
+        return sc, np.concatenate(out), sr, max(es), float(np.mean(hs))
     best = None
     for k in range(TAKES):
         x, sr = gen(speak(text)); x16 = librosa_resample(x, sr)
         e, h = wer(words(speak(text)), words(heard(x16))), float(emb(x16) @ ref_e)
-        score = h - 4 * e - 0.006 * max(0.0, f0(x16) - 115)       # right words first, then the deeper, more like the (deepened) reference
+        rate = len(words(speak(text)) or [1]) / max(0.3, len(trim(x, sr)) / sr)
+        score = h - 4 * e - 0.006 * max(0.0, f0(x16) - 115) - 0.08 * max(0.0, rate - 2.3)   # + the unhurried takes       # right words first, then the deeper, more like the (deepened) reference
         if best is None or score > best[0]: best = (score, x, sr, e, h)
         if e == 0 and h > 0.5 and k >= 5: break
     return best
@@ -121,10 +152,10 @@ def main():
         for id_, text in LINES.items():
             if only and id_ not in only: continue
             score, x, sr, e, h = best_take(text)
+            if not LAUGH.search(text) and len(sentences(text)) == 1: x = slower(trim(x, sr), sr)
             wav = os.path.join(tmp, id_ + '.wav'); sf.write(wav, np.concatenate([np.zeros(int(0.05 * sr), np.float32), x]), sr)
             mp3 = os.path.join(OUT, id_ + '.mp3')
             af = ('highpass=f=60,equalizer=f=160:t=q:w=1:g=1.5,'
-                  'silenceremove=stop_periods=-1:stop_duration=0.6:stop_threshold=-45dB,'   # trims an over-long pause, keeps short ones
                   'apad=pad_dur=0.12,loudnorm=I=-16:TP=-1.5:LRA=11')
             subprocess.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', wav, '-af', af, '-ac', '1', '-ar', '24000', '-c:a', 'libmp3lame', '-b:a', '48k', mp3], check=True)
             d = float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', mp3]))
