@@ -22,6 +22,8 @@ const RB_SCALE = 0.7;
 const BOOK_TILT = Math.PI / 6;      // on the desk the book leans back 30° toward the player                       // the open spread is ~0.6 m wide; 0.7 keeps it the size of the old book in front of you
 const RB_RECIPE = { santa: 'magicalSanta', tree: 'christmasTree', ginger: 'gingerbread', snowman: 'snowmanDreaming', silent: 'silentNight', drift: 'snowdrift' };
 import { createHandLetter } from './hand-letter.js';
+// Nicolas's voice: one small mp3 per English line (Sound/Voice/lines, made by tools/santa_voice.py), found by the line's text
+import { VOICE_LINES } from './voice-lines.js';
 // the three work tables pass in front of the player like on a conveyor belt (making -> wrapping -> basin)
 import { createConveyor, LANE } from './conveyor.js';
 // sounds of handling things: glass + liquid for bottles, rustling for herbs, wooden knocks / snaps for twigs, squelch for fruit
@@ -1603,7 +1605,7 @@ export class Flow {
     const S = this.santa;
     const panel = PH.talkPanel();
     this.scene.add(panel.mesh); this.panels.push(panel);
-    const T0 = this.talk = { panel, i: 0, said: -1, t0: performance.now() / 1000, lines: OPENING.lines.flatMap(l => pageLines(l)) };   // v2: at most 3 lines a bubble
+    const T0 = this.talk = { panel, i: 0, said: -1, t0: performance.now() / 1000, lines: OPENING.lines.flatMap(l => pageLines(l)), src: OPENING.lines.flatMap((l, li) => pageLines(l).map(() => li)) };   // v2: at most 3 lines a bubble (src: which line each page comes from)
     T0.fontOk = pageLines.ready();                                          // not yet: measured again once the chalk font is in
     // the voice: its clock drives the lines (falls back to a plain clock with the same cues if it can't play)
     const file = OPENING.voice && (this.manifest?.sounds?.voice || OPENING.voice);
@@ -1629,7 +1631,7 @@ export class Flow {
   }
   endTalk() {
     const T = this.talk; if (!T) return; this.talk = null;
-    T.voice?.pause();
+    T.voice?.pause(); if (T.va && T.va === this.voice) this.stopVoice();
     this.panels = this.panels.filter(p => p !== T.panel);
     const m = T.panel.mesh, s0 = m.scale.clone();
     this.tween(0.35, k => m.scale.set(s0.x, s0.y * Math.max(0.05, 1 - k), s0.z), () => m.removeFromParent());
@@ -1662,13 +1664,25 @@ export class Flow {
         S.talk(!!cue && vt >= cue[0] && vt < cue[1], { voice: !!T.voice });  // mouth moves while he speaks (no blips over the voice)
         if (T.i === cues.length - 1 && vt >= cue[1] + (OPENING.hold ?? 1) && !T.closing) { T.closing = true; this.later(0, () => this.endTalk()); }
       }
-      if (!T.fontOk && T.i === 0 && pageLines.ready()) { T.fontOk = true; T.lines = OPENING.lines.flatMap(l => pageLines(l)); T.said = -1; }
-      if (T.said !== T.i) { T.said = T.i; B.say(T.lines[T.i] || ''); }
+      if (!T.fontOk && T.i === 0 && pageLines.ready()) { T.fontOk = true; T.lines = OPENING.lines.flatMap(l => pageLines(l)); T.src = OPENING.lines.flatMap((l, li) => pageLines(l).map(() => li)); T.said = -1; }
+      if (T.said !== T.i) {
+        T.said = T.i; B.say(T.lines[T.i] || '');
+        // per-line voice (Sound/Voice/lines): starts with the first page of each line, and each page stays up for its share of it
+        const li = T.src?.[T.i], line = OPENING.lines[li];
+        if (!cues?.length && line != null && li !== T.vline) {
+          T.vline = li; T.va = this.playVoice(line); T.vt0 = performance.now() / 1000;
+          const pg = T.lines.map((t, k) => T.src[k] === li ? t.length : 0), tot = pg.reduce((a, b) => a + b, 0) || 1;
+          let acc = 0; T.vend = pg.map(n => (acc += n) / tot * (this.voiceOf(line)?.d || 0));   // when each page's part of the line is said
+        }
+      }
       B.update(dt);
-      if (!cues?.length) S.talk(!B.done);                                    // no voice: santa.js makes the talking blips itself
-      if (!cues?.length) {                                                   // no voice: each line stays up a moment after it is typed, then the next
+      const lineVoice = !cues?.length && T.va && T.va === this.voice;
+      if (!cues?.length) S.talk(lineVoice ? this.voicePlaying(T.va) : !B.done, { voice: !!lineVoice });   // no voice: santa.js makes the talking blips itself
+      if (!cues?.length) {                                                   // each line stays up a moment after it is typed (voiced: after it is said), then the next
         T.wait = B.done ? (T.wait || 0) + dt : 0;
-        if (T.wait > 2.4 && !T.closing) { T.wait = 0; T.i++; if (T.i === 1) S.wave(false); if (T.i >= T.lines.length) { T.closing = true; this.later(0, () => this.endTalk()); } }
+        const lastPage = T.src?.[T.i + 1] !== T.src?.[T.i];
+        const said = !lineVoice || (lastPage ? !this.voicePlaying(T.va) : performance.now() / 1000 - T.vt0 >= T.vend[T.i]);
+        if (said && T.wait > (lineVoice ? (lastPage ? 0.9 : 0.2) : 2.4) && !T.closing) { T.wait = 0; T.i++; if (T.i === 1) S.wave(false); if (T.i >= T.lines.length) { T.closing = true; this.later(0, () => this.endTalk()); } }
       }
       // beside his face, on the player's right if that spot is clear of the room (else the left, above him, or nearer you)
       this.placeBoard(T.panel, 1, dt);
@@ -1860,7 +1874,7 @@ export class Flow {
     this.setMarkers([this.bottles[this.nextNeeded()]]);                     // one at a time, in recipe order
     // the book is back on the table (1.2 s): Santa's last two opening lines, then the base step's line
     const lines = OPENING.afterBook || [], step = 5.2; let t = 1.3;
-    lines.forEach(l => { this.later(t, () => { if (this.s.step === 'base') this.santaSay(l, step - 0.2); }); t += Math.max(step, this.sayTime(l, step - 0.2) + 0.3); });   // (a line in two bubbles takes longer)
+    lines.forEach(l => { this.later(t, () => { if (this.s.step === 'base') this.santaSay(l, step - 0.2); }); t += Math.max(step, this.sayDur(l, step - 0.2) + 0.3); });   // (a line in two bubbles takes longer)
     this.later(t, () => { if (this.s.step === 'base') this.stageSay('base'); });
   }
   needed() { const r = this.s.recipe; return r ? [...BASE, ...r.naturals] : []; }
@@ -2795,22 +2809,50 @@ export class Flow {
   // He comes round to the table, right across from the player (around the furniture, never through it), and holds out his hands. Each thing let go over his hands goes
   // into his hands, then into his back pocket.
   sayTime(text, secs = 4) { const pg = pageLines(text); return pg.reduce((a, t) => a + Math.max(secs / pg.length, t.length / 28 + 2.0), 0); }
+  // ---------------------------------------------------------------- Nicolas's voice
+  // Each line's mp3 is fetched only when it is about to be needed: when a line starts, the next two in story order are fetched
+  // too (all 20 together are ~650 KB). One line at a time: a new line (or the end of a bubble) stops the one before.
+  voiceOf(text) { return VOICE_LINES[text] || null; }
+  voiceAudio(v) {
+    const C = this.voiceCache ||= {};
+    if (!C[v.f]) { const a = C[v.f] = new Audio(); a.preload = 'auto'; a.src = v.f; }
+    return C[v.f];
+  }
+  playVoice(text) {
+    this.stopVoice();
+    const v = this.voiceOf(text); if (!v) return null;
+    const a = this.voiceAudio(v);
+    try { a.currentTime = 0; a.volume = 1; a.play().catch(() => { if (this.voice === a) this.voice = null; }); } catch (e) { return null; }
+    this.voice = a;
+    const all = Object.values(VOICE_LINES), i = all.indexOf(v);                // fetch the next two lines while this one plays
+    for (const n of all.slice(i + 1, i + 3)) this.voiceAudio(n);
+    return a;
+  }
+  stopVoice() { const a = this.voice; this.voice = null; if (a) try { a.pause(); } catch (e) {} }
+  voicePlaying(a = this.voice) { return !!a && !a.paused && !a.ended; }
+  // how long santaSay keeps the bubble up (with the voice: at least until he has finished saying it)
+  sayDur(text, secs = 4) { const v = this.voiceOf(text); return Math.max(this.sayTime(text, secs), v ? v.d + 0.5 : 0); }
   santaSay(text, secs = 4) {
     const S = this.santa; if (!S) return;
     if (!this.bubble) { const p = PH.talkPanel(); this.scene.add(p.mesh); this.bubble = { panel: p }; }
     // v2: at most three lines a bubble: a longer line comes page by page, each long enough to read
     const B = this.bubble; B.panel.mesh.visible = true; B.pages = pageLines(text); B.pi = 0;
-    B.per = (t) => Math.max(secs / B.pages.length, t.length / 28 + 2.0);
-    B.until = B.per(B.pages[0]); B.panel.board.say(B.pages[0]);
-    S.talk(true); S.setExpression('happy');
+    // voiced: each page also stays up for its share of the recording (by its length in letters), the last one until he is done
+    const v = this.voiceOf(text), total = B.pages.reduce((a, t) => a + t.length, 0) || 1;
+    B.per = (t, last) => Math.max(secs / B.pages.length, t.length / 28 + 2.0, v ? v.d * t.length / total + (last ? 0.5 : 0.1) : 0);
+    B.until = B.per(B.pages[0], B.pages.length === 1); B.panel.board.say(B.pages[0]);
+    B.voice = this.playVoice(text);
+    S.talk(true, { voice: !!B.voice }); S.setExpression('happy');
   }
   updateBubble(dt) {
     const B = this.bubble, S = this.santa; if (!B || !S || !B.panel.mesh.visible) return;
     B.panel.board.update(dt);
-    if (B.panel.board.done) S.talk(false);
+    const voiced = B.voice && B.voice === this.voice;                         // (a newer line may have taken over the voice)
+    if (voiced) S.talk(this.voicePlaying(B.voice), { voice: true });          // the Talk animation runs while he is speaking
+    else if (B.panel.board.done) S.talk(false);
     B.until -= dt;
-    if (B.until <= 0 && B.pages && B.pi < B.pages.length - 1) { B.pi++; B.until = B.per(B.pages[B.pi]); B.panel.board.say(B.pages[B.pi]); S.talk(true); }
-    if (B.until <= 0) { B.panel.mesh.visible = false; B.panel.place = null; S.talk(false); return; }
+    if (B.until <= 0 && B.pages && B.pi < B.pages.length - 1) { B.pi++; B.until = B.per(B.pages[B.pi], B.pi === B.pages.length - 1); B.panel.board.say(B.pages[B.pi]); if (!voiced) S.talk(true); }
+    if (B.until <= 0) { B.panel.mesh.visible = false; B.panel.place = null; S.talk(false); if (voiced) this.stopVoice(); return; }
     this.placeBoard(B.panel, -1, dt);                                       // beside his face on the player's left first
   }
 
@@ -3201,15 +3243,17 @@ export class Flow {
     // of it and takes the door after all
     const fire = L.chimney.clone(), spot = V(fire.x + 0.55, 0, fire.z);
     const pause = (s) => new Promise(res => this.later(s, res));
-    this.later(4.2, () => {
+    const bye = this.voiceOf('Well, I’d best be off. So many gifts to deliver! Merry Christmas, little fairy! Ho ho ho!');
+    this.later(Math.max(4.2, (bye?.d ?? 0) - 2.5), () => {
       S.wave(false);
       this.santaWalking = true;
       this.santaGo(spot, 0.55)
         .then(() => { this.santaWalking = false; this.santaLook = fire.clone().add(V(0, 0.6, 0)); return S.turnTo(fire, 0.6); })
-        .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); this.santaSay('Hmm... the chimney would be the quickest way out, wouldn’t it?', 3.6); return pause(3.8); })
+        .then(() => new Promise(res => { const w = () => this.voicePlaying() ? this.later(0.1, w) : res(); w(); }))   // lets him finish his goodbye
+        .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); const l = 'Hmm... the chimney would be the quickest way out, wouldn’t it?'; this.santaSay(l, 3.6); return pause(Math.max(3.8, (this.voiceOf(l)?.d ?? 0) + 0.3)); })
         .then(() => { S.lookUp?.(0.5); this.fx.emit(fire.clone().add(V(0, 0.25, 0)), { color: '#bfb7ad', count: 14, speed: 0.12, gravity: -0.25, life: 1.4, kind: 'dust', size: 1.6 }); return pause(1.4); })
         .then(() => { S.pose(null); S.lookUp?.(0); this.santaLook = null; S.setExpression?.('happy'); return S.turnTo(this.headPos(), 0.5); })
-        .then(() => { this.santaSay('Ho ho ho! No, no… not with this belly. The door it is!', 3.6); return pause(3.8); })
+        .then(() => { const l = 'Ho ho ho! No, no… not with this belly. The door it is!'; this.santaSay(l, 3.6); return pause(Math.max(3.8, (this.voiceOf(l)?.d ?? 0) + 0.3)); })
         .then(() => { this.santaWalking = true; return this.santaGo(P.via[1]); })
         .then(() => {
         this.creak();
