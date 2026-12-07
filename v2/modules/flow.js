@@ -550,7 +550,7 @@ function useSpaceModels(K) {
 // Bottle looks on top of the oil-bottle-pack bottles (modules/oil-bottle.js keeps their glass, colours and name tags):
 // twinkling glitter inside the fairy sugar and star dust bottles. (The old glass highlight streak is gone: the new frosted
 // glass draws its own soft outline.)
-const GLITTER = { fairy: '#ffffff', stardust: '#fff3b0' };
+const GLITTER = { fairy: '#fff0f6', stardust: '#f6efc8' };   // soft, a little of the powder's own tint
 function bottleFx(b, key) {
   const col = GLITTER[key]; if (!col) return b;
   // glitter: points spread through the powder, each twinkling on its own beat. Pack units x S (the bottle's own scale):
@@ -566,7 +566,7 @@ function bottleFx(b, key) {
     pos.set([x, y, z], i * 3);
   }
   // the twinkle runs in the shader (modules/shaderfx.js): each point flashes into a little star on its own beat
-  const pts = glitterPoints(pos, col, 0.008);
+  const pts = glitterPoints(pos, col, 0.006);
   pts.name = 'Glitter'; pts.frustumCulled = false; pts.raycast = () => {}; b.add(pts);   // never picked (Points pick within 1 m)
   return b;
 }
