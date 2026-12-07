@@ -63,10 +63,14 @@ let _geo = null;
 const geos = () => _geo || (_geo = { glass: loft(GLASS), wall: loft(GLASS, { scale: 0.93 }), oil: loft(OIL, { scale: 0.95 }) });
 
 // ---------------------------------------------------------------- materials
-function frost(mat, k, key) {     // soft grey-blue fresnel outline at the glass edge
+// soft grey-blue fresnel outline at the glass edge. It takes the light the glass receives from the room (the diffuse
+// irradiance of the scene's lights), so in a dim corner the outline is dim too instead of glowing on its own.
+function frost(mat, k, key) {
   mat.onBeforeCompile = sh => {
     sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>',
-      `{ float fr = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), ${k[0].toFixed(2)}); outgoingLight = mix(outgoingLight, vec3(0.5, 0.56, 0.7), fr * ${k[1].toFixed(2)}); }\n#include <opaque_fragment>`);
+      `{ float fr = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), ${k[0].toFixed(2)});
+         vec3 irr = clamp((reflectedLight.directDiffuse + reflectedLight.indirectDiffuse) * PI / max(diffuseColor.rgb, vec3(1e-3)), 0.0, 1.5);
+         outgoingLight = mix(outgoingLight, vec3(0.5, 0.56, 0.7) * irr, fr * ${k[1].toFixed(2)}); }\n#include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => key + (LITE ? '-lite' : '');
   return mat;
@@ -74,10 +78,11 @@ function frost(mat, k, key) {     // soft grey-blue fresnel outline at the glass
 let _mats = null;
 function glassMats() {
   if (_mats) return _mats;
-  const glass = frost(new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, thickness: 0.9, ior: 1.4, roughness: 0.4, metalness: 0, specularIntensity: 0.6 }), [2.8, 0.95], 'frost');
+  const glass = frost(LITE ? new THREE.MeshStandardMaterial({ color: 0x30363e, roughness: 0.4, metalness: 0 })   // dark see-through glass: a white lit shell would haze the colours   // lit by the room like everything else
+    : new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, thickness: 0.9, ior: 1.4, roughness: 0.4, metalness: 0, specularIntensity: 0.6 }), [2.8, 0.95], 'frost');
   const wall = frost(new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, thickness: 0.4, ior: 1.4, roughness: 0.22, metalness: 0 }), [2.2, 0.75], 'wall');
   for (const m of [glass, wall]) m.depthWrite = false;                         // what is inside (oil, glitter) is never hidden by its own glass
-  if (LITE) { glass.transmission = 0; glass.transparent = true; glass.opacity = 0.28; }   // thin enough that the colours inside stay rich
+  if (LITE) { glass.transparent = true; glass.opacity = 0.2; }   // thin enough that the colours inside stay rich
   return (_mats = { glass, wall });
 }
 function corkTexture() {
@@ -106,7 +111,8 @@ function oilMaterial(P, plane) {
     uS: { value: 1 },
     uPowder: { value: P.powder ? 1 : 0 },
   };
-  const m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false, depthWrite: false });
+  // Lambert like the room: the airbrushed colours are its albedo, shaded by the room's lights (it used to be unlit and glowed)
+  const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, depthWrite: false });
   m.clippingPlanes = [plane];
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U);
@@ -255,7 +261,9 @@ export function makeOilBottle(key = 'coconut', { S = 0.056, fill = 0.85, tag = t
   // name tag (Post font) wrapped round the body, below the shoulder
   if (tag) createNameTag({ text: P.tag, width: 2.35, color: '#3b2412' }).then(t => {   // width in pack units (~13 cm round the glass)
     t.name = 'BottleNameTag'; wrapOnBody(t, 0.885, -0.34);
-    t.material.side = THREE.FrontSide; t.renderOrder = 2; inner.add(t);
+    const tm = t.material;                                                    // the kit's tag is unlit: give it the room's light (Lambert, like the room)
+    t.material = new THREE.MeshLambertMaterial({ map: tm.map, transparent: true, alphaTest: tm.alphaTest, side: THREE.FrontSide }); tm.dispose();
+    t.renderOrder = 2; inner.add(t);
   }).catch(e => console.warn('bottle name tag', e));
 
   const top = 1.7, bot = -1.25, wid = 0.88;
