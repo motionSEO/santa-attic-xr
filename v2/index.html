@@ -133,6 +133,7 @@ import * as THREE from 'three';
 await window.herbsReady; await window.mugReady; await window.drawersReady; await window.turntableReady; await window.propsReady; await window.kitchenReady;
 const { HerbGarden, MugModule, DrawerSet, Turntable, Jukebox, Prop } = window;
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { expandRoom } from './modules/room-expand.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -620,6 +621,7 @@ const SPACE_LAYOUT = (() => {
 })();
 const fireLevel = { k: 1 };
 const ROOM_DZ = +(new URLSearchParams(location.search).get('dz') ?? 0.55);
+let roomX = { map: p => p, D: 0, SD: 0 };      // set by expandRoom (onRoom)
 const PLAY_AREA = new Set(['Desk', 'Cube008', 'Cube009', 'Cube010', 'Cube023', 'Cube026', 'Cube002', 'Cube024', 'HerbTray002', 'HerbTray',
   'MaterialDrawer', 'MugCup', 'BookShelf', 'ChristmasRug', 'CTRL_Mistletoe', 'DeskSpot', 'DeskSpot001', 'Table2_Wrapping', 'Table3_Basin']);
 function onRoom(gltf) {
@@ -630,6 +632,8 @@ function onRoom(gltf) {
   // their world spot. ?dz=0.4 tries another amount (metres; 0 = as before).
   for (const c of [...root.children]) if (!PLAY_AREA.has(c.name)) c.position.z += ROOM_DZ;
   root.updateMatrixWorld(true);
+  // v2: the room is 1 m wider to the front, left and right (back wall stays), bigger frosted window (modules/room-expand.js)
+  roomX = expandRoom(THREE, root, PLAY_AREA);
 
   // glTF brings the punctual lights in; thin them out so the shader stays sane
   const lights = [];
@@ -665,7 +669,7 @@ function onRoom(gltf) {
   for (const a of (LITE ? [] : AREA)) {                 // RectAreaLights are expensive: desktop only
     const L = new THREE.RectAreaLight(new THREE.Color().setRGB(1.0, 0.62, 0.38, THREE.LinearSRGBColorSpace),
                                       a.watts * 0.86, a.w, a.h);
-    L.position.copy(B2T(a.pos)); L.position.z += ROOM_DZ;
+    L.position.copy(B2T(a.pos)); L.position.z += ROOM_DZ; L.position.copy(roomX.map(L.position));
     L.lookAt(L.position.clone().add(B2T(a.dir)));
     L.userData.baseIntensity = L.intensity;
     rectLights.push(L);
@@ -817,7 +821,7 @@ function onRoom(gltf) {
     inst.frustumCulled = false; scene.add(inst);
   }, e => showErr('trees.glb: ' + e.message))).catch(e => showErr('trees.glb: ' + e.message));
   const snowLayers = [   // [count, xRange, yRange, zRange, dotSize, fallSpeed, opacity]
-    [LITE ? 600 : 1400, [-6, -1.25], [-1, 4], [-3.5, 3.5], 0.03, 0.3, 0.85],
+    [LITE ? 600 : 1400, [-6 - roomX.D, -1.25 - roomX.D], [-1, 4], [-4.5, 4.5], 0.03, 0.3, 0.85],
     [LITE ? 700 : 1800, [-26, -6],   [-1, 11], [-14, 14],  0.16, 0.9, 0.6]
   ].map(([N, X, Y, Z, size, v, op]) => {
     const P = new Float32Array(N * 3), S = new Float32Array(N);
@@ -914,7 +918,7 @@ function onRoom(gltf) {
     .forEach(n => { const o = root.getObjectByName(n); if (o && o.parent === root) o.position.z -= 0.03; });
   // door: closed by default (the leaf's pivot is its hinge, so zero rotation = shut). Kept dynamic so it can be animated later.
   const doorLeaf = root.getObjectByName('DoorLeaf');
-  if (doorLeaf) { doorLeaf.quaternion.identity(); doorLeaf.matrixAutoUpdate = true; doorLeaf.userData.dynamic = true; window.doorLeaf = doorLeaf; }
+  if (doorLeaf) { doorLeaf.quaternion.copy(doorLeaf.userData.closedQ || new THREE.Quaternion()); doorLeaf.matrixAutoUpdate = true; doorLeaf.userData.dynamic = true; window.doorLeaf = doorLeaf; }
   // ---- bookshelf: back to where it was (whole shelf 0.20 up, like the desk), and ONLY the first floor's ceiling comes down by
   // SHELF_DROP. So: the shelf bottom, its position and its contact with the desk are exactly as before; the 2nd-floor board is at
   // 0.90 - SHELF_DROP, the boards above follow. The shelf is one 40-vertex box mesh: vertices below y=0.3 (bottom slab) move
@@ -1029,7 +1033,7 @@ function onRoom(gltf) {
     jukebox.setPosition(new THREE.Vector3(TB.x, tableTop + 0.1, TB.z));                          // the music comes out of the turntable
     const c = bookBox.getCenter(new THREE.Vector3()), boardY = bookBox.min.y - 0.03;            // 3rd floor, left part (where the books were)
     new Prop(scene, 'angel', { scale: 0.30, position: new THREE.Vector3(c.x, boardY, c.z), rotationY: face(c.x, c.z), grab: true, garden });
-    new Prop(scene, 'snow', { scale: 0.32, position: new THREE.Vector3(2.25, 1.55, -1.955 + ROOM_DZ), rotationY: face(2.25, -1.955 + ROOM_DZ), garden });   // coat-rack board top y=1.55
+    new Prop(scene, 'snow', { scale: 0.32, position: new THREE.Vector3(2.25, 1.55, -1.955 + ROOM_DZ - roomX.SD), rotationY: face(2.25, -1.955 + ROOM_DZ - roomX.SD), garden });   // coat-rack board top y=1.55
     new Prop(scene, 'deer', { scale: 0.45, position: new THREE.Vector3(1.95, 0.012, -0.40 + ROOM_DZ), rotationY: face(1.95, -0.40 + ROOM_DZ), garden });   // tree centre is at Blender y 1.23, its front edge ~0.46
     // bottles, lemon and knife (kitchen.js) are built by the flow (modules/flow.js) so they can be poured and cut there
     const go = () => jukebox.start();
