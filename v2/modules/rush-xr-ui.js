@@ -2529,7 +2529,7 @@ var ue = class extends e.Group {
 			transparent: !0,
 			depthWrite: !1
 		}));
-		r.position.z = .001, this.add(r), this.text = "", this.shown = 0, this.done = !0, o.then(() => this.#t(Math.floor(this.shown)));
+		r.position.z = .001, this.add(r), this.text = "", this.shown = 0, this.done = !0, o.then(() => { this.#F = null, this.#t(Math.floor(this.shown)); });
 	}
 	say(e) {
 		this.text = e, this.shown = 0, this.done = !1, this.#e = -1;
@@ -2544,9 +2544,14 @@ var ue = class extends e.Group {
 		let t = Math.floor(this.shown);
 		t !== this.#e && (this.#t(t), this.#e = t), t >= this.text.length && (this.done = !0);
 	}
-	#t(e) {
-		let { ctx: t, c: n } = this;
-		t.clearRect(0, 0, n.width, n.height), t.fillStyle = "#f3f1ea", t.textBaseline = "top", t.strokeStyle = "#f3f1ea", t.lineJoin = "round";
+	// v2 perf: the line layout (font size search) and the chalk grain (a getImageData / putImageData pass over the whole
+	// canvas) used to be redone for every new letter, 28 times a second while a line types out: on Quest each one was a hitch.
+	// Now the whole line is laid out and drawn with its grain once (#full), and each typing step copies the revealed part of it.
+	#full() {
+		let n = this.c, f = document.createElement("canvas");
+		f.width = n.width, f.height = n.height;
+		let t = f.getContext("2d", { willReadFrequently: !0 });
+		t.fillStyle = "#f3f1ea", t.textBaseline = "top", t.strokeStyle = "#f3f1ea", t.lineJoin = "round";
 		let r = n.width - 170, i = n.height - 140, a = 104, o, c;
 		for (; a >= 48; a -= 4) {
 			t.font = `${a}px ${s}`, c = a * 1.05, o = [];
@@ -2558,11 +2563,24 @@ var ue = class extends e.Group {
 			if (e && o.push(e), o.length * c <= i) break;
 		}
 		t.lineWidth = a * .026;
-		let l = (n.height - o.length * c) / 2 + a * .12, u = e;
-		o.forEach((e, n) => {
-			u <= 0 || (t.strokeText(e.slice(0, u), 85, l + n * c), t.fillText(e.slice(0, u), 85, l + n * c), u -= e.length);
-		}), y(t, n.width, n.height, .16), this.tex.needsUpdate = !0;
+		let l = (n.height - o.length * c) / 2 + a * .12;
+		o.forEach((e, n) => { t.strokeText(e, 85, l + n * c), t.fillText(e, 85, l + n * c); });
+		y(t, n.width, n.height, .16);
+		return { text: this.text, canvas: f, ctx: t, lines: o, top: l, lh: c, pad: a * .026 };
 	}
+	#t(e) {
+		let { ctx: t, c: n } = this, F = this.#F;
+		F && F.text === this.text || (F = this.#F = this.#full());
+		t.clearRect(0, 0, n.width, n.height);
+		let u = e, L = F.lines.length;
+		F.lines.forEach((e, k) => {
+			if (u <= 0) return;
+			let y0 = k ? Math.round(F.top + k * F.lh - F.lh * .04) : 0, y1 = k < L - 1 ? Math.round(F.top + (k + 1) * F.lh - F.lh * .04) : n.height;
+			let x1 = u >= e.length ? n.width : Math.min(n.width, Math.ceil(85 + F.ctx.measureText(e.slice(0, u)).width + F.pad * .5));
+			x1 > 0 && y1 > y0 && t.drawImage(F.canvas, 0, y0, x1, y1 - y0, 0, y0, x1, y1 - y0), u -= e.length;
+		}), this.tex.needsUpdate = !0;
+	}
+	#F = null;
 }, Z = "rgba(243,241,234,", Q = (e, t) => e + Math.random() * (t - e);
 function $(t, n, r) {
 	let i = document.createElement("canvas");

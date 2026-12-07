@@ -50,12 +50,17 @@ const mats = (o) => [].concat(o.material).filter(Boolean);
 /** add the dissolve pass to every material under root (uTbV = 0 leaves them as they are). A material the room shares with
  *  things off the table is copied first for the table's meshes, so only the table dissolves. */
 export function patchTableVanish(root, scene = null) {
-  if (!root) return;
-  const own = new Set(); root.traverse(o => own.add(o));
+  const roots = [].concat(root).filter(Boolean);
+  if (!roots.length) return;
+  // v2 perf: nothing new under the roots (they were patched ahead, on the title screen / before the table leaves): no scene walk
+  let todo = false;
+  for (const r of roots) r.traverse(o => { if (!todo && o.isMesh && mats(o).some(m => !patched.has(m) && !m.isShaderMaterial && !m.isPointsMaterial && !m.isLineBasicMaterial && !m.isSpriteMaterial)) todo = true; });
+  if (!todo) return;
+  const own = new Set(); for (const r of roots) r.traverse(o => own.add(o));
   const outside = new Set();
-  let top = root; while (top.parent) top = top.parent;
+  let top = roots[0]; while (top.parent) top = top.parent;
   (scene || top).traverse(o => { if (o.isMesh && !own.has(o)) mats(o).forEach(m => outside.add(m)); });
-  root.traverse(o => {
+  for (const r of roots) r.traverse(o => {
     if (!o.isMesh) return;
     if (mats(o).some(m => outside.has(m) && !m.isShaderMaterial)) {
       const c = [].concat(o.material).map(m => { if (!m || !outside.has(m) || m.isShaderMaterial) return m; const n = m.clone(); n.onBeforeCompile = m.onBeforeCompile; n.customProgramCacheKey = m.customProgramCacheKey; return n; });
@@ -98,6 +103,17 @@ const PT_FRAG = /* glsl */`
     gl_FragColor = vec4(col * a * 1.6, a);
   }`;
 let sharedMat = null;
+const glitterMat = () => sharedMat ||= new THREE.ShaderMaterial({ uniforms: { uTime: { value: -10 }, uPx: { value: 600 }, uColor: { value: new THREE.Color(GOLD) } },
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, vertexShader: PT_VERT, fragmentShader: PT_FRAG });
+/** v2 perf: one grain with the glitter's material, for the title-screen warm-up (its program is compiled there, not when the
+ *  first table leaves) */
+export function tableVanishWarmPoints() {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3), 3));
+  g.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(4), 4));
+  g.setAttribute('aBirth', new THREE.BufferAttribute(new Float32Array(1), 1));
+  return new THREE.Points(g, glitterMat());
+}
 const TAIL = 2.8;                     // the last grains drift on this long after the table has gone
 
 /**
@@ -144,8 +160,7 @@ export function tableVanish(root, { renderer, scene = null, mode = 'out', durati
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
   geo.setAttribute('aBirth', new THREE.BufferAttribute(birth, 1));
   const PU = { uTime: { value: -10 }, uPx: { value: 600 }, uColor: { value: new THREE.Color(GOLD) } };
-  sharedMat ||= new THREE.ShaderMaterial({ uniforms: PU, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, vertexShader: PT_VERT, fragmentShader: PT_FRAG });
-  const pm = sharedMat.clone(); pm.uniforms = PU;                     // same program, own time
+  const pm = glitterMat().clone(); pm.uniforms = PU;                  // same program, own time
   const points = new THREE.Points(geo, pm); points.frustumCulled = false; points.renderOrder = 10; points.name = 'TableVanishGlitter';
   // the glitter hangs beside the table (same place), so it keeps drifting after the table itself is hidden
   const hold = root.parent || root;
