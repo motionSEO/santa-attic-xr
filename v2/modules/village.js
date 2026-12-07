@@ -51,10 +51,10 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
   const T = { value: 0 };                                       // seconds, one clock for every shader here
   const SKY_H = lin(0.20, 0.34, 0.62), SKY_M = lin(0.07, 0.15, 0.36), SKY_Z = lin(0.015, 0.035, 0.11);
   const HAZE = SKY_H.clone().lerp(SKY_M, 0.35);
-  const MOON = V(-0.16, 0.165, -1).normalize();                 // local direction: ~9 deg up, a little left of straight out
+  const MOON = V(-0.14, 0.1, -1).normalize();                   // local direction: ~6 deg up (low over the village), a little left of straight out
   const KEY = V(0.45, 0.75, 0.5).normalize();                   // moonlight on the faces we see (from behind the viewer)
   const MOONLIT = lin(0.62, 0.72, 1.0);
-  const haze = (c, p, k = 0.022) => c.lerp(HAZE, (1 - Math.exp(-p.length() * k)) * 0.92);
+  const haze = (c, p, k = 0.017) => c.lerp(HAZE, (1 - Math.exp(-p.length() * k)) * 0.92);
 
   // ------------------------------------------------------------------ merged flat-shaded mesh builder
   const pos = [], col = [];
@@ -92,9 +92,10 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
 
   // ------------------------------------------------------------------ terrain: the house sits a little above the village
   const ground = (x, d) => {
-    let h = gy - 1.3 * sstep(4, 16, d);                                                   // gently down into the village
-    h += sstep(34, 70, d) * (4.2 + 2.2 * Math.sin(x * 0.07 + 1.3) + 1.2 * Math.sin(x * 0.19 + 0.4));   // hills behind
-    h += sstep(22, 48, Math.abs(x)) * sstep(6, 30, d) * 3.5;                              // and to the sides
+    // v2: the house stands on a rise; the village lies well below eye level so the window is mostly sky
+    let h = gy - 7 * sstep(0.5, 20, d);                                                    // down the slope into the valley
+    h += sstep(48, 74, d) * (3.2 + 1.4 * Math.sin(x * 0.07 + 1.3) + 0.8 * Math.sin(x * 0.19 + 0.4));   // low hills behind
+    h += sstep(26, 52, Math.abs(x)) * sstep(10, 34, d) * 4;                               // and to the sides
     if (d > 14) h += 0.35 * Math.sin(x * 0.5 + d * 0.3) * Math.sin(d * 0.37 - x * 0.2);
     else if (d > 1) h += 0.12 * Math.sin(x * 1.1 + 0.5) * Math.sin(d * 1.6);                 // soft drifts close by
     return h;
@@ -223,6 +224,8 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
 
   // ------------------------------------------------------------------ the village
   //   x: right of the window, d: metres out. The middle of the view is kept for the village tree and the cabins.
+  //   (laid out as if close, then spread out and pushed back into the valley: VX / VD)
+  const VX = (x) => x * 1.3, VD = (d) => 12 + d;
   [[-3.6, 12, { w: 4.2, dp: 4.6, h: 2.4, ry: 0.32, scheme: 'multi' }],
    [5.2, 15, { w: 4.8, dp: 5, h: 2.5, ry: -0.38, scheme: 'warm' }],
    [-9.5, 18, { w: 4, dp: 4, h: 2.3, ry: 0.55, scheme: 'rg' }],
@@ -238,36 +241,37 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
    [-20, 50, { w: 4, dp: 4, h: 2.3, ry: 0.5, scheme: 'warm', far: true }],
    [4, 52, { w: 4, dp: 4, h: 2.3, ry: -0.1, scheme: 'warm', far: true }],
    [22, 47, { w: 4, dp: 4, h: 2.3, ry: -0.6, scheme: null, far: true }]
-  ].forEach(([x, d, o]) => cabin(x, d, o));
-  pine(2.6, 19.5, 6.2, true);                                          // the village Christmas tree
+  ].forEach(([x, d, o]) => cabin(VX(x), VD(d), o));
+  pine(VX(2.6), VD(19.5), 6.2, true);                                          // the village Christmas tree
   // snowman by the tree
-  { const y = ground(5, 18) - 0.05, M = mtx(5, y, -18, -0.5);
+  { const sx = VX(5), sd = VD(18), y = ground(sx, sd) - 0.05, M = mtx(sx, y, -sd, -0.5);
     for (const [yy, r] of [[0.45, 0.5], [1.12, 0.36], [1.6, 0.25]]) geo(new THREE.IcosahedronGeometry(r, 1), M.clone().multiply(mtx(0, yy, 0)), SNOW);
     box(M, 0, 1.6, 0.25, 0.07, 0.07, 0.2, lin(1, 0.45, 0.1));                      // carrot
     box(M, 0, 1.88, 0, 0.42, 0.06, 0.42, lin(0.08, 0.08, 0.1)); box(M, 0, 2.02, 0, 0.26, 0.26, 0.26, lin(0.08, 0.08, 0.1));
     box(M, 0, 1.38, 0, 0.62, 0.1, 0.5, lin(0.7, 0.1, 0.1)); }
   // lamp posts along the lane through the village
-  for (const [x, d] of [[0.2, 14], [-0.6, 21], [1.5, 28], [-4.5, 33], [7.2, 26], [-6, 22]]) {
-    const y = ground(x, d), M = mtx(x, y, -d);
+  for (const [x0, d0] of [[0.2, 14], [-0.6, 21], [1.5, 28], [-4.5, 33], [7.2, 26], [-6, 22]]) {
+    const x = VX(x0), d = VD(d0), y = ground(x, d), M = mtx(x, y, -d);
     box(M, 0, 1.2, 0, 0.1, 2.4, 0.1, lin(0.1, 0.1, 0.12)); box(M, 0, 2.5, 0, 0.3, 0.32, 0.3, WARM, { emit: 1.8 });
     box(M, 0, 2.72, 0, 0.42, 0.1, 0.42, SNOW);
     light(V(x, y + 2.5, -d), WARM, 1.1, 0, rnd() * 6, 0.6);
   }
   // pines: a few in the village, a forest around it and on the hills
-  for (const [x, d] of [[-6.2, 10], [2.2, 10.5], [8.5, 11], [-12, 14], [12.5, 18], [-5.4, 19.5], [-10.5, 31], [9, 35], [-16.5, 21], [17, 24], [-3.5, 33], [3, 42]]) pine(x, d, R(3.5, 5.5));
+  for (const [x, d] of [[-6.2, 10], [2.2, 10.5], [8.5, 11], [-12, 14], [12.5, 18], [-5.4, 19.5], [-10.5, 31], [9, 35], [-16.5, 21], [17, 24], [-3.5, 33], [3, 42]]) pine(VX(x), VD(d), R(3.5, 5.5));
   for (let i = 0; i < (lite ? 70 : 110); i++) {
-    const d = R(14, 72), side = rnd() < 0.5 ? -1 : 1, spread = d > 40 ? 58 : 50;
+    const d = R(22, 74), side = rnd() < 0.5 ? -1 : 1, spread = d > 40 ? 58 : 50;
     const x = rnd() < 0.35 && d > 42 ? R(-spread, spread) : side * R(16 + d * 0.1, spread);
     pine(x, d, R(3.5, 7.5));
   }
   // foreground just outside: a snowy split-rail fence, a sled against it, snow-covered shrubs
   { const FW = lin(0.38, 0.25, 0.16);
     for (let x = -9; x <= 9; x += 2.2) {
-      const d = 5.2 + Math.sin(x * 0.7) * 0.25, y = ground(x, d), M = mtx(x, y, -d, Math.sin(x) * 0.06);
+      if (x > -4 && x < 2) continue;                                        // (a gap in the middle: the village shows through)
+      const d = 2.6 + Math.sin(x * 0.7) * 0.15, y = ground(x, d), M = mtx(x, y, -d, Math.sin(x) * 0.06);
       box(M, 0, 0.55, 0, 0.14, 1.1, 0.14, FW); box(M, 0, 1.14, 0, 0.2, 0.08, 0.2, SNOW);
       box(M, 1.1, 0.75, 0, 2.2, 0.09, 0.08, FW); box(M, 1.1, 0.83, 0, 2.2, 0.06, 0.12, SNOW); box(M, 1.1, 0.4, 0, 2.2, 0.09, 0.08, FW);
     }
-    const M = mtx(2.2, ground(2.2, 4.8), -4.8, 0.25);                       // a red sled leaning on the fence
+    const M = mtx(2.2, ground(2.2, 2.3), -2.3, 0.25);                       // a red sled leaning on the fence
     box(M, 0, 0.45, 0.1, 0.5, 0.95, 0.06, lin(0.7, 0.1, 0.08), { rx: -0.35 }); box(M, -0.24, 0.45, 0.14, 0.05, 1.0, 0.05, lin(0.25, 0.25, 0.28), { rx: -0.35 });
     box(M, 0.24, 0.45, 0.14, 0.05, 1.0, 0.05, lin(0.25, 0.25, 0.28), { rx: -0.35 });
     for (const [x, d, r] of [[-3.4, 4.0, 0.4], [-2.7, 4.3, 0.3], [5.0, 4.1, 0.45], [5.8, 3.7, 0.32], [-6.5, 3.6, 0.4]])
