@@ -10,12 +10,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // chalkboard UI kit (rush-xr-ui): Santa's dialogue board, the ingredient marker (ring + arrow) and the hand-motion guide
 import { DialoguePanel, GuidePanel, boardTexture, GESTURES, UI_FONT, fontReady } from './rush-xr-ui.js';
 import { SpriteGuidePanel } from './hand-motion-v2/handmotion.js';   // Hand_motion v2: the motion guide as a pre-rendered 2D chalkboard sprite (+ two-hand SNAP)
 import { Marker } from './marker-v2/marker.js';                      // Marker v2: ring + arrow fitted to each kind of object
+import { PourStream } from './pour-stream.js';                       // the bottle pack's liquid pour: drops running from the mouth
 // the LUSH recipe book module (modules/recipe-book, used as it came): opening animation, emotion page, recipe page + quests
 import { createRecipeBook } from './recipe-book/src/RecipeBook.js';
 const RB_SCALE = 0.7;
@@ -40,6 +42,9 @@ import { BasinSim } from './basin/basin-sim.js';
 import { BasinWaterFX } from './basin/basin-water.js';
 import { BathBombs, BasinAudio, BOMB_PRESETS } from './basin/bath-bomb.js';
 import { Stirrer } from './basin/stirrer.js';
+// the snow globe's reflections (the GiftBasin_Vanity asset lights its glass with a small RoomEnvironment): made once
+let _globeEnv = null;
+const globeEnv = (r) => _globeEnv || (_globeEnv = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture);
 const BASIN_PRESET = { tree: 'tree', santa: 'santa', gingerbread: 'gingerbread', snowflake: 'snowflake', round: 'starry', snowman: 'snowman' };
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 const BOMB_OF_SHAPE = { tree: 'tree', santa: 'santa', gingerbread: 'ginger', snowflake: 'drift', round: 'silent', snowman: 'snowman' };
@@ -94,6 +99,8 @@ export const ING = {
   coconutOil: { name: 'Coconut Oil', location: 'shelf', action: 'pour', color: '#f6f1e4' }
 };
 const LOC = { basket: 'fruit basket, right', pot: 'pots on the left shelf', drawer: 'drawers, left', shelf: 'bottles, right' };
+// the liquid bottles and the colour of what runs out of them (the pack's coconut oil drop colour; benzoin a warm amber)
+const LIQUID = { coconutOil: '#ffecc0', benzoin: '#d9a050' };
 const ACT = { pour: 'tilt and pour', cutSqueeze: 'cut and squeeze', slice: 'slice and add', leaves: 'pick the leaves',
   petals: 'pick the petals', break: 'snap with both hands', tear: 'tear with both hands' };
 const BASE = ['fairySugar', 'starDust'];
@@ -598,6 +605,7 @@ export class Flow {
     if (this.garden) { const h = this.garden.onHarvest; this.garden.onHarvest = (...a) => { h?.(...a); Foley.pluck(a[2]?.mesh ? wp(a[2].mesh) : null); }; }   // plucking leaves / petals (푝푝)           // no plain text notices ("…넣기 완료" etc.); only the red wrong-ingredient card is kept
     this.group = new THREE.Group(); this.group.name = 'Flow'; this.scene.add(this.group);
     this.fx = new GpuParticles(this.scene);
+    this.stream = new PourStream(this.scene);                                 // the oil bottles' pour (bottle pack)
     this.stirSnd = new MortarStir();   // v2: continuous grinding sound while the pestle goes round the mortar
     this.tweens = []; this.timers = []; this.follows = []; this.floaters = []; this.markers = [];
     this.panels = []; this.grabs = []; this.zones = {};
@@ -920,8 +928,10 @@ export class Flow {
         }
         if (m.name === 'M_Web_Greens') { m.transparent = false; m.alphaTest = 0.45; m.depthWrite = true; m.side = THREE.DoubleSide; o.castShadow = false; }
         if (m.name === 'M_Web_Flame') { o.material = candleFlicker(new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xffffff, toneMapped: false })); o.castShadow = false; }
-        if (m.name === 'M_Web_Glass') { m.transparent = true; m.opacity = 0.38;   // v2: semi-transparent glass (0.16 read as almost clear)
-          m.roughness = 0.04; m.depthWrite = false; m.side = THREE.FrontSide; o.renderOrder = 3; o.castShadow = false; }
+        if (m.name === 'M_Web_Glass') {   // the snow globe, as in the asset: thin (16 %) glass that shows itself through its room reflections
+          m.transparent = true; m.opacity = 0.16; m.roughness = 0.04; m.metalness = 0; m.depthWrite = false; m.side = THREE.FrontSide;
+          m.envMap = globeEnv(this.renderer); m.envMapIntensity = 2.5 * 0.35;   // the asset: envMapIntensity 2.5 x scene.environmentIntensity 0.35
+          o.renderOrder = 3; o.castShadow = false; }
         if (o.name === 'Vanity_Water') water = o;
       });
       this.liftVanity(v);
@@ -3915,6 +3925,10 @@ export class Flow {
         const wet = o === this.recvBomb && this.basinLive ? this.basinRayHit(ray) : null;   // PC: the bath bomb over the water goes in and stirs
         if (wet) p = wet.setY(wet.y - 0.012);
         else for (const z of Object.values(this.zones)) if (z.obj?.visible !== false && this.over(o, z) && o !== z.obj) { p = this.zonePoint(z).add(V(0, z.hover || 0.12, 0)); break; }
+        // PC: an oil bottle tipped over the mortar swings round its base; keep its mouth (where the stream leaves) over the bowl
+        if (LIQUID[o.userData.ing] && this.bottles?.[o.userData.ing] === o && this.over(o, this.zones.mortar)) {
+          const m = V(0, 0.148, 0).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion())); p.x -= m.x * 0.85; p.z -= m.z * 0.85;
+        }
         if (o === this.pestle && this.pestleDip) { this.pestleDip = Math.max(0, this.pestleDip - dt * 1.6); const t = (1 - this.pestleDip) * Math.PI * 2, r = 0.035 * Math.sin(this.pestleDip * Math.PI);   // PC: one stirring circle
           p.x += Math.cos(t) * r; p.z += Math.sin(t) * r; p.y -= Math.min(1, this.pestleDip * 4) * 0.03; }
         const cur = wp(o); cur.lerp(p, 1 - Math.exp(-dt * 14)); o.position.copy(this.group.worldToLocal(cur));
@@ -3942,14 +3956,27 @@ export class Flow {
     for (const b of Object.values(this.bottles)) {
       if (!this.held(b)) continue;
       const id = b.userData.ing;
-      if (this.tilted(b) && this.over(b, this.zones.mortar)) {
+      // an oil pours where its stream lands: in a headset, the bottle's mouth (not its middle) has to be over the mortar
+      const mz = this.zones.mortar, overM = LIQUID[id] && b.userData.holder !== 'mouse'
+        ? (m => { const c = this.zonePoint(mz); return Math.hypot(m.x - c.x, m.z - c.z) < mz.r * 1.2 && m.y > c.y - 0.04 && m.y < c.y + 0.5; })(wp(b, V(0, 0.148, 0)))
+        : this.over(b, mz);
+      if (this.tilted(b) && overM) {
         b.userData.pourT = (b.userData.pourT || 0) + dt; (id === 'coconutOil' ? Foley.gurgle : Foley.sand)(wp(b, V(0, 0.11, 0)));   // oil gurgles, powders hiss
-        if (Math.random() < 0.7) this.fx.emit(wp(b, V(0, 0.11, 0)), { color: ING[id].color, count: 2, speed: 0.15, gravity: 1.5, life: 0.5, dir: V(0, -1, 0), spread: 0.4, kind: 'dust', size: 0.7 });
+        if (LIQUID[id]) {                                                     // oils: the bottle pack's stream of drops from the mouth
+          const up = V(0, 1, 0).applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()));
+          this.stream.pour(dt, wp(b, V(0, 0.148, 0)), up, THREE.MathUtils.clamp((0.45 - up.y) / 0.9, 0, 1) * 0.8 + 0.2, LIQUID[id]);
+        } else if (Math.random() < 0.7) this.fx.emit(wp(b, V(0, 0.11, 0)), { color: ING[id].color, count: 2, speed: 0.15, gravity: 1.5, life: 0.5, dir: V(0, -1, 0), spread: 0.4, kind: 'dust', size: 0.7 });
         if ((id === 'fairySugar' || id === 'starDust') && Math.random() < 0.5)   // magic powders sparkle on the way down
           this.fx.emit(wp(b, V(0, 0.11, 0)), { color: id === 'starDust' ? '#fff3b0' : '#ffffff', count: 1, speed: 0.12, gravity: 0.9, life: 0.8, dir: V(0, -1, 0), spread: 0.6, kind: 'spark', size: 0.6 });
         if (b.userData.pourT > 1.0) { b.userData.pourT = 0; if (this.addToMortar(null, id)) { /* bottle stays in hand */ } }
       } else b.userData.pourT = 0;
     }
+    if (this.stream.drops.length) {                                          // the drops in the air run on into the mortar
+      const z = this.zones.mortar, c = this.zonePoint(z);
+      this.stream.update(dt, { p: c.setY(c.y - 0.035), r: z.r * 0.8 }, (p, col) => {
+        if (Math.random() < 0.35) this.fx.emit(p, { color: '#' + col.getHexString(), count: 2, speed: 0.12, gravity: 1.2, life: 0.3, dir: V(0, 1, 0), spread: 0.8, kind: 'drop', size: 0.5 });
+      });
+    } else if (this.stream.mesh.visible) this.stream.update(dt);
     if (this.draw) this.updateDraw();                                        // a hand drawing the knife out of its block
     // knife touching what lies on the board (XR)
     if (this.held(this.knife) && this.knife.userData.holder !== 'mouse' && this.board.userData.item) {
