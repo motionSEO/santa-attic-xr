@@ -5,7 +5,7 @@ window.Audio3D = (() => {
   const get = () => ctx || (ctx = new (window.AudioContext || window.webkitAudioContext)());
   const resume = () => { if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); };
   ['pointerdown', 'keydown', 'touchstart'].forEach(e => addEventListener(e, () => { get(); resume(); }, { passive: true }));
-  const decode = async key => buffers[key] || (buffers[key] = get().decodeAudioData(bytes((key === 'drawer' || key === 'fire' || key === 'cut') ? window.AUDIO_B64[key] : window.AUDIO_B64.bgm[+key.slice(3)])));
+  const decode = async key => buffers[key] || (buffers[key] = get().decodeAudioData(bytes((key === 'drawer' || key === 'fire' || key === 'cut' || key === 'bells') ? window.AUDIO_B64[key] : window.AUDIO_B64.bgm[+key.slice(3)])));
   const panner = (ref, rolloff) => { const p = get().createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = ref; p.rolloffFactor = rolloff; p.maxDistance = 60; return p; };
   const setPos = (p, v) => { if (p.positionX) { p.positionX.value = v.x; p.positionY.value = v.y; p.positionZ.value = v.z; } else p.setPosition(v.x, v.y, v.z); };
   // sounds whose file is longer than the moment it marks: [offset, duration, fade-out] in seconds.
