@@ -32,8 +32,10 @@ const LOCAL_POS = new THREE.Vector3(0, -0.4, 0.1);
 // 연필 끝 ↔ 종이: 닿음/떨어짐 거리(히스테리시스), 종이 뒤로 넘어가도 되는 깊이, 고리를 보여 주는 거리
 // 연필 끝이 종이 면에 실제로 닿아야(0mm) 써지고, 1cm 떨어지면 멈춘다
 // v2: friendlier contact for first-timers (like a real nib): it starts writing 4 mm before the surface (hand tracking jitters
-// and there is no paper to feel), keeps writing until lifted 1.8 cm, and a lift must last 90 ms so jitter doesn't break strokes
-const DOWN = 0.004, UP = 0.018, BEHIND = 0.035, HOVER = 0.05, LIFT_HOLD = 0.09;
+// and there is no paper to feel). Lifting stops the ink at once: as soon as the (unsmoothed) tip is UP above the paper no more
+// ink is added — no hold time and no smoothing lag, so nothing trails after the pen leaves the paper. The 4 mm gap between
+// DOWN and UP is the only jitter guard.
+const DOWN = 0.004, UP = 0.008, BEHIND = 0.035, HOVER = 0.05;
 // 잡기 = 꼬집기(엄지 끝 ↔ 검지 끝) 또는 손 전체로 쥐기(손가락 굽힘). 켜짐/꺼짐 기준을 달리 둬서 깜빡이지 않게
 // (퀘스트에서는 힘을 뺀 손도 손가락이 살짝 굽어 있어서 쥐기 기준을 높게 — 낮으면 손을 펴도 계속 쥔 걸로 읽혀 놓아지지 않았다)
 const PINCH_ON = 0.025, PINCH_OFF = 0.038, CURL_ON = 0.72, CURL_OFF = 0.55, GRAB_REACH = 0.09;
@@ -782,10 +784,11 @@ export class HandLetter {
       const inside = Math.abs(_l.x) < W / 2 - 0.016 && Math.abs(_l.y) < H / 2 - 0.016;   // 들쭉날쭉한 가장자리 안쪽만
       // 종이 면에 닿거나 넘어가면(얼마나 깊든) 써지고, 1cm 떼면 멈춘다
       pen.zf = pen.zf == null ? _l.z : pen.zf + (_l.z - pen.zf) * Math.min(1, dt * 25);   // smoothed distance (tracking jitter)
-      if (!inside) { pen.down = false; pen.upT = 0; }
-      else if (!pen.down && pen.zf < DOWN) { pen.down = true; pen.upT = 0; }
-      else if (pen.down && pen.zf > UP) { pen.upT = (pen.upT || 0) + dt; if (pen.upT > LIFT_HOLD) pen.down = false; }
-      else pen.upT = 0;
+      // 닿음·뗌은 거르지 않은 실제 거리로 판단 (거른 값은 늦게 따라와서 뗀 뒤에도 잠깐 써지는 잔상이 생겼다)
+      // (PC: 마우스 단추를 떼면 연필이 아직 다 들리기 전이라도 그 프레임부터 바로 멈춘다)
+      if (!inside || this.forceLift) pen.down = false;
+      else if (!pen.down && _l.z < DOWN) pen.down = true;
+      else if (pen.down && _l.z > UP) pen.down = false;
 
       // 연필 끝이 종이를 뚫고 들어가면 보이는 연필은 종이 면에 멈춰 선다 (아이패드처럼 단단한 면 느낌)
       if (_l.z < 0 && inside) {
@@ -1492,7 +1495,9 @@ export function createHandLetter(o) {
     } else if (M.needTip) {
       setHand(M.hand.knuckle.clone());     // 잡힌 그 자리에서 한 프레임 더 (연필 끝 위치 재기)
     } else {
-      M.depth += ((M.pressed ? -0.008 : 0.02) - M.depth) * Math.min(1, dt * 25);
+      // 누를 때는 부드럽게 내려가고, 떼면 바로 들린다 (천천히 들리면 뗀 뒤에도 잠깐 써졌다)
+      if (M.pressed) M.depth += (-0.008 - M.depth) * Math.min(1, dt * 25);
+      else M.depth = 0.02;
       if (p) M.target.copy(p);
       setHand(_c.copy(M.target).addScaledVector(M.n, M.depth).sub(M.tipOff));
     }
@@ -1521,6 +1526,7 @@ export function createHandLetter(o) {
       const mouse = !xr() && M;
       if (mouse) mouseInput(dt);
       else readHands();
+      letter.forceLift = !!mouse && !M.pressed;     // PC: 단추를 뗀 순간부터 잉크 없음
       letter.update(dt, input);
       if (mouse && M.needTip && letter.holding) {     // 잡혔다 → 검지 마디에서 연필 끝까지
         M.tipOff.copy(letter.tip).sub(M.hand.knuckle);
