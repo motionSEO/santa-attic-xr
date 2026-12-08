@@ -1686,7 +1686,7 @@ export class Flow {
   }
   startTalk() {
     const S = this.santa;
-    const panel = PH.talkPanel();
+    const panel = this.talkPre || PH.talkPanel(); this.talkPre = null;     // (made on the title screen)
     this.scene.add(panel.mesh); this.panels.push(panel);
     const T0 = this.talk = { panel, i: 0, said: -1, t0: performance.now() / 1000, lines: OPENING.lines.flatMap(l => pageLines(l)) };   // v2: at most 3 lines a bubble
     T0.fontOk = pageLines.ready();                                          // not yet: measured again once the chalk font is in
@@ -2543,6 +2543,12 @@ export class Flow {
       // the tables' dissolve pass (table-vanish.js) goes in now, so its programs are compiled with the warm-up
       patchTableVanish([this.table2, this.table3, this.group, this.book, ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n))], this.scene);
       try { this.setupSanta(); } catch (e) { console.warn('santa', e); }      // v2 perf: the rigged Santa is built and warmed here, not when the door opens
+      // v2 perf: the menu / first guide and Nicolas's two chalk boards are built here too (each board draws its rough chalk
+      // frame on a canvas: ~0.3 s for the menu and tens of ms a board, which landed in the first frames of the game)
+      // (each in a task of its own, so they do not add up into one long frame)
+      setTimeout(() => { try { this.initMenu(); this.warm([this.menuMain?.mesh, this.menuIntro?.mesh, this.menuGear?.mesh]); } catch (e) { console.warn('menu', e); } }, 50);
+      setTimeout(() => { if (!this.bubble) { const p = PH.talkPanel(); p.mesh.visible = false; this.scene.add(p.mesh); this.bubble = { panel: p }; this.warm([p.mesh]); } }, 150);
+      setTimeout(() => { if (!this.talkPre && !this.talk) { this.talkPre = PH.talkPanel(); this.warm([this.talkPre.mesh]); } }, 250);
       this.warm([this.table2, this.table3, this.group, this.book, hl?.anchor, this.warmX, this.santa?.object,
         ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n)),
         ...(this.garden?.items || []).map(it => it.mesh || it.obj)]);
@@ -2896,6 +2902,7 @@ export class Flow {
   // PC: hold the left button and drag on the paper.
   toLetter() {
     this.s.step = 'letter';
+    this.later(1.5, () => this.preloadRecv());                               // v2 perf: the gift you will receive, ready ahead
     // v2: Nicolas comes over to the handing-over spot now, while the letter is written, and then stays put (no walking around
     // while you hold the gift and the letter, nor after he hands you the other Santa's gift)
     if (this.santa && !this.santaWalking) this.later(1.5, () => { if (!this.santaWalking) this.santaWalk(L.santaGive); });
@@ -3243,10 +3250,7 @@ export class Flow {
   receive() {
     this.s.step = 'receivePrep';
     const S = this.santa;
-    const others = Object.keys(RECIPES).filter(k => k !== this.s.recipeId);
-    this.recvId = others[Math.floor(Math.random() * others.length)];
-    const rc = RECIPES[this.recvId];                                           // the LUSH model of that recipe, downloading while Nicolas hands it over
-    this.recvModel = bathBomb(rc.shape).then(m => m && this.prepMelt(m, rc.powder));
+    this.preloadRecv();                                                      // (normally already picked and loaded when the bath bomb was done)
     this.santaSay('Thank you kindly! And, ahem… this one is a gift another Santa sent just for you.', 5.5);
     this.setHint('A gift from another Santa', 'Nicolas pulls something out of his back pocket.');
     S.pose('pocket');
@@ -3416,6 +3420,15 @@ export class Flow {
   }
   // the received bath bomb's materials get the melting shader (shaderfx.js dissolveMaterial; untouched while uMelt = 0) and are
   // warmed up right away, so the first frame of melting doesn't stall
+  // v2 perf: the other Santa's gift (a different recipe) is picked while you write the letter, and its LUSH model is
+  // downloaded, prepared for melting and warmed up then, not when Nicolas hands it over
+  preloadRecv() {
+    if (this.recvId) return;
+    const others = Object.keys(RECIPES).filter(k => k !== this.s.recipeId);
+    this.recvId = others[Math.floor(Math.random() * others.length)];
+    const rc = RECIPES[this.recvId];
+    this.recvModel = bathBomb(rc.shape).then(m => m && this.prepMelt(m, rc.powder));
+  }
   prepMelt(m, color) {
     const uni = dissolveUniforms(color);
     m.updateMatrixWorld(true);
@@ -3637,7 +3650,7 @@ export class Flow {
     P.buttons.push({ id: 'go', x: bx, y: by, w: bw, h: bh });
   }
   openMenu(view = 'main') {
-    this.initMenu();
+    this.initMenu(); this.menuLive = true;
     if (this.menuOpen && this.menuView === view) return;
     this.menu.mesh.visible = false; this.menu = view === 'intro' ? this.menuIntro : this.menuMain;
     this.menuView = view; this.menuOpen = true; this.menu.redraw();
@@ -3721,8 +3734,8 @@ export class Flow {
   }
   // per frame: controller buttons, the wrist gear
   updateMenu(dt) {
-    if (!this.menu && this.s.step === 'dark') return;
-    this.initMenu();
+    if (!this.menuLive && this.s.step === 'dark') return;  // (the menu is built on the title screen now; it comes alive with the game)
+    this.menuLive = true; this.initMenu();
     if (this.dimSphere) {
       const d = this.dimSphere, mt = d.material; mt.opacity += (this.dimTarget - mt.opacity) * Math.min(1, dt * 4);
       d.visible = mt.opacity > 0.005; if (d.visible) d.position.copy(this.headPos());
