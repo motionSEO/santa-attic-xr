@@ -27,7 +27,7 @@ import { createHandLetter } from './hand-letter.js';
 // the three work tables pass in front of the player like on a conveyor belt (making -> wrapping -> basin)
 import { createConveyor, LANE } from './conveyor.js';
 // sounds of handling things: glass + liquid for bottles, rustling for herbs, wooden knocks / snaps for twigs, squelch for fruit
-import { Foley, grabSound, MortarStir } from './foley.js';
+import { Foley, grabSound } from './foley.js';
 // LUSH bath bomb models (LUSH_BathBombs_module): the real bath bomb that comes out of the mold
 import { createBathBombs } from './bathbombs/BathBombs.js';
 // the paper roll rack from PaperRollRack_Share (web/src/wrapping-paper.js, used as it came): pull a roll, the paper comes off it
@@ -135,7 +135,7 @@ const POUNDS = 5;
 export const STAGE_LINES = {   // v2: Santa talks like Santa (a friendly ahem, a ho ho ho)
   base:    'Ahem! Let’s begin. Tip the fairy sugar and star dust into the mortar for me.',
   naturals:'Ho ho, wonderful! Now let’s gather the natural ingredients from the recipe book, one at a time.',
-  pound:   'That’s everything! Give the mortar five good stirs with the pestle, just like a cauldron. Ho ho!',
+  pound:   'That’s everything! Now pound it five times with the pestle. Thump, thump! Ho ho!',
   pour:    'My, what a fine powder! Tip the mortar and pour it into the mold.',
   press:   'Now press the lid down nice and firm with both hands. Hup!',
   open:    'Ho ho, here comes the exciting part! Let’s lift the lid.',
@@ -598,11 +598,11 @@ function bottleFx(b, key) {
 const bottleCap = (o, open) => o?.traverse(c => c.userData.setCapOpen?.(open));   // the cork comes out while a bottle is in hand
 
 // which hand motion the guide board shows. Only these moments get one: pouring a bottle into the mortar (pour),
-// pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the shelf to the left (pinch, naturalsHint), stirring in the mortar (pound = the kit's circular 'Grind' loop) and pressing
+// pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the shelf to the left (pinch, naturalsHint), pounding in the mortar (pound = the pestle tapping straight up and down) and pressing
 // the filled mold (press). Every other step hides the board.
 function guideFor(title = '') {
   if (title.startsWith('03 Gather')) return 'pour';
-  if (title.startsWith('05 Stir')) return 'pound';
+  if (title.startsWith('05 Pound')) return 'pound';
   if (title.startsWith('06 Press')) return 'press';
   return null;
 }
@@ -616,8 +616,7 @@ export class Flow {
     this.group = new THREE.Group(); this.group.name = 'Flow'; this.scene.add(this.group);
     this.fx = new GpuParticles(this.scene);
     this.stream = new PourStream(this.scene);                                 // the oil bottles' pour (bottle pack)
-    this.stirSnd = new MortarStir();   // v2: continuous grinding sound while the pestle goes round the mortar
-    this.tweens = []; this.timers = []; this.follows = []; this.floaters = []; this.markers = [];
+        this.tweens = []; this.timers = []; this.follows = []; this.floaters = []; this.markers = [];
     this.panels = []; this.grabs = []; this.zones = {};
     this.mouseObj = null; this.mouseDepth = 0.42; this.tiltKey = false; this.tiltAmt = 0;
     this.pressHold = null;
@@ -2002,7 +2001,7 @@ export class Flow {
       P.text(this.hintBody || '', x0, 160, { size: 26, color: INK.sub, maxW: half - 100, lineH: 36 });
       const left = this.needed().filter(id => !this.s.done.has(id)).length;
       P.text(left ? `${left} ingredient${left > 1 ? 's' : ''} left` : 'All ingredients ready ✓', x0, H - 160, { size: 32, weight: 700, color: left ? INK.ink : INK.green });
-      if (this.s.step === 'pound' || this.s.pounds) P.text(`Stir ${this.s.pounds} / ${POUNDS}`, x0, H - 100, { size: 30, color: INK.sub });
+      if (this.s.step === 'pound' || this.s.pounds) P.text(`Pound ${this.s.pounds} / ${POUNDS}`, x0, H - 100, { size: 30, color: INK.sub });
     }
   }
 
@@ -2224,17 +2223,16 @@ export class Flow {
   // ================================================================ 05 pound
   toPound() {
     this.s.step = 'pound'; this.s.pounds = 0;
-    this.setHint('05 Stir', `Put the pestle in the mortar and stir it round ${POUNDS} times to make a fine powder. (PC: hold the pestle and press Space)`);
-    this.pestle.userData.stirA = 0; this.pestle.userData.stirLast = null;
+    this.setHint('05 Pound', `Lift the pestle and bring it down into the mortar ${POUNDS} times, thump thump, to make a fine powder. (PC: hold the pestle and press Space)`);
+    this.pestle.userData.armed = true; this.pestle.userData.lastTip = null;
     this.setMarkers([this.pestle]); this.pages.redraw(); this.stageSay('pound');
   }
   pound() {
-    if (this.s.step !== 'pound') return this.toast('Add every ingredient before stirring');
-    this.s.pounds++; this.sfx('pound'); Foley.grind(this.zonePoint(this.zones.mortar));
-    if (this.mouseObj === this.pestle || this.pestle.userData.holder === 'mouse') this.stirSnd.pulse(0.7);
+    if (this.s.step !== 'pound') return this.toast('Add every ingredient before pounding');
+    this.s.pounds++; this.sfx('pound'); Foley.stone(this.zonePoint(this.zones.mortar), true); Foley.grind(this.zonePoint(this.zones.mortar));   // a stone thump + the crunch of the pestle head
     const c = this.zonePoint(this.zones.mortar);
     this.fx.emit(c, { color: this.s.recipe.powder, count: 18, speed: 0.3, gravity: 0.8, life: 0.6, dir: V(0, 1, 0), kind: 'dust' });
-    this.toast(`Swish! ${this.s.pounds} / ${POUNDS}`);
+    this.toast(`Thump! ${this.s.pounds} / ${POUNDS}`);
     if (this.mouseObj === this.pestle) this.pestleDip = 1;
     this.contents.material.color.lerp(new THREE.Color(this.s.recipe.powder), 1 / (POUNDS - this.s.pounds + 1));
     this.pages.redraw();
@@ -4005,8 +4003,7 @@ export class Flow {
         if (LIQUID[o.userData.ing] && this.bottles?.[o.userData.ing] === o && this.over(o, this.zones.mortar)) {
           const m = V(0, 0.148, 0).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion())); p.x -= m.x * 0.85; p.z -= m.z * 0.85;
         }
-        if (o === this.pestle && this.pestleDip) { this.pestleDip = Math.max(0, this.pestleDip - dt * 1.6); const t = (1 - this.pestleDip) * Math.PI * 2, r = 0.035 * Math.sin(this.pestleDip * Math.PI);   // PC: one stirring circle
-          p.x += Math.cos(t) * r; p.z += Math.sin(t) * r; p.y -= Math.min(1, this.pestleDip * 4) * 0.03; }
+        if (o === this.pestle && this.pestleDip) { this.pestleDip = Math.max(0, this.pestleDip - dt * 3.2); p.y -= Math.sin(this.pestleDip * Math.PI) * 0.08; }   // PC: one strike down into the bowl and back up
         const cur = wp(o); cur.lerp(p, 1 - Math.exp(-dt * 14)); o.position.copy(this.group.worldToLocal(cur));
         this.tiltAmt += ((this.tiltKey ? 1 : 0) - this.tiltAmt) * Math.min(1, dt * 6);
         const camYaw = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ').y;
@@ -4023,7 +4020,6 @@ export class Flow {
     if (this.renderer.xr.isPresenting) this.updateTouch(dt);
     this.basinTick(dt);
     this.updateNotice(dt);
-    const sv = this._stir || [false, 0, null]; this._stir = null; this.stirSnd.update(dt, ...sv);
     this.fx.update();
   }
   continuous(dt) {
@@ -4069,21 +4065,14 @@ export class Flow {
       const h = o.userData.holder; if (!h || h === 'mouse' || !o.userData.breakable || o.userData.broken) continue;
       for (const s of this.garden.hands) if (s !== h && s.connected && (s.pinch || s.fist) && s.point.distanceTo(wp(o)) < 0.1) { this.breakItem(o); break; }
     }
-    // XR: the pestle tip stirs round the mortar like a cauldron: every full turn (either direction) counts as one stir
+    // XR: the pestle is pounded straight down into the mortar: the tip coming down fast into the bowl counts one strike;
+    // it has to be lifted back up out of the bowl before the next one counts (no counting by wiggling inside the bowl)
     if (st === 'pound' && this.held(this.pestle) && this.pestle.userData.holder !== 'mouse') {
       const u = this.pestle.userData, tip = wp(this.pestle), c = this.zonePoint(this.zones.mortar);
-      const dx = tip.x - c.x, dz = tip.z - c.z, r = Math.hypot(dx, dz);
-      const inBowl = r < 0.085 && tip.y < c.y + 0.03;
-      const stirV = u.stirTip ? tip.distanceTo(u.stirTip) / Math.max(dt, 1e-3) : 0; u.stirTip = tip.clone();
-      this._stir = [inBowl && r > 0.008, stirV, c];
-      if (inBowl && r > 0.008) {
-        const a = Math.atan2(dz, dx);
-        if (u.stirLast != null) { let d = a - u.stirLast; d = Math.atan2(Math.sin(d), Math.cos(d));
-          if (Math.sign(d) !== Math.sign(u.stirA || 0) && Math.abs(u.stirA || 0) < Math.PI * 0.5) u.stirA = 0;   // changed direction early: start the turn again
-          u.stirA = (u.stirA || 0) + d;
-          if (Math.abs(u.stirA) >= Math.PI * 2) { u.stirA = 0; this.pound(); } }
-        u.stirLast = a;
-      } else u.stirLast = null;
+      const vy = u.lastTip ? (tip.y - u.lastTip.y) / Math.max(dt, 1e-3) : 0; u.lastTip = tip;
+      const inBowl = Math.hypot(tip.x - c.x, tip.z - c.z) < 0.085 && tip.y < c.y + 0.005;
+      if (u.armed !== false && inBowl && vy < -0.2) { u.armed = false; this.pound(); }
+      if (tip.y > c.y + 0.035) u.armed = true;
     }
     // mortar tipped over the mold
     if (st === 'pour' && this.held(this.mortar)) {
