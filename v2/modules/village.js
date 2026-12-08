@@ -512,11 +512,11 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
   const via = MOON.clone().multiplyScalar(32);
   const path = new THREE.CatmullRomCurve3([V(30, gy + 2, -14), V(15, gy + 5, -24), via, V(-16, via.y + 5, -42), V(-38, via.y + 15, -70)], false, 'centripetal');
   const DUR = 13, SCALE = 1.45;
-  let flying = -1, ti = 1, lastEmit = 0, bellsAt = 0;
+  let flying = -1, ti = 1, lastEmit = 0;
   const _t = V(), _v = V(), _y = V(), _z = V(), _m = new THREE.Matrix4(), _p = V();
   function fly() {
     const now = T.value, k = (now - flying) / DUR;
-    if (k >= 1) { sleigh.visible = false; if (now - flying > DUR + 3) { trail.visible = false; flying = -1; } return; }
+    if (k >= 1) { sleigh.visible = false; bellsStop(); if (now - flying > DUR + 3) { trail.visible = false; flying = -1; } return; }
     const u = Math.min(1, Math.max(0, k + 0.42 * Math.sin(k * 6.2832) / 6.2832));      // slower while it is in front of the moon
     path.getPointAt(u, _p); path.getTangentAt(u, _t);
     _v.copy(_p).normalize(); _t.addScaledVector(_v, -0.6 * _t.dot(_v)).normalize();     // turn the silhouette a little towards the viewer
@@ -537,30 +537,40 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
       }
     }
     tg.attributes.position.needsUpdate = true; tg.attributes.aBirth.needsUpdate = true;
-    if (now > bellsAt) { bellsAt = now + 0.13 + rnd() * 0.08; bells(_p, k); }
+    bellsAt(_p, k);
   }
   sleigh.matrixAutoUpdate = false;
   sleigh.onBeforeRender = () => {};
   trail.onBeforeRender = ((f) => (r, s, c, g2, m) => { f(r); if (flying >= 0 && lastTick !== T.value) { lastTick = T.value; fly(); } })(trail.onBeforeRender);
   let lastTick = -1;
 
-  // sleigh bells: a few bright inharmonic partials per shake, louder as it passes, from the window's direction
-  function bells(p, k) {
+  // sleigh bells: one jingle-bell track (Sound/SFX/sleigh-bells.mp3, embedded as 'bells' in audio.data.js) that plays for the
+  // whole flight, from the sleigh's direction, fading in as it rises over the roofs and out as it disappears behind the hills
+  let bell = null;
+  function bellsStart() {
     try {
       const A = window.Audio3D, c = A?.ctx; if (!c) return;
-      const vol = 0.05 * Math.sin(Math.PI * Math.min(1, k * 1.25)) ** 1.5; if (vol < 0.003) return;
-      const g = c.createGain(); g.gain.value = vol;
-      const pn = A.panner(2, 1); A.setPos(pn, group.localToWorld(p.clone().normalize().multiplyScalar(5))); g.connect(pn); pn.connect(c.destination);
-      const t = c.currentTime;
-      for (let b = 0; b < 3; b++) {
-        const t1 = t + b * 0.025 + Math.random() * 0.02, f = 2200 + Math.random() * 900;
-        for (const r of [1, 1.51, 2.37]) {
-          const o = c.createOscillator(), e = c.createGain(); o.frequency.value = f * r; o.type = 'sine';
-          e.gain.setValueAtTime(0.0001, t1); e.gain.linearRampToValueAtTime(0.5 / r, t1 + 0.003); e.gain.exponentialRampToValueAtTime(0.0001, t1 + 0.22 / r + 0.05);
-          o.connect(e); e.connect(g); o.start(t1); o.stop(t1 + 0.35);
-        }
-      }
+      A.resume(); bellsStop();
+      const g = c.createGain(), pn = A.panner(2, 1), b = bell = { g, pn, s: null };
+      g.gain.value = 0; g.connect(pn); pn.connect(c.destination);
+      A.decode('bells').then(buf => {
+        if (bell !== b) return;
+        const s = c.createBufferSource(); s.buffer = buf; s.connect(g); s.start(); b.s = s;
+      }).catch(() => {});
     } catch (e) { /* no sound is fine */ }
+  }
+  function bellsAt(p, k) {
+    if (!bell) return;
+    try {
+      const c = window.Audio3D.ctx;
+      const vol = 0.9 * Math.min(1, k / 0.12) * Math.min(1, (1 - k) / 0.25) ** 1.5;      // fade in 1.5 s, out over the last 3 s
+      bell.g.gain.setTargetAtTime(Math.max(0, vol), c.currentTime, 0.08);
+      window.Audio3D.setPos(bell.pn, group.localToWorld(p.clone().normalize().multiplyScalar(5)));
+    } catch (e) { /* no sound is fine */ }
+  }
+  function bellsStop() {
+    const b = bell; bell = null; if (!b) return;
+    try { const c = window.Audio3D.ctx; b.g.gain.setTargetAtTime(0, c.currentTime, 0.15); setTimeout(() => { try { b.s?.stop(); b.g.disconnect(); } catch (e) {} }, 1200); } catch (e) {}
   }
 
   // ------------------------------------------------------------------ api
@@ -571,7 +581,7 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
   };
   return {
     group, placePine, sleighDuration: DUR,
-    sleigh() { flying = T.value; lastEmit = T.value; tb.fill(-99); sleigh.visible = trail.visible = true; bellsAt = T.value + 0.8; return DUR; },
+    sleigh() { flying = T.value; lastEmit = T.value; tb.fill(-99); sleigh.visible = trail.visible = true; bellsStart(); return DUR; },
     get flying() { return flying >= 0; },
     debugTime(t) { fixedT = t; }
   };

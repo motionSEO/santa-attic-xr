@@ -35,6 +35,7 @@
 - `room.glb` 다락방 모델 (Blender에서 내보낸 원본, 수정하지 않는 소스), `room.glb.js` 실제로 불러오는 KTX2 압축본
 - `room.glb 변경후_실행.bat` + `_tools/` Blender에서 room.glb를 다시 내보낸 뒤 room.glb.js를 다시 만드는 도구 (node 필요, 처음 한 번 `_tools`에서 `npm i`)
 - `trees.glb.js` 창밖 소나무, `Sound/` BGM과 효과음 원본 (실제 재생은 `modules/audio.data.js`)
+- `Sound/SFX/sleigh-bells.mp3` 엔딩 썰매 징글벨 (14초). 외부 음원이 아니라 직접 합성한 소리라 라이선스 걱정 없음. 다른 음원으로 바꾸려면 이 파일을 교체하고 `modules/audio.data.js` 의 `bells` 값을 새 base64로 바꾸면 됨
 - `modules/drawers.js`, `kitchen.js`, `props.js`, `turntable.js`, `nametag.js`, `audio3d.js`, `snowglobe.js` 공간 패키지 모듈 (`*.data.js`, `*.glb.js`는 base64로 넣은 에셋)
 - `modules/herbs.js` 허브 채취 + 손/컨트롤러/마우스 입력
 - `modules/mug.js` 코코아 머그 (김, 마시기, 다시 채우기)
