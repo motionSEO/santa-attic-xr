@@ -33,7 +33,7 @@ export function expandRoom(THREE, root, PLAY_AREA) {
   const DOOR_M = new THREE.Matrix4().makeTranslation(DOOR_NEW.x, 0, DOOR_NEW.z)
     .multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2)).multiply(new THREE.Matrix4().makeTranslation(-DOOR_OLD.x, 0, -DOOR_OLD.z));
 
-  const DOOR_W = 1.05, DOOR_H = 1.95;               // the door opening (was 0.69 x 1.75)
+  const DOOR_W = 1.15, DOOR_H = 2.0;                // the door opening (was 0.69 x 1.75): Santa is 1.75 m, 0.98 m across with his arms tucked
   const V = new THREE.Vector3();
   const editVerts = (o, fn) => {                       // fn(worldVec) edits in place
     o.updateWorldMatrix(true, false);
@@ -199,7 +199,7 @@ export function expandRoom(THREE, root, PLAY_AREA) {
   { const leaf = byName('DoorLeaf'); if (leaf) leaf.quaternion.identity();       // closed (its pivot is the hinge)
     const parts = [...root.children].filter(o => /^Door(Frame|Liner)_[LRT]$|^Door(Leaf|Threshold|SnowRamp)$/.test(o.name));
     parts.forEach(o => moveW(o, -D, 0, 0)); root.updateMatrixWorld(true);
-    // bigger, so Santa (1.62 m, ~0.9 m across the shoulders) walks straight through facing ahead: 0.69 x 1.75 -> DOOR_W x DOOR_H.
+    // bigger, so Santa (1.75 m, ~0.98 m across with his arms tucked) walks straight through facing ahead: 0.69 x 1.75 -> DOOR_W x DOOR_H.
     // Done in the old (front wall) frame where the parts are unrotated: posts move out, bars / leaf / sill / ramp get wider,
     // posts and the leaf get taller, the top bars move up. The knobs keep their size.
     const lf = byName('DoorLeaf'), lt = byName('DoorLiner_T');
@@ -214,6 +214,16 @@ export function expandRoom(THREE, root, PLAY_AREA) {
         o.position.set(t.x - (c.x - o.position.x), t.y - sY * (c.y - o.position.y), t.z - sZ * (c.z - o.position.z));
         o.scale.multiply(new THREE.Vector3(1, sY, sZ));
         if (o === lf) for (const k of o.children) if (/Knob/.test(k.name)) k.scale.multiply(new THREE.Vector3(1, 1 / sY, 1 / sZ));
+      }
+      // the knobs (children of the leaf) at the latch edge, opposite the hinge (the leaf's origin), 9 cm in, 0.95 m up
+      // (here, before the door is turned onto the right wall, the leaf's width runs along world z)
+      lf.updateMatrixWorld(true); lf.geometry.computeBoundingBox();
+      const gb = lf.geometry.boundingBox.clone().applyMatrix4(lf.matrixWorld), hz = lf.getWorldPosition(new THREE.Vector3()).z;
+      const latch = Math.abs(gb.max.z - hz) > Math.abs(gb.min.z - hz) ? gb.max.z : gb.min.z, kz = latch - Math.sign(latch - hz) * 0.09;
+      for (const k of lf.children) if (/Knob/.test(k.name)) {
+        const kb = new THREE.Box3().setFromObject(k), c = kb.getCenter(new THREE.Vector3()), w = k.getWorldPosition(new THREE.Vector3());
+        w.z += kz - c.z; w.y += 0.95 - c.y;
+        k.position.copy(lf.worldToLocal(w));
       } }
     for (const o of parts) { o.updateMatrix(); o.applyMatrix4(DOOR_M); done.add(o); }
     if (leaf) leaf.userData.closedQ = leaf.quaternion.clone();
