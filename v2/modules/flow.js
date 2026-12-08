@@ -131,6 +131,7 @@ export const RECIPES = {
   snowmanDreaming: { name: 'Snowman Dreaming', emotion: 'Coziness & Relaxation', naturals: ['lavender', 'cedarwood', 'coconutOil'], powder: '#f7f1e6', powder2: '#ffd9b0', powderDesc: 'A milky white magic powder', shape: 'snowman', moldName: 'Snowman mold', decor: { mode: 'sprinkle', label: 'White Snowflakes', color: '#ffffff' } }
 };
 const POUNDS = 5;
+const MORTAR_SCALE = 1.5;   // the stone mortar is drawn 1.5× the LUSH_Mortar_module size
 // Nicolas tells you what to do at each stage (his chalkboard bubble). Short lines, edit freely.
 export const STAGE_LINES = {   // v2: Santa talks like Santa (a friendly ahem, a ho ho ho)
   base:    'Ahem! Let’s begin. Tip the fairy sugar and star dust into the mortar for me.',
@@ -177,7 +178,7 @@ const L = {
   stand:   new THREE.Vector3(1.07, 0, 0),
   book:    new THREE.Vector3(0.354, DESK_Y, -0.081),           // where 정서 marked it (behind the mortar, right of the drawer chest)
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
-  pestle:  new THREE.Vector3(0.72, DESK_Y + 0.012, 0.13),
+  pestle:  new THREE.Vector3(0.74, DESK_Y + 0.012, 0.16),     // a little further out so it clears the 1.5x mortar
   board:   new THREE.Vector3(0.647, DESK_Y, -0.512),           // board 1.5x (about 33 x 20 cm), in front of the bottle rack where 정서 marked it; the knife block stands right of it
   // knife block (assets/models/knife_block.glb) right of the cutting board, between it and the desk's right edge: its thin side
   // across the desk (z), the slot running toward the player so the knife's handle leans out toward you. The knife lives in it.
@@ -721,10 +722,10 @@ export class Flow {
     this.loadRecipeBook();
 
     // work tools
-    this.mortar = this.make('mortar', PH.mortar); this.mortar.position.copy(L.mortar); G.add(this.mortar);
+    this.mortar = this.make('mortar', PH.mortar); this.mortar.position.copy(L.mortar); this.mortar.scale.setScalar(MORTAR_SCALE); G.add(this.mortar);   // 1.5× the module's size (contents, powder heap, zone offset scale with it)
     this.contents = new THREE.Mesh(new THREE.CircleGeometry(0.058, 24).rotateX(-Math.PI / 2), mat(0xf4f1ff, { roughness: 1 }));
     this.contents.position.y = 0.02; this.contents.visible = false; this.mortar.add(this.contents);
-    this.zones.mortar = { obj: this.mortar, off: V(0, 0.07, 0), r: 0.11, hover: 0.14 };
+    this.zones.mortar = { obj: this.mortar, off: V(0, 0.07, 0), r: 0.11 * MORTAR_SCALE, hover: 0.14 + 0.07 * (MORTAR_SCALE - 1) };   // off is local: the rim at any scale
     this.pestle = this.make('pestle', PH.pestle); this.pestle.position.copy(L.pestle); this.pestle.rotation.z = Math.PI / 2; G.add(this.pestle);
     loadTool('mortar').then(m => {                                           // the stone mortar + wooden pestle replace the placeholders
       if (!m) return;
@@ -4070,7 +4071,7 @@ export class Flow {
     if (st === 'pound' && this.held(this.pestle) && this.pestle.userData.holder !== 'mouse') {
       const u = this.pestle.userData, tip = wp(this.pestle), c = this.zonePoint(this.zones.mortar);
       const vy = u.lastTip ? (tip.y - u.lastTip.y) / Math.max(dt, 1e-3) : 0; u.lastTip = tip;
-      const inBowl = Math.hypot(tip.x - c.x, tip.z - c.z) < 0.085 && tip.y < c.y + 0.005;
+      const inBowl = Math.hypot(tip.x - c.x, tip.z - c.z) < 0.085 * MORTAR_SCALE && tip.y < c.y + 0.005;
       if (u.armed !== false && inBowl && vy < -0.2) { u.armed = false; this.pound(); }
       if (tip.y > c.y + 0.035) u.armed = true;
     }
