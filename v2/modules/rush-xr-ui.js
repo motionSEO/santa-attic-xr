@@ -399,9 +399,9 @@ var I = {
 	...e
 }), W = {
 	grab: {
-		title: "집기",
+		title: "Grab",
 		en: "Grab",
-		hint: "재료를 쥐거나 집어서 당기세요",
+		hint: "Grab or pinch an ingredient and pull",
 		duration: 2.6,
 		view: {
 			yaw: 55,
@@ -529,9 +529,9 @@ var I = {
 		]
 	},
 	pinch: {
-		title: "집어 들기",
+		title: "Pinch",
 		en: "Pinch",
-		hint: "엄지와 검지 끝을 맞대어 집으세요",
+		hint: "Touch your thumb and index fingertips together",
 		duration: 2,
 		view: {
 			yaw: 90,
@@ -680,8 +680,8 @@ var I = {
 		]
 	},
 	pluck: {
-		title: "잎·꽃잎 떼기",
-		hint: "엄지와 검지로 집고 위로 떼어내세요",
+		title: "Pluck",
+		hint: "Pinch with thumb and index, then pull up",
 		duration: 2.4,
 		view: {
 			yaw: 55,
@@ -824,9 +824,9 @@ var I = {
 		]
 	},
 	cut: {
-		title: "손질하기",
+		title: "Prep",
 		en: "Prep",
-		hint: "칼을 눕혀 쥐고 위아래로 썰기",
+		hint: "Hold the knife flat and slice up and down",
 		duration: 2.2,
 		view: {
 			yaw: 80,
@@ -949,8 +949,8 @@ var I = {
 		]
 	},
 	squeeze: {
-		title: "즙 짜기",
-		hint: "감싸 쥔 손을 꽉 쥐어 짜세요",
+		title: "Squeeze",
+		hint: "Close your hand tight to squeeze",
 		duration: 2.2,
 		view: {
 			yaw: 55,
@@ -1070,8 +1070,8 @@ var I = {
 		]
 	},
 	snap: {
-		title: "부러뜨리기",
-		hint: "양손으로 쥐고 가운데를 아래로 꺾으세요",
+		title: "Snap",
+		hint: "Hold with both hands and bend the middle down",
 		duration: 2.2,
 		props: {
 			stickL: {
@@ -1264,8 +1264,8 @@ var I = {
 		]
 	},
 	tear: {
-		title: "찢기",
-		hint: "양손으로 집고 앞뒤로 엇갈려 당기세요",
+		title: "Tear",
+		hint: "Pinch with both hands and pull in opposite directions",
 		duration: 2.6,
 		props: {
 			halfL: {
@@ -1473,9 +1473,9 @@ var I = {
 		]
 	},
 	pour: {
-		title: "쏟기",
+		title: "Pour",
 		en: "Pour",
-		hint: "손목을 안쪽으로 기울이세요",
+		hint: "Tilt your wrist inward",
 		duration: 3,
 		props: {
 			bottle: {
@@ -1668,9 +1668,9 @@ var I = {
 		]
 	},
 	pound: {
-		title: "젓기",
+		title: "Stir",
 		en: "Stir",
-		hint: "절굿공이를 쥐고 솥 젓듯 빙글빙글 돌리세요",
+		hint: "Hold the pestle and stir round and round",
 		duration: 2.4,
 		view: {
 			yaw: 40,
@@ -1859,9 +1859,9 @@ var I = {
 		]
 	},
 	press: {
-		title: "양손 모으기",
+		title: "Press",
 		en: "Press",
-		hint: "양손으로 누르거나 감싸세요",
+		hint: "Press or cup with both hands",
 		duration: 2.2,
 		props: { mold: {
 			type: "mold",
@@ -2112,8 +2112,8 @@ var I = {
 		]
 	},
 	wrap: {
-		title: "포장지로 감싸기",
-		hint: "양손으로 선물을 감싸듯 모으세요",
+		title: "Wrap",
+		hint: "Bring both hands together around the gift",
 		duration: 2.4,
 		props: { gift: {
 			type: "gift",
@@ -2529,7 +2529,7 @@ var ue = class extends e.Group {
 			transparent: !0,
 			depthWrite: !1
 		}));
-		r.position.z = .001, this.add(r), this.text = "", this.shown = 0, this.done = !0, o.then(() => this.#t(Math.floor(this.shown)));
+		r.position.z = .001, this.add(r), this.text = "", this.shown = 0, this.done = !0, o.then(() => { this.#F = null, this.#t(Math.floor(this.shown)); });
 	}
 	say(e) {
 		this.text = e, this.shown = 0, this.done = !1, this.#e = -1;
@@ -2544,9 +2544,14 @@ var ue = class extends e.Group {
 		let t = Math.floor(this.shown);
 		t !== this.#e && (this.#t(t), this.#e = t), t >= this.text.length && (this.done = !0);
 	}
-	#t(e) {
-		let { ctx: t, c: n } = this;
-		t.clearRect(0, 0, n.width, n.height), t.fillStyle = "#f3f1ea", t.textBaseline = "top", t.strokeStyle = "#f3f1ea", t.lineJoin = "round";
+	// v2 perf: the line layout (font size search) and the chalk grain (a getImageData / putImageData pass over the whole
+	// canvas) used to be redone for every new letter, 28 times a second while a line types out: on Quest each one was a hitch.
+	// Now the whole line is laid out and drawn with its grain once (#full), and each typing step copies the revealed part of it.
+	#full() {
+		let n = this.c, f = document.createElement("canvas");
+		f.width = n.width, f.height = n.height;
+		let t = f.getContext("2d", { willReadFrequently: !0 });
+		t.fillStyle = "#f3f1ea", t.textBaseline = "top", t.strokeStyle = "#f3f1ea", t.lineJoin = "round";
 		let r = n.width - 170, i = n.height - 140, a = 104, o, c;
 		for (; a >= 48; a -= 4) {
 			t.font = `${a}px ${s}`, c = a * 1.05, o = [];
@@ -2558,11 +2563,27 @@ var ue = class extends e.Group {
 			if (e && o.push(e), o.length * c <= i) break;
 		}
 		t.lineWidth = a * .026;
-		let l = (n.height - o.length * c) / 2 + a * .12, u = e;
-		o.forEach((e, n) => {
-			u <= 0 || (t.strokeText(e.slice(0, u), 85, l + n * c), t.fillText(e.slice(0, u), 85, l + n * c), u -= e.length);
-		}), y(t, n.width, n.height, .16), this.tex.needsUpdate = !0;
+		let l = (n.height - o.length * c) / 2 + a * .12;
+		o.forEach((e, n) => { t.strokeText(e, 85, l + n * c), t.fillText(e, 85, l + n * c); });
+		// the chalk grain only touches drawn pixels: run it over the text's own area (the rest of the canvas is empty)
+		let x0 = 40, y0 = Math.max(0, Math.floor(l - c * .5)), y1 = Math.min(n.height, Math.ceil(l + o.length * c + c * .5));
+		let x1 = Math.min(n.width, Math.ceil(85 + Math.max(0, ...o.map(e => t.measureText(e).width)) + 40));
+		if (y1 > y0 && x1 > x0) { let G = t.getImageData(x0, y0, x1 - x0, y1 - y0), a = G.data; for (let e = 0; e < a.length; e += 4) a[e + 3] > 0 && Math.random() < .16 && (a[e + 3] *= Math.random() * .4); t.putImageData(G, x0, y0); }
+		return { text: this.text, canvas: f, ctx: t, lines: o, top: l, lh: c, pad: a * .026 };
 	}
+	#t(e) {
+		let { ctx: t, c: n } = this, F = this.#F;
+		F && F.text === this.text || (F = this.#F = this.#full());
+		t.clearRect(0, 0, n.width, n.height);
+		let u = e, L = F.lines.length;
+		F.lines.forEach((e, k) => {
+			if (u <= 0) return;
+			let y0 = k ? Math.round(F.top + k * F.lh - F.lh * .04) : 0, y1 = k < L - 1 ? Math.round(F.top + (k + 1) * F.lh - F.lh * .04) : n.height;
+			let x1 = u >= e.length ? n.width : Math.min(n.width, Math.ceil(85 + F.ctx.measureText(e.slice(0, u)).width + F.pad * .5));
+			x1 > 0 && y1 > y0 && t.drawImage(F.canvas, 0, y0, x1, y1 - y0, 0, y0, x1, y1 - y0), u -= e.length;
+		}), this.tex.needsUpdate = !0;
+	}
+	#F = null;
 }, Z = "rgba(243,241,234,", Q = (e, t) => e + Math.random() * (t - e);
 function $(t, n, r) {
 	let i = document.createElement("canvas");

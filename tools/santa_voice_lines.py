@@ -4,7 +4,7 @@ LINES = {
   'open2': 'Now then, what feeling would you like to give a child this Christmas? Pick one, and we’ll make a bath bomb full of it!',
   'base': 'Ahem! Let’s begin. Tip the fairy sugar and star dust into the mortar for me.',
   'naturals': 'Ho ho, wonderful! Now let’s gather the natural ingredients from the recipe book, one at a time.',
-  'pound': 'That’s everything! Give the mortar five good stirs with the pestle, just like a cauldron. Ho ho!',
+  'pound': 'That’s everything! Now pound it five times with the pestle. Thump, thump! Ho ho!',
   'pour': 'My, what a fine powder! Tip the mortar and pour it into the mold.',
   'press': 'Now press the lid down nice and firm with both hands. Hup!',
   'open': 'Ho ho, here comes the exciting part! Let’s lift the lid.',

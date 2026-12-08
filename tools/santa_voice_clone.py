@@ -85,7 +85,7 @@ def sentences(text):
     raw = [p.strip() for p in re.findall(r'.+?(?:(?:\.\.\.|…)(?=\s+[A-Z]|$)|[.!?](?=\s|$))|.+$', text) if p.strip()]   # "no, no… not" stays one
     out = []
     for p in raw:
-        if out and len(words(p)) < 2: out[-1] += ' ' + p
+        if out and len(words(p)) < (3 if 'thump' in p.lower() else 2): out[-1] += ' ' + p   # ("Thump, thump!" alone gets lost)
         elif out and len(words(out[-1])) < 2: out[-1] += ' ' + p
         else: out.append(p)
     return out

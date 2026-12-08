@@ -75,7 +75,7 @@ function mulberry32(a) {
 }
 
 const TEXT = {
-  ko: { dear: 'Dear Stranger...', clear: '지우기', send: '보내기', tilt: '각도', font: '"Noto Sans KR", "Malgun Gothic", sans-serif' },
+  ko: { dear: 'Dear Stranger...', clear: 'Clear', send: 'Send', tilt: 'Angle', font: '"Noto Sans KR", "Malgun Gothic", sans-serif' },
   en: { dear: 'Dear Stranger...', clear: 'Clear', send: 'Send', tilt: 'Angle', font: '"Helvetica Neue", Helvetica, Arial, sans-serif' },
 };
 

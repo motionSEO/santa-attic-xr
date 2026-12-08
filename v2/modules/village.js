@@ -44,30 +44,32 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
   // floor raycast outside the door, but draws nothing: the terrain below takes over.
   root.traverse(o => {
     if (o.name === 'OutBackdrop') o.visible = false;
-    if (o === outGround || o.name === 'DoorSnowRamp') { o.material = o.material.clone(); o.material.visible = false; o.material.userData.keep = true; }   // (keep: not swapped for Lambert)
+    if (o.isMesh && (o === outGround || /^(OutGround|DoorSnowRamp)/.test(o.name))) {   // (+ the copies room-expand.js adds; keep: not swapped for Lambert)
+      o.material = o.material.clone(); o.material.visible = false; o.material.userData.keep = true;
+    }
   });
 
   // ------------------------------------------------------------------ shared look
   const T = { value: 0 };                                       // seconds, one clock for every shader here
-  const SKY_H = lin(0.20, 0.34, 0.62), SKY_M = lin(0.07, 0.15, 0.36), SKY_Z = lin(0.015, 0.035, 0.11);
+  const SKY_H = lin(0.12, 0.2, 0.42), SKY_M = lin(0.04, 0.085, 0.22), SKY_Z = lin(0.008, 0.018, 0.065);   // deep blue night
   const HAZE = SKY_H.clone().lerp(SKY_M, 0.35);
-  const MOON = V(-0.16, 0.165, -1).normalize();                 // local direction: ~9 deg up, a little left of straight out
-  const KEY = V(0.45, 0.75, 0.5).normalize();                   // moonlight on the faces we see (from behind the viewer)
-  const MOONLIT = lin(0.62, 0.72, 1.0);
-  const haze = (c, p, k = 0.022) => c.lerp(HAZE, (1 - Math.exp(-p.length() * k)) * 0.92);
+  const MOON = V(-0.14, 0.17, -1).normalize();                   // local direction: ~9.5 deg up, above the mountains, a little left of straight out
+  const KEY = V(-0.3, 0.75, -0.55).normalize();                 // moonlight from the moon's side: roofs and snow glow, the walls facing us stay dark
+  const MOONLIT = lin(0.58, 0.7, 1.0);
+  const haze = (c, p, k = 0.017) => c.lerp(HAZE, (1 - Math.exp(-p.length() * k)) * 0.92);
 
   // ------------------------------------------------------------------ merged flat-shaded mesh builder
   const pos = [], col = [];
   const _a = V(), _b = V(), _n = V(), _c = new THREE.Color();
-  function tri(a, b, c, base, emit = 0) {
+  function tri(a, b, c, base, emit = 0, hk = 0) {
     _a.subVectors(b, a); _b.subVectors(c, a); _n.crossVectors(_a, _b).normalize();
     if (emit) _c.copy(base).multiplyScalar(emit);
     else {
-      const l = 0.2 + 0.42 * Math.max(0, _n.dot(KEY)) + 0.14 * Math.max(0, _n.y);
+      const l = 0.1 + 0.58 * Math.max(0, _n.dot(KEY)) + 0.1 * Math.max(0, _n.y);
       _c.copy(base).multiply(MOONLIT).multiplyScalar(l);
     }
     const m = V().add(a).add(b).add(c).multiplyScalar(1 / 3);
-    haze(_c, m, emit ? 0.012 : 0.022);
+    haze(_c, m, hk || (emit ? 0.012 : 0.017));
     for (const p of [a, b, c]) { pos.push(p.x, p.y, p.z); col.push(_c.r, _c.g, _c.b); }
   }
   // any three.js geometry, transformed by M (its winding is already right)
@@ -92,14 +94,16 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
 
   // ------------------------------------------------------------------ terrain: the house sits a little above the village
   const ground = (x, d) => {
-    let h = gy - 1.3 * sstep(4, 16, d);                                                   // gently down into the village
-    h += sstep(34, 70, d) * (4.2 + 2.2 * Math.sin(x * 0.07 + 1.3) + 1.2 * Math.sin(x * 0.19 + 0.4));   // hills behind
-    h += sstep(22, 48, Math.abs(x)) * sstep(6, 30, d) * 3.5;                              // and to the sides
+    // v2: the room is on the ground floor: flat snow at the door's level, the village far off on the same plain, so you
+    // look out (and up) at a big sky
+    let h = gy;
+    h += sstep(52, 76, d) * (1.6 + 0.8 * Math.sin(x * 0.07 + 1.3) + 0.5 * Math.sin(x * 0.19 + 0.4));   // low rolling ground far behind
+    h += sstep(30, 56, Math.abs(x)) * sstep(14, 40, d) * 2.5;                             // and to the sides
     if (d > 14) h += 0.35 * Math.sin(x * 0.5 + d * 0.3) * Math.sin(d * 0.37 - x * 0.2);
     else if (d > 1) h += 0.12 * Math.sin(x * 1.1 + 0.5) * Math.sin(d * 1.6);                 // soft drifts close by
     return h;
   };
-  const SNOW = lin(0.74, 0.81, 0.95), GSNOW = lin(0.56, 0.63, 0.8);   // roofs / the ground (a little darker, so the lights read)
+  const SNOW = lin(0.8, 0.86, 0.98), GSNOW = lin(0.4, 0.46, 0.62);   // roofs / the ground (a little darker, so the lights read)
   {
     const ds = [0.25, 1.2, 2.2, 3.2, 4.4, 6, 8, 10, 12, 14, 16, 18, 21, 24, 28, 32, 37, 42, 48, 54, 61, 68, 76];
     const xs = []; for (let x = -60; x <= 60; x += (Math.abs(x) < 12 ? 2 : 4)) xs.push(x);
@@ -223,6 +227,8 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
 
   // ------------------------------------------------------------------ the village
   //   x: right of the window, d: metres out. The middle of the view is kept for the village tree and the cabins.
+  //   (laid out as if close, then spread out and pushed back into the valley: VX / VD)
+  const VX = (x) => x * 1.6, VD = (d) => 22 + d * 1.1;
   [[-3.6, 12, { w: 4.2, dp: 4.6, h: 2.4, ry: 0.32, scheme: 'multi' }],
    [5.2, 15, { w: 4.8, dp: 5, h: 2.5, ry: -0.38, scheme: 'warm' }],
    [-9.5, 18, { w: 4, dp: 4, h: 2.3, ry: 0.55, scheme: 'rg' }],
@@ -238,41 +244,66 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
    [-20, 50, { w: 4, dp: 4, h: 2.3, ry: 0.5, scheme: 'warm', far: true }],
    [4, 52, { w: 4, dp: 4, h: 2.3, ry: -0.1, scheme: 'warm', far: true }],
    [22, 47, { w: 4, dp: 4, h: 2.3, ry: -0.6, scheme: null, far: true }]
-  ].forEach(([x, d, o]) => cabin(x, d, o));
-  pine(2.6, 19.5, 6.2, true);                                          // the village Christmas tree
+  ].forEach(([x, d, o]) => cabin(VX(x), VD(d), o));
+  pine(VX(2.6), VD(19.5), 6.2, true);                                          // the village Christmas tree
   // snowman by the tree
-  { const y = ground(5, 18) - 0.05, M = mtx(5, y, -18, -0.5);
+  { const sx = VX(5), sd = VD(18), y = ground(sx, sd) - 0.05, M = mtx(sx, y, -sd, -0.5);
     for (const [yy, r] of [[0.45, 0.5], [1.12, 0.36], [1.6, 0.25]]) geo(new THREE.IcosahedronGeometry(r, 1), M.clone().multiply(mtx(0, yy, 0)), SNOW);
     box(M, 0, 1.6, 0.25, 0.07, 0.07, 0.2, lin(1, 0.45, 0.1));                      // carrot
     box(M, 0, 1.88, 0, 0.42, 0.06, 0.42, lin(0.08, 0.08, 0.1)); box(M, 0, 2.02, 0, 0.26, 0.26, 0.26, lin(0.08, 0.08, 0.1));
     box(M, 0, 1.38, 0, 0.62, 0.1, 0.5, lin(0.7, 0.1, 0.1)); }
   // lamp posts along the lane through the village
-  for (const [x, d] of [[0.2, 14], [-0.6, 21], [1.5, 28], [-4.5, 33], [7.2, 26], [-6, 22]]) {
-    const y = ground(x, d), M = mtx(x, y, -d);
+  for (const [x0, d0] of [[0.2, 14], [-0.6, 21], [1.5, 28], [-4.5, 33], [7.2, 26], [-6, 22]]) {
+    const x = VX(x0), d = VD(d0), y = ground(x, d), M = mtx(x, y, -d);
     box(M, 0, 1.2, 0, 0.1, 2.4, 0.1, lin(0.1, 0.1, 0.12)); box(M, 0, 2.5, 0, 0.3, 0.32, 0.3, WARM, { emit: 1.8 });
     box(M, 0, 2.72, 0, 0.42, 0.1, 0.42, SNOW);
     light(V(x, y + 2.5, -d), WARM, 1.1, 0, rnd() * 6, 0.6);
   }
   // pines: a few in the village, a forest around it and on the hills
-  for (const [x, d] of [[-6.2, 10], [2.2, 10.5], [8.5, 11], [-12, 14], [12.5, 18], [-5.4, 19.5], [-10.5, 31], [9, 35], [-16.5, 21], [17, 24], [-3.5, 33], [3, 42]]) pine(x, d, R(3.5, 5.5));
+  for (const [x, d] of [[-6.2, 10], [2.2, 10.5], [8.5, 11], [-12, 14], [12.5, 18], [-5.4, 19.5], [-10.5, 31], [9, 35], [-16.5, 21], [17, 24], [-3.5, 33], [3, 42]]) pine(VX(x), VD(d), R(3.5, 5.5));
   for (let i = 0; i < (lite ? 70 : 110); i++) {
-    const d = R(14, 72), side = rnd() < 0.5 ? -1 : 1, spread = d > 40 ? 58 : 50;
+    const d = R(30, 76), side = rnd() < 0.5 ? -1 : 1, spread = d > 40 ? 58 : 50;
     const x = rnd() < 0.35 && d > 42 ? R(-spread, spread) : side * R(16 + d * 0.1, spread);
     pine(x, d, R(3.5, 7.5));
   }
   // foreground just outside: a snowy split-rail fence, a sled against it, snow-covered shrubs
   { const FW = lin(0.38, 0.25, 0.16);
     for (let x = -9; x <= 9; x += 2.2) {
-      const d = 5.2 + Math.sin(x * 0.7) * 0.25, y = ground(x, d), M = mtx(x, y, -d, Math.sin(x) * 0.06);
+      if (x > -4 && x < 2) continue;                                        // (a gap in the middle: the village shows through)
+      const d = 2.6 + Math.sin(x * 0.7) * 0.15, y = ground(x, d), M = mtx(x, y, -d, Math.sin(x) * 0.06);
       box(M, 0, 0.55, 0, 0.14, 1.1, 0.14, FW); box(M, 0, 1.14, 0, 0.2, 0.08, 0.2, SNOW);
       box(M, 1.1, 0.75, 0, 2.2, 0.09, 0.08, FW); box(M, 1.1, 0.83, 0, 2.2, 0.06, 0.12, SNOW); box(M, 1.1, 0.4, 0, 2.2, 0.09, 0.08, FW);
     }
-    const M = mtx(2.2, ground(2.2, 4.8), -4.8, 0.25);                       // a red sled leaning on the fence
+    const M = mtx(2.2, ground(2.2, 2.3), -2.3, 0.25);                       // a red sled leaning on the fence
     box(M, 0, 0.45, 0.1, 0.5, 0.95, 0.06, lin(0.7, 0.1, 0.08), { rx: -0.35 }); box(M, -0.24, 0.45, 0.14, 0.05, 1.0, 0.05, lin(0.25, 0.25, 0.28), { rx: -0.35 });
     box(M, 0.24, 0.45, 0.14, 0.05, 1.0, 0.05, lin(0.25, 0.25, 0.28), { rx: -0.35 });
     for (const [x, d, r] of [[-3.4, 4.0, 0.4], [-2.7, 4.3, 0.3], [5.0, 4.1, 0.45], [5.8, 3.7, 0.32], [-6.5, 3.6, 0.4]])
       geo(new THREE.IcosahedronGeometry(r, 1), mtx(x, ground(x, d) + r * 0.45, -d, rnd() * 3, 0, 0, 1).multiply(new THREE.Matrix4().makeScale(1.3, 0.8, 1.1)),
         (p) => p.reduce((s, q) => s + q.y, 0) / 3 > ground(x, d) + r * 0.5 ? SNOW : PINE);
+  }
+  // far away: a range of snow-capped mountains on the horizon (faceted, moonlit snow above the snow line, dark rock below).
+  // Two ridges on an arc 78 / 90 m out; kept low where the moon is, so it always rises clear of them.
+  {
+    const ROCK = lin(0.2, 0.22, 0.3), ma = Math.atan2(MOON.x, -MOON.z);
+    for (const [r, hMax, k0] of [[92, 15, 0.3], [82, 9.5, 2.1]]) {
+      const N = 70, A0 = -1.35, A1 = 1.35, base = gy - 1, ridge = [];
+      for (let i = 0; i <= N; i++) {
+        const a = A0 + (A1 - A0) * i / N, jag = Math.abs(Math.sin(a * 9 + k0)) * 0.6 + Math.abs(Math.sin(a * 23 + k0 * 3)) * 0.4;
+        let h = base + 4 + (hMax - base - 4) * (0.35 + 0.65 * jag) * (0.75 + 0.25 * Math.sin(a * 3 + k0));
+        h -= (h - base) * 0.45 * Math.exp(-(((a - ma) / 0.09) ** 2));               // a saddle under the moon
+        const rr = r + R(-3, 3);
+        ridge.push({ top: V(Math.sin(a) * rr, h, -Math.cos(a) * rr), mid: V(Math.sin(a) * (rr - 7), base + (h - base) * R(0.45, 0.62), -Math.cos(a) * (rr - 7)),
+                     low: V(Math.sin(a) * (rr - 14), base, -Math.cos(a) * (rr - 14)) });
+      }
+      const snowLine = base + (hMax - base) * 0.5;
+      const cOf = (...p) => (p.reduce((s, q) => s + q.y, 0) / p.length > snowLine ? SNOW : ROCK);
+      for (let i = 0; i < N; i++) {
+        const A = ridge[i], B = ridge[i + 1];
+        // (winding: seen from the window, i.e. from +z towards -z, counter-clockwise)
+        tri(A.mid, B.mid, B.top, cOf(A.mid, B.mid, B.top), 0, 0.005); tri(A.mid, B.top, A.top, cOf(A.mid, B.top, A.top), 0, 0.005);
+        tri(A.low, B.low, B.mid, ROCK, 0, 0.005); tri(A.low, B.mid, A.mid, ROCK, 0, 0.005);
+      }
+    }
   }
   // faraway windows on the hills
   for (let i = 0; i < 22; i++) { const d = R(48, 70), x = R(-50, 50); light(V(x, ground(x, d) + R(0.6, 1.8), -d), WARM, R(0.4, 0.8), 0, rnd() * 6, 0.3); }
@@ -349,7 +380,7 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
   // ------------------------------------------------------------------ warm light from the room falling on the snow under the window
   {
     const g = new THREE.PlaneGeometry(1, 1); g.rotateX(-Math.PI / 2);
-    const m = new THREE.ShaderMaterial({ uniforms: { uC: { value: lin(1.0, 0.62, 0.3).multiplyScalar(0.3) } }, transparent: true, depthWrite: false,
+    const m = new THREE.ShaderMaterial({ uniforms: { uC: { value: lin(1.0, 0.62, 0.3).multiplyScalar(0.07) } }, transparent: true, depthWrite: false,
       blending: THREE.AdditiveBlending, fog: false,
       vertexShader: `varying vec2 vU; void main(){ vU = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `uniform vec3 uC; varying vec2 vU; void main(){ float r = length(vU * vec2(1.0, 1.3)); gl_FragColor = vec4(uC * smoothstep(1.0, 0.0, r) * smoothstep(1.0, 0.25, r), 1.0);

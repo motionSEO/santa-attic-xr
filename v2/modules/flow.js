@@ -10,12 +10,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // chalkboard UI kit (rush-xr-ui): Santa's dialogue board, the ingredient marker (ring + arrow) and the hand-motion guide
 import { DialoguePanel, GuidePanel, boardTexture, GESTURES, UI_FONT, fontReady } from './rush-xr-ui.js';
 import { SpriteGuidePanel } from './hand-motion-v2/handmotion.js';   // Hand_motion v2: the motion guide as a pre-rendered 2D chalkboard sprite (+ two-hand SNAP)
 import { Marker } from './marker-v2/marker.js';                      // Marker v2: ring + arrow fitted to each kind of object
+import { PourStream } from './pour-stream.js';                       // the bottle pack's liquid pour: drops running from the mouth
 // the LUSH recipe book module (modules/recipe-book, used as it came): opening animation, emotion page, recipe page + quests
 import { createRecipeBook } from './recipe-book/src/RecipeBook.js';
 const RB_SCALE = 0.7;
@@ -27,13 +29,13 @@ import { VOICE_LINES } from './voice-lines.js';
 // the three work tables pass in front of the player like on a conveyor belt (making -> wrapping -> basin)
 import { createConveyor, LANE } from './conveyor.js';
 // sounds of handling things: glass + liquid for bottles, rustling for herbs, wooden knocks / snaps for twigs, squelch for fruit
-import { Foley, grabSound, MortarStir } from './foley.js';
+import { Foley, grabSound } from './foley.js';
 // LUSH bath bomb models (LUSH_BathBombs_module): the real bath bomb that comes out of the mold
 import { createBathBombs } from './bathbombs/BathBombs.js';
 // the paper roll rack from PaperRollRack_Share (web/src/wrapping-paper.js, used as it came): pull a roll, the paper comes off it
 import { WrappingPaperRack } from './paper-rack/wrapping-paper.js';
 import { createRollVanish } from './roll-vanish.js';
-import { tableVanish, patchTableVanish } from './table-vanish.js';
+import { tableVanish, patchTableVanish, tableVanishWarmPoints } from './table-vanish.js';
 // every effect drawn on the GPU (GLSL): particles, glitter, the basin water, the bath bomb melting, candle flicker
 import { GpuParticles, glitterPoints, waterMaterial, dissolveMaterial, dissolveUniforms, candleFlicker, tickShaderFX } from './shaderfx.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
@@ -42,10 +44,23 @@ import { BasinSim } from './basin/basin-sim.js';
 import { BasinWaterFX } from './basin/basin-water.js';
 import { BathBombs, BasinAudio, BOMB_PRESETS } from './basin/bath-bomb.js';
 import { Stirrer } from './basin/stirrer.js';
+// the snow globe's reflections (the GiftBasin_Vanity asset lights its glass with a small RoomEnvironment): made once
+let _globeEnv = null;
+const globeEnv = (r) => _globeEnv || (_globeEnv = new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture);
 const BASIN_PRESET = { tree: 'tree', santa: 'santa', gingerbread: 'gingerbread', snowflake: 'snowflake', round: 'starry', snowman: 'snowman' };
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 const BOMB_OF_SHAPE = { tree: 'tree', santa: 'santa', gingerbread: 'ginger', snowflake: 'drift', round: 'silent', snowman: 'snowman' };
 let bathBombs = null;
+// LUSH_Mortar_module (assets/models/mortar/): the stone mortar + pestle, and one stone mold per bath bomb shape
+// (mold_<id>.glb: Mold_Base, Mold_Lid, Mold_Powder; their BathBomb node was taken out, the LUSH bath bomb model above is used)
+const toolGLB = {};
+const loadTool = (name) => toolGLB[name] ||= new GLTFLoader().loadAsync(new URL('../assets/models/mortar/' + name + '.glb', import.meta.url).href)
+  .then(g => { g.scene.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; }); return g.scene; })
+  .catch(e => { console.warn('mortar module', name, e); return null; });
+// the mortar's cavity (radius at a height, local metres: the module's Blender profile), so the contents sit inside the bowl
+const CAVITY = [[0.0216, 0.0], [0.0232, 0.010], [0.026, 0.022], [0.034, 0.036], [0.046, 0.0475], [0.058, 0.050], [0.074, 0.053]];
+const cavityR = y => { for (let i = 1; i < CAVITY.length; i++) { const [y0, r0] = CAVITY[i - 1], [y1, r1] = CAVITY[i];
+  if (y <= y1) return r0 + (r1 - r0) * Math.max(0, (y - y0) / (y1 - y0)); } return CAVITY[CAVITY.length - 1][1]; };
 const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: the model for a recipe's mold shape
   const id = BOMB_OF_SHAPE[shape]; if (!id) return Promise.resolve(null);
   bathBombs ||= createBathBombs({ assetsUrl: new URL('./bathbombs/', import.meta.url).href });
@@ -62,7 +77,7 @@ const END_WAIT = 3;            // seconds after the bath bomb has melted before 
 // ------------------------------------------------------------------ data (from the original game)
 // opening: Santa (Nicolas, the village chief) opens the door, walks in, waves and says these lines
 export const OPENING = {
-  name: '니콜라스',
+  name: 'Nicolas',
   // v2 setting: the player is a fairy who runs the bath bomb shop in Santa's village; Santa comes to pick up bath bombs as
   // Christmas gifts for the children, and the player picks the feeling they want to give a child and makes one.
   lines: ['Ho ho ho! Hello there, little fairy! It’s me, Santa.',
@@ -76,51 +91,53 @@ export const OPENING = {
   hold: 1.2            // seconds the last line stays up after the voice ends
 };
 export const ING = {
-  fairySugar: { name: '요정설탕', real: '베이킹 소다', location: 'shelf', action: 'pour', color: '#f4f1ff', base: true },
-  starDust:   { name: '별가루', real: '구연산', location: 'shelf', action: 'pour', color: '#fff1a0', base: true },
-  bergamot:   { name: '베르가못', location: 'basket', action: 'cutSqueeze', color: '#c9d85a' },
-  lemon:      { name: '레몬', location: 'basket', action: 'cutSqueeze', color: '#f3d64a' },
-  mint:       { name: '민트', location: 'pot', action: 'leaves', color: '#4f9a45' },
-  lemongrass: { name: '레몬그라스', location: 'pot', action: 'leaves', color: '#8fb14a' },
-  fir:        { name: '전나무 잎', location: 'drawer', action: 'tear', color: '#2f6a3c' },
-  rose:       { name: '장미', location: 'pot', action: 'petals', color: '#d8475f' },
-  lavender:   { name: '라벤더', location: 'pot', action: 'petals', color: '#8c74c8' },
-  rosewood:   { name: '로즈우드', location: 'drawer', action: 'break', color: '#8a3f2c' },
-  cedarwood:  { name: '시더우드', location: 'drawer', action: 'break', color: '#b98d5e' },
-  cinnamon:   { name: '시나몬', location: 'drawer', action: 'break', color: '#7a4422' },
-  vanilla:    { name: '바닐라', location: 'drawer', action: 'break', color: '#3b2516' },
-  eucalyptus: { name: '유칼립투스', location: 'pot', action: 'leaves', color: '#6fa59a' },
-  ginger:     { name: '진저', location: 'drawer', action: 'slice', color: '#d9b26e' },
-  benzoin:    { name: '벤조인', location: 'shelf', action: 'pour', color: '#c98a3a' },
-  turmeric:   { name: '강황', location: 'shelf', action: 'pour', color: '#e9a21f' },
-  coconutOil: { name: '코코넛 오일', location: 'shelf', action: 'pour', color: '#f6f1e4' }
+  fairySugar: { name: 'Fairy Sugar', real: 'baking soda', location: 'shelf', action: 'pour', color: '#f4f1ff', base: true },
+  starDust:   { name: 'Star Powder', real: 'citric acid', location: 'shelf', action: 'pour', color: '#fff1a0', base: true },
+  bergamot:   { name: 'Bergamot', location: 'basket', action: 'cutSqueeze', color: '#c9d85a' },
+  lemon:      { name: 'Lemon', location: 'basket', action: 'cutSqueeze', color: '#f3d64a' },
+  mint:       { name: 'Mint', location: 'pot', action: 'leaves', color: '#4f9a45' },
+  lemongrass: { name: 'Lemongrass', location: 'pot', action: 'leaves', color: '#8fb14a' },
+  fir:        { name: 'Fir Needles', location: 'drawer', action: 'tear', color: '#2f6a3c' },
+  rose:       { name: 'Rose', location: 'pot', action: 'petals', color: '#d8475f' },
+  lavender:   { name: 'Lavender', location: 'pot', action: 'petals', color: '#8c74c8' },
+  rosewood:   { name: 'Rosewood', location: 'drawer', action: 'break', color: '#8a3f2c' },
+  cedarwood:  { name: 'Cedarwood', location: 'drawer', action: 'break', color: '#b98d5e' },
+  cinnamon:   { name: 'Cinnamon', location: 'drawer', action: 'break', color: '#7a4422' },
+  vanilla:    { name: 'Vanilla', location: 'drawer', action: 'break', color: '#3b2516' },
+  eucalyptus: { name: 'Eucalyptus', location: 'pot', action: 'leaves', color: '#6fa59a' },
+  ginger:     { name: 'Ginger', location: 'drawer', action: 'slice', color: '#d9b26e' },
+  benzoin:    { name: 'Benzoin', location: 'shelf', action: 'pour', color: '#c98a3a' },
+  turmeric:   { name: 'Turmeric', location: 'shelf', action: 'pour', color: '#e9a21f' },
+  coconutOil: { name: 'Coconut Oil', location: 'shelf', action: 'pour', color: '#f6f1e4' }
 };
-const LOC = { basket: '오른쪽 과일 바구니', pot: '왼쪽 선반 화분', drawer: '왼쪽 서랍장', shelf: '오른쪽 병' };
-const ACT = { pour: '병을 기울여 쏟기', cutSqueeze: '칼로 자르고 즙 짜기', slice: '칼로 썰어 넣기', leaves: '꺾어서 잎 떼기',
-  petals: '꺾어서 꽃잎 떼기', break: '양손으로 부러뜨리기', tear: '양손으로 찢기' };
+const LOC = { basket: 'fruit basket, right', pot: 'pots on the left shelf', drawer: 'drawers, left', shelf: 'bottles, right' };
+// the liquid bottles and the colour of what runs out of them (the pack's coconut oil drop colour; benzoin a warm amber)
+const LIQUID = { coconutOil: '#ffecc0', benzoin: '#d9a050' };
+const ACT = { pour: 'tilt and pour', cutSqueeze: 'cut and squeeze', slice: 'slice and add', leaves: 'pick the leaves',
+  petals: 'pick the petals', break: 'snap with both hands', tear: 'tear with both hands' };
 const BASE = ['fairySugar', 'starDust'];
 export const EMOTIONS = [
-  { id: 'fresh', label: '상쾌함 · 활력', sub: '기운 나는 하루를 선물하고 싶어요', recipe: 'christmasTree', color: '#4caf6e' },
-  { id: 'excite', label: '설렘 · 즐거움', sub: '두근두근 웃음을 전하고 싶어요', recipe: 'magicalSanta', color: '#e8584f' },
-  { id: 'warm', label: '따뜻함 · 응원', sub: '힘내라는 마음을 전하고 싶어요', recipe: 'gingerbread', color: '#d9893a' },
-  { id: 'cool', label: '시원함 · 새로운 시작', sub: '새 출발을 응원하고 싶어요', recipe: 'snowdrift', color: '#5aa9e6' },
-  { id: 'calm', label: '평온 · 위로', sub: '조용한 위로를 건네고 싶어요', recipe: 'silentNight', color: '#6b6fd1' },
-  { id: 'cozy', label: '포근함 · 휴식', sub: '푹 쉬어가길 바라요', recipe: 'snowmanDreaming', color: '#c9a98c' }
+  { id: 'fresh', label: 'Refreshment & Vitality', sub: 'A day full of energy', recipe: 'christmasTree', color: '#4caf6e' },
+  { id: 'excite', label: 'Excitement & Joy', sub: 'Giggles and a fluttering heart', recipe: 'magicalSanta', color: '#e8584f' },
+  { id: 'warm', label: 'Warmth & Support', sub: 'A little “you’ve got this”', recipe: 'gingerbread', color: '#d9893a' },
+  { id: 'cool', label: 'Freshness & Renewal', sub: 'Cheers for a fresh start', recipe: 'snowdrift', color: '#5aa9e6' },
+  { id: 'calm', label: 'Serenity & Comfort', sub: 'A quiet bit of comfort', recipe: 'silentNight', color: '#6b6fd1' },
+  { id: 'cozy', label: 'Coziness & Relaxation', sub: 'A good, long rest', recipe: 'snowmanDreaming', color: '#c9a98c' }
 ];
 export const RECIPES = {
-  christmasTree:   { name: '크리스마스 트리', emotion: '상쾌함 · 활력', naturals: ['bergamot', 'fir', 'mint'], powder: '#5fc27a', powder2: '#e9ff9a', powderDesc: '초록빛의 청량한 마법 가루', shape: 'tree', moldName: '트리 모양 틀', decor: { mode: 'place', label: '금빛 별 장식', color: '#ffd34d' } },
-  magicalSanta:    { name: '매지컬 산타', emotion: '설렘 · 즐거움', naturals: ['turmeric', 'rosewood', 'lemon'], powder: '#f59aa8', powder2: '#ffd86a', powderDesc: '분홍·노란빛이 도는 마법 가루', shape: 'santa', moldName: '산타 모양 틀', decor: { mode: 'place', label: '산타의 흰 수염', color: '#ffffff' } },
-  gingerbread:     { name: '진저브레드 스파클', emotion: '따뜻함 · 응원', naturals: ['ginger', 'cinnamon', 'benzoin'], powder: '#d98a3d', powder2: '#ffcf4a', powderDesc: '주황·금빛 마법 가루', shape: 'gingerbread', moldName: '진저브레드 틀', decor: { mode: 'sprinkle', label: '황금빛 장식 가루', color: '#ffd34d' } },
-  snowdrift:       { name: '스노우드리프트', emotion: '시원함 · 새로운 시작', naturals: ['eucalyptus', 'lemongrass', 'mint'], powder: '#e8f4ff', powder2: '#7cc4ff', powderDesc: '하얀 눈가루와 파란빛 반짝임', shape: 'snowflake', moldName: '눈꽃 모양 틀', decor: { mode: 'sprinkle', label: '눈 결정 장식', color: '#bfe6ff' } },
-  silentNight:     { name: '사일런트 나이트', emotion: '평온 · 위로', naturals: ['rose', 'vanilla', 'benzoin'], powder: '#6f6fd6', powder2: '#4aa3ff', powderDesc: '보라·푸른빛 가루와 잔잔한 마법 연기', shape: 'round', moldName: '둥근 틀', decor: { mode: 'sprinkle', label: '장미 꽃잎 장식', color: '#f07a9a' } },
-  snowmanDreaming: { name: '스노우맨 드리밍', emotion: '포근함 · 휴식', naturals: ['lavender', 'cedarwood', 'coconutOil'], powder: '#f7f1e6', powder2: '#ffd9b0', powderDesc: '우윳빛 마법 가루', shape: 'snowman', moldName: '눈사람 모양 틀', decor: { mode: 'sprinkle', label: '흰색 눈송이 장식', color: '#ffffff' } }
+  christmasTree:   { name: 'Christmas Tree', emotion: 'Refreshment & Vitality', naturals: ['bergamot', 'fir', 'mint'], powder: '#5fc27a', powder2: '#e9ff9a', powderDesc: 'A fresh green magic powder', shape: 'tree', moldName: 'Tree mold', decor: { mode: 'place', label: 'Golden Star', star: true, color: '#ffd34d' } },
+  magicalSanta:    { name: 'Magical Santa', emotion: 'Excitement & Joy', naturals: ['turmeric', 'rosewood', 'lemon'], powder: '#f59aa8', powder2: '#ffd86a', powderDesc: 'A pink and yellow magic powder', shape: 'santa', moldName: 'Santa mold', decor: { mode: 'place', label: 'Santa’s White Beard', color: '#ffffff' } },
+  gingerbread:     { name: 'Gingerbread Sparkle', emotion: 'Warmth & Support', naturals: ['ginger', 'cinnamon', 'benzoin'], powder: '#d98a3d', powder2: '#ffcf4a', powderDesc: 'An orange and gold magic powder', shape: 'gingerbread', moldName: 'Gingerbread mold', decor: { mode: 'sprinkle', label: 'Golden Sprinkles', color: '#ffd34d' } },
+  snowdrift:       { name: 'Snow Drift', emotion: 'Freshness & Renewal', naturals: ['eucalyptus', 'lemongrass', 'mint'], powder: '#e8f4ff', powder2: '#7cc4ff', powderDesc: 'A white snow powder with blue sparkles', shape: 'snowflake', moldName: 'Snowflake mold', decor: { mode: 'sprinkle', label: 'Snow Crystals', color: '#bfe6ff' } },
+  silentNight:     { name: 'Silent Night', emotion: 'Serenity & Comfort', naturals: ['rose', 'vanilla', 'benzoin'], powder: '#6f6fd6', powder2: '#4aa3ff', powderDesc: 'A violet-blue powder with a soft magic mist', shape: 'round', moldName: 'Round mold', decor: { mode: 'sprinkle', label: 'Rose Petals', color: '#f07a9a' } },
+  snowmanDreaming: { name: 'Snowman Dreaming', emotion: 'Coziness & Relaxation', naturals: ['lavender', 'cedarwood', 'coconutOil'], powder: '#f7f1e6', powder2: '#ffd9b0', powderDesc: 'A milky white magic powder', shape: 'snowman', moldName: 'Snowman mold', decor: { mode: 'sprinkle', label: 'White Snowflakes', color: '#ffffff' } }
 };
 const POUNDS = 5;
 // Nicolas tells you what to do at each stage (his chalkboard bubble). Short lines, edit freely.
 export const STAGE_LINES = {   // v2: Santa talks like Santa (a friendly ahem, a ho ho ho)
   base:    'Ahem! Let’s begin. Tip the fairy sugar and star dust into the mortar for me.',
   naturals:'Ho ho, wonderful! Now let’s gather the natural ingredients from the recipe book, one at a time.',
-  pound:   'That’s everything! Give the mortar five good stirs with the pestle, just like a cauldron. Ho ho!',
+  pound:   'That’s everything! Now pound it five times with the pestle. Thump, thump! Ho ho!',
   pour:    'My, what a fine powder! Tip the mortar and pour it into the mold.',
   press:   'Now press the lid down nice and firm with both hands. Hup!',
   open:    'Ho ho, here comes the exciting part! Let’s lift the lid.',
@@ -150,7 +167,6 @@ const RACK = {
 const LID_UP = 0.09;           // how high the mold lid hovers before the hands press it down
 // hand-motion guide board: fixed on the far edge of the making desk, straight behind the recipe book (z = L.book.z) so it reads just above it, leaning back `tilt` degrees
 const GUIDE = { x: 0.19, z: -0.081, lift: 0.04, tilt: 45, scale: 0.9 };
-const josa = (w, a, b) => { const c = w.charCodeAt(w.length - 1); return (c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28) ? a : b; };
 
 // ------------------------------------------------------------------ layout in the attic (world metres)
 // The player works standing at about (1.0, 0, 0) facing -x: the long desk is in front, the back
@@ -201,11 +217,11 @@ const mesh = (geo, m, name) => { const x = new THREE.Mesh(geo, m); x.castShadow 
 // ------------------------------------------------------------------ canvas panels (book pages, letters, hints, buttons)
 const INK = { paper: '#fbf3e4', ink: '#3d2a1e', sub: '#8a7360', red: '#b8322c', green: '#2f7a4a', line: '#e3d3bb' };
 const IMAGES = {};          // assets/manifest.json "images": panel name -> background picture
-const INTRO_ROW_Y0 = 240, INTRO_ROW_DY = 205;
+const INTRO_ROW_Y0 = 285, INTRO_ROW_DY = 200;   // rows spread evenly between the subtitle and the START button
 // v2: two motions the motion-guide kit has no clip for, made from its own hand poses (curl: thumb..pinky, rot in degrees)
 const OPEN = { curl: [0.05, 0, 0, 0, 0], opp: 0.1, spread: 0.35 }, POINT = { curl: [0.7, 0, 0.95, 0.95, 0.95], opp: 0.5, spread: 0.05 };
 const PINCHED = { curl: [0.55, 0.62, 0.95, 0.95, 0.95], opp: 0.75, spread: 0.05 };
-GESTURES.palmMenu = { title: '메뉴', en: 'Menu', hint: '', duration: 2.6, view: { yaw: 0, pitch: 10, x: 0 }, keys: [
+GESTURES.palmMenu = { title: 'Menu', en: 'Menu', hint: '', duration: 2.6, view: { yaw: 0, pitch: 10, x: 0 }, keys: [
   { t: 0, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.12, -0.08, 0.04], rot: [0, 90, 0], alpha: 0 } },
   { t: 0.15, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.11, -0.08, 0.04], rot: [0, 90, 0], alpha: 1 } },
   { t: 0.5, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.075, -0.08, 0.04], rot: [0, 90, 0] } },
@@ -214,7 +230,7 @@ GESTURES.palmMenu = { title: '메뉴', en: 'Menu', hint: '', duration: 2.6, view
   { t: 0.9, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.11, -0.08, 0.04], rot: [0, 90, 0], alpha: 1 } },
   { t: 1, L: { ...OPEN, pos: [-0.03, -0.075, 0.03], rot: [80, 180, 0] }, R: { ...POINT, pos: [0.12, -0.08, 0.04], rot: [0, 90, 0], alpha: 0 } },
 ] };
-GESTURES.pointPull = { title: '멀리 잡기', en: 'Reach', hint: '', duration: 2.6, view: { yaw: 70, pitch: 10, x: 0.02 }, keys: [
+GESTURES.pointPull = { title: 'Reach', en: 'Reach', hint: '', duration: 2.6, view: { yaw: 70, pitch: 10, x: 0.02 }, keys: [
   { t: 0, R: { ...POINT, pos: [0.02, 0, 0.02], rot: [0, 0, 0] } },
   { t: 0.35, R: { ...POINT, pos: [0.02, 0, -0.03], rot: [0, 0, 0] } },
   { t: 0.5, R: { ...PINCHED, pos: [0.02, 0, -0.03], rot: [0, 0, 0] } },
@@ -436,7 +452,7 @@ const PH = {
   },
   decorPlace(d) {
     const g = new THREE.Group();
-    if (/별/.test(d.label)) {
+    if (d.star) {
       const sh = new THREE.Shape(); for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2 + Math.PI / 2, r = i % 2 ? 0.008 : 0.02; i ? sh.lineTo(Math.cos(a) * r, Math.sin(a) * r) : sh.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
       const m = mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.006, bevelEnabled: false }), mat(d.color, { metalness: 0.6, roughness: 0.3, emissive: new THREE.Color(d.color).multiplyScalar(0.25) })); m.position.y = 0.02; g.add(m);
     } else {
@@ -448,7 +464,7 @@ const PH = {
     const g = new THREE.Group();
     const b = mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.07, 16), mat(0xf2ead8)); b.position.y = 0.035; g.add(b);
     const cap = mesh(new THREE.CylinderGeometry(0.017, 0.02, 0.018, 16), mat(d.color, { metalness: 0.4, roughness: 0.4 })); cap.position.y = 0.079; g.add(cap);
-    const lab = labelPlane(d.label.replace(' 장식', ''), 0.05); lab.position.set(0, 0.035, 0.023); g.add(lab);
+    const lab = labelPlane(d.label, 0.05); lab.position.set(0, 0.035, 0.023); g.add(lab);
     return g;
   },
   wrapPaper(tex) {
@@ -485,14 +501,23 @@ const PH = {
     const flaps = [];
     [0, Math.PI / 2, Math.PI, Math.PI * 1.5].forEach((a, i) => {
       const piv = new THREE.Group(); piv.rotation.y = a; piv.position.set(Math.cos(a) * B / 2, 0.002 + i * 0.0004, -Math.sin(a) * B / 2); g.add(piv);
-      const wall = mesh(new THREE.PlaneGeometry(Hh, B).rotateX(-Math.PI / 2).translate(Hh / 2, 0, 0), m); piv.add(wall);
-      const hinge = new THREE.Group(); hinge.position.x = Hh + i * 0.0014; piv.add(hinge);
+      const W = Hh + i * 0.0014;                                             // later flaps sit a hair higher (no z-fight); the wall reaches the hinge so there is no gap at the fold
+      const wall = mesh(new THREE.PlaneGeometry(W, B).rotateX(-Math.PI / 2).translate(W / 2, 0, 0), m); piv.add(wall);
+      const hinge = new THREE.Group(); hinge.position.x = W; piv.add(hinge);
       const top = mesh(new THREE.PlaneGeometry(T, B).rotateX(-Math.PI / 2).translate(T / 2, 0, 0), m); hinge.add(top);
       const tab = mesh(new THREE.BoxGeometry(0.018, 0.008, 0.05), mat(0xffd34d, { emissive: new THREE.Color(0x664400) }), 'FoldTab');
+      tab.material.visible = false;                                          // not drawn: an invisible grab target at the flap's end (ring marks it)
       tab.position.set(T - 0.006, 0.004, 0); tab.visible = false; hinge.add(tab);
       flaps.push({ piv, hinge, tab });
     });
     g.userData.flaps = flaps;
+    // one continuous sheet: every panel takes its texture coordinates from where it lies on the flat cross, so the pattern
+    // runs on across the folds instead of restarting on each panel
+    g.updateMatrixWorld(true); const pv = new THREE.Vector3();
+    g.traverse(o => { if (!o.isMesh || o.material !== m) return;
+      const P = o.geometry.attributes.position, U = o.geometry.attributes.uv;
+      for (let k = 0; k < P.count; k++) { pv.fromBufferAttribute(P, k).applyMatrix4(o.matrixWorld); U.setXY(k, pv.x / B + 0.5, -pv.z / B + 0.5); }
+      U.needsUpdate = true; });
     const spool = mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.03, 16).rotateZ(Math.PI / 2), mat(0xd8a63a, { metalness: 0.4, roughness: 0.35, emissive: new THREE.Color(0x332200) }), 'RibbonSpool');
     spool.position.set(0, Hh + 0.03, 0); spool.visible = false; g.add(spool);
     g.userData.spool = spool;
@@ -529,7 +554,7 @@ const PH = {
     const board = new DialoguePanel();                  // the asset as it is (its own board, font, typing speed)
     const S = 1.55;                                      // only placed bigger, so it reads above Santa from the desk
     board.scale.setScalar(S);
-    board.traverse(o => { if (o.isMesh) { o.material.depthTest = false; o.material.toneMapped = false; o.renderOrder = o.renderOrder < 0 ? 10 : 11; } });
+    board.traverse(o => { if (o.isMesh) { o.material.depthTest = false; o.material.toneMapped = false; o.material.transparent = true; o.renderOrder = o.renderOrder < 0 ? 10 : 11; } });   // transparent: drawn after the frosted window, not under it
     const panel = { mesh: board, w: 0.46, h: 0.46 * 661 / 1550, board, hitUV: () => 'next' };
     board.userData.panel = panel;
     return panel;
@@ -552,7 +577,7 @@ function useSpaceModels(K) {
 // Bottle looks on top of the oil-bottle-pack bottles (modules/oil-bottle.js keeps their glass, colours and name tags):
 // twinkling glitter inside the fairy sugar and star dust bottles. (The old glass highlight streak is gone: the new frosted
 // glass draws its own soft outline.)
-const GLITTER = { fairy: '#ffffff', stardust: '#fff3b0' };
+const GLITTER = { fairy: '#fff0f6', stardust: '#f6efc8' };   // soft, a little of the powder's own tint
 function bottleFx(b, key) {
   const col = GLITTER[key]; if (!col) return b;
   // glitter: points spread through the powder, each twinkling on its own beat. Pack units x S (the bottle's own scale):
@@ -568,19 +593,19 @@ function bottleFx(b, key) {
     pos.set([x, y, z], i * 3);
   }
   // the twinkle runs in the shader (modules/shaderfx.js): each point flashes into a little star on its own beat
-  const pts = glitterPoints(pos, col, 0.008);
+  const pts = glitterPoints(pos, col, 0.006);
   pts.name = 'Glitter'; pts.frustumCulled = false; pts.raycast = () => {}; b.add(pts);   // never picked (Points pick within 1 m)
   return b;
 }
 const bottleCap = (o, open) => o?.traverse(c => c.userData.setCapOpen?.(open));   // the cork comes out while a bottle is in hand
 
 // which hand motion the guide board shows. Only these moments get one: pouring a bottle into the mortar (pour),
-// pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the shelf to the left (pinch, naturalsHint), stirring in the mortar (pound = the kit's circular 'Grind' loop) and pressing
+// pulling an ingredient drawer open (grab, set in naturalsHint), plucking a herb from the pots on the shelf to the left (pinch, naturalsHint), pounding in the mortar (pound = the pestle tapping straight up and down) and pressing
 // the filled mold (press). Every other step hides the board.
 function guideFor(title = '') {
-  if (title.startsWith('03 재료 수집')) return 'pour';
-  if (title.startsWith('05 젓기')) return 'pound';
-  if (title.startsWith('06 눌러')) return 'press';
+  if (title.startsWith('03 Gather')) return 'pour';
+  if (title.startsWith('05 Pound')) return 'pound';
+  if (title.startsWith('06 Press')) return 'press';
   return null;
 }
 
@@ -592,8 +617,8 @@ export class Flow {
     if (this.garden) { const h = this.garden.onHarvest; this.garden.onHarvest = (...a) => { h?.(...a); Foley.pluck(a[2]?.mesh ? wp(a[2].mesh) : null); }; }   // plucking leaves / petals (푝푝)           // no plain text notices ("…넣기 완료" etc.); only the red wrong-ingredient card is kept
     this.group = new THREE.Group(); this.group.name = 'Flow'; this.scene.add(this.group);
     this.fx = new GpuParticles(this.scene);
-    this.stirSnd = new MortarStir();   // v2: continuous grinding sound while the pestle goes round the mortar
-    this.tweens = []; this.timers = []; this.follows = []; this.floaters = []; this.markers = [];
+    this.stream = new PourStream(this.scene);                                 // the oil bottles' pour (bottle pack)
+        this.tweens = []; this.timers = []; this.follows = []; this.floaters = []; this.markers = [];
     this.panels = []; this.grabs = []; this.zones = {};
     this.mouseObj = null; this.mouseDepth = 0.42; this.tiltKey = false; this.tiltAmt = 0;
     this.pressHold = null;
@@ -610,7 +635,7 @@ export class Flow {
     this.setHint('', '');
     this.prewarmWhenReady();
     // the headset draws with other settings (no shadows, straight to the display): warm up again under the VR logo
-    const rewarm = () => { this.warmDone = null; setTimeout(() => this.prewarm(), 300); };
+    const rewarm = () => { this.warmDone = null; this.litWarmScene = true; setTimeout(() => this.prewarm(), 300); };
     this.renderer.xr.addEventListener('sessionstart', rewarm);
     this.renderer.xr.addEventListener('sessionend', rewarm);
   }
@@ -650,6 +675,11 @@ export class Flow {
     (this.made ||= []).push(holder);
     if (this.manifest) this.applyAsset(holder);
     return holder;
+  }
+  useModel(holder, obj) {   // a LUSH module part replaces a placeholder (in the holder's place: grabbing, zones, homes stay as they are)
+    if (!obj) return; obj.removeFromParent();
+    const ph = holder.userData.placeholder; if (ph) ph.visible = false;
+    holder.add(obj); holder.userData.swapped = true;
   }
   applyAsset(holder) {
     const id = holder.userData.assetId, file = this.manifest?.models?.[id]; if (!file || holder.userData.swapped) return;
@@ -698,6 +728,16 @@ export class Flow {
     this.contents.position.y = 0.02; this.contents.visible = false; this.mortar.add(this.contents);
     this.zones.mortar = { obj: this.mortar, off: V(0, 0.07, 0), r: 0.11, hover: 0.14 };
     this.pestle = this.make('pestle', PH.pestle); this.pestle.position.copy(L.pestle); this.pestle.rotation.z = Math.PI / 2; G.add(this.pestle);
+    loadTool('mortar').then(m => {                                           // the stone mortar + wooden pestle replace the placeholders
+      if (!m) return;
+      const bowl = m.getObjectByName('Mortar_Bowl'), pestle = m.getObjectByName('Mortar_Pestle'), powder = m.getObjectByName('Mortar_Powder');
+      this.useModel(this.mortar, bowl);
+      if (pestle) { pestle.position.set(0, 0, 0); pestle.quaternion.identity(); this.useModel(this.pestle, pestle); }   // tip at the origin, like the placeholder
+      if (powder) {                                                          // the finished powder heap, tinted per recipe (shown when the stirring is done)
+        powder.material = powder.material.clone(); powder.visible = false; this.mortar.add(powder); this.mortarPowder = powder;
+      }
+      this.warm([this.mortar, this.pestle]);
+    });
     this.board = this.make('board', PH.board); this.board.position.copy(L.board); this.board.rotation.y = Math.PI / 2; G.add(this.board);
     this.zones.board = { obj: this.board, off: V(0, 0.02, 0), r: 0.19, hover: 0.07 };
     this.knife = this.make('knife', PH.knife); G.add(this.knife);
@@ -820,7 +860,13 @@ export class Flow {
     for (const m of [fx.waterMat, fx.bubbles.mat, fx.sparks.mat]) m.userData.warmShare = true;
     const pool = this.basinPool = { sim, fx, idle: 99, acc: 0, skip: 0, every: 6 };
     const audio = this.basinAudio = new BasinAudio(window.Audio3D?.ctx || null);
-    const light = new THREE.PointLight(0xffcc88, 0.02, 1.6, 1.5); light.position.set(center.x, center.y + 0.1, center.z + 0.2); v.add(light);
+    // v2 perf: the candle glow light still turns on with table 3, but every shader is compiled for it ahead of time (warmTick:
+    // a second pass with this light on). A light that appears changes the scene's light count, and three.js then needs a new
+    // shader for every lit material in the room: compiled in that one frame, that was the long freeze when the basin came in.
+    // It hangs in the scene (shown / placed in update()), so the warm-up can switch it on without showing table 3.
+    const light = new THREE.PointLight(0xffcc88, 0.02, 1.6, 1.5); light.name = 'BasinGlow'; light.visible = false;
+    light.userData.local = V(center.x, center.y + 0.1, center.z + 0.2); light.userData.frame = v;
+    this.scene.add(light); this.basinLight = light; this.litWarmScene = true;
     this.basinBombs = new BathBombs({ scene: v, pools: [pool], audio, floorY: -10, light, onHaptic: (a, ms) => this.basinHaptic(null, a, ms) });
     this.basinStir = { mouse: new Stirrer(pool, this.basinBombs, audio), bomb: new Stirrer(pool, null, audio) };
     try { sim.step(1 / 60); fx.update(1 / 60, this.renderer); } catch (e) { console.warn('basin warm', e); }   // its shaders compile now, not on first touch
@@ -908,7 +954,10 @@ export class Flow {
         }
         if (m.name === 'M_Web_Greens') { m.transparent = false; m.alphaTest = 0.45; m.depthWrite = true; m.side = THREE.DoubleSide; o.castShadow = false; }
         if (m.name === 'M_Web_Flame') { o.material = candleFlicker(new THREE.MeshBasicMaterial({ vertexColors: true, color: 0xffffff, toneMapped: false })); o.castShadow = false; }
-        if (m.name === 'M_Web_Glass') { m.transparent = true; m.opacity = 0.16; m.roughness = 0.04; m.depthWrite = false; m.side = THREE.FrontSide; o.renderOrder = 3; o.castShadow = false; }
+        if (m.name === 'M_Web_Glass') {   // the snow globe, as in the asset: thin (16 %) glass that shows itself through its room reflections
+          m.transparent = true; m.opacity = 0.16; m.roughness = 0.04; m.metalness = 0; m.depthWrite = false; m.side = THREE.FrontSide;
+          m.envMap = globeEnv(this.renderer); m.envMapIntensity = 2.5 * 0.35;   // the asset: envMapIntensity 2.5 x scene.environmentIntensity 0.35
+          o.renderOrder = 3; o.castShadow = false; }
         if (o.name === 'Vanity_Water') water = o;
       });
       this.liftVanity(v);
@@ -1315,7 +1364,7 @@ export class Flow {
     }
     // pressing the mold lid: hands (palms or fingers, one or both) over the mold push the lid down; at the bottom it closes
     if (this.s.step === 'press' && this.lid && !this.held(this.lid)) {
-      const m = wp(this.mold), top = m.y + LID_UP, shut = m.y + 0.036;
+      const m = wp(this.mold), shut = m.y + this.moldRim, top = shut + LID_UP - 0.036;
       let low = Infinity;
       for (const s of this.garden?.hands || []) {
         if (!s.connected) continue;
@@ -1335,12 +1384,12 @@ export class Flow {
     if (o === this.knife) return this.tryCut();
     if (o === this.pestle) return this.pound();
     if (o?.userData.breakable) return this.breakItem(o);
-    if (o?.userData.squeeze) { if (this.over(o, this.zones.mortar)) return this.addToMortar(o, o.userData.ing); return this.toast('절구 위로 가져가서 Space를 눌러주세요'); }
+    if (o?.userData.squeeze) { if (this.over(o, this.zones.mortar)) return this.addToMortar(o, o.userData.ing); return this.toast('Bring it over the mortar and press Space'); }
     if (st === 'press') return this.closeLid();
     if (st === 'open') return this.openLid();
     if (st === 'wrapCover') return this.coverWrap();
     if (st === 'receive') return this.takeGift();
-    if (this.board.userData.item && !o) this.toast('칼을 먼저 집어주세요');
+    if (this.board.userData.item && !o) this.toast('Pick up the knife first');
   }
 
   // ---------------------------------------------------------------- tiny engine: tweens, timers, follow, float, markers
@@ -1403,14 +1452,14 @@ export class Flow {
         P.text(st.title, P.W / 2, st.body ? 30 : P.H / 2 - 26, { size: 42, weight: 700, color: '#fff', align: 'center' });
         if (st.body) P.text(st.body, P.W / 2, 92, { size: 28, color: '#ffe9e2', align: 'center' });
       } });
-      this.noticePanel.mesh.renderOrder = 10; this.noticePanel.mesh.material.depthTest = false; this.scene.add(this.noticePanel.mesh);
+      this.noticePanel.mesh.renderOrder = 10; this.noticePanel.mesh.material.depthTest = false; this.noticePanel.mesh.material.transparent = true; this.scene.add(this.noticePanel.mesh);
     }
     this.noticePanel.set({ title, body, warn }); this.noticeT = warn ? 2.6 : 1.8;
   }
   warn(title, body) { this.sfx('wrong'); if (this.renderer.xr.isPresenting) this.notice(title, body, true); else this.domWarn(title, body); }   // VR: card in front of the eyes, PC: red card on screen
   warnWrong(id) {           // a wrong ingredient at the mortar: the same red card every time (PC: on screen, VR: in front of the eyes)
     if (performance.now() - (this.wrongAt || 0) < 900) return; this.wrongAt = performance.now();   // pouring calls this every second
-    this.warn('맞지 않는 재료입니다.', ING[id] ? `${ING[id].name}${josa(ING[id].name, '은', '는')} 이번 레시피에 들어가지 않아요` : '');
+    this.warn('That’s not the right ingredient.', ING[id] ? `${ING[id].name} isn’t part of this recipe.` : '');
   }
   domWarn(title, body = '') {
     let el = document.getElementById('warnCard');
@@ -1486,8 +1535,9 @@ export class Flow {
   // Santa is modules/santa.js (window.createSanta). The door is the room's 'DoorLeaf' node (index.html passes it as ctx.door).
   setupSanta() {
     if (this.santa || !window.createSanta) return;
-    const S = this.santa = window.createSanta(THREE, { height: 1.62 });    // the rigged Santa (modules/santa/santa.glb), 1.62 m with the hat: fits under the 1.74 m door
+    const S = this.santa = window.createSanta(THREE, { height: 1.75 });    // the rigged Santa (modules/santa/santa.glb), 1.75 m with the hat: under the 2.0 m door
     S.object.visible = false; this.scene.add(S.object);
+    S.ready?.then?.(() => this.warm([S.object]));                            // v2 perf: his shaders compile in the background once the model is in
     const floorY = (x, z) => {                                               // floor height under a point (room + snow outside)
       const r = new THREE.Raycaster(V(x, 1.5, z), V(0, -1, 0), 0, 2.5);
       const h = r.intersectObject(this.root || this.scene, true).find(h => h.object.visible && !h.object.isPoints);
@@ -1495,7 +1545,7 @@ export class Flow {
     };
     // door frame from the closed leaf: hinge = leaf origin, the thin axis of its box is the wall normal, inside = toward the player
     const stand = L.stand.clone(), door = this.door;
-    let hinge, centre, n, openAngle = 1.62;   // v2: a little wider (was 1.45) so the open leaf clears his shoulder
+    let hinge, centre, n, openAngle = 1.75;   // 100 deg: the open leaf leans back toward the wall, away from his path
     if (door) {
       door.updateWorldMatrix(true, true);
       const b = new THREE.Box3().setFromObject(door), size = b.getSize(V());
@@ -1511,12 +1561,45 @@ export class Flow {
     const out = at(centre.clone().addScaledVector(n, -0.9));
     this.santaPath = {
       start: out,
-      via: [at(centre.clone().addScaledVector(n, -0.25)), at(centre.clone().addScaledVector(n, 0.45))],
+      via: [at(centre.clone().addScaledVector(n, -0.25)), at(centre.clone().addScaledVector(n, (S.radius || 0.45) + 0.1))],   // in far enough that his belly clears the wall
       stop: at(L.santa.clone()),
       doorLook: centre.clone().setY(1.25),
+      clear: null,                                                           // (set below: past the open door leaf)
       doorC: centre.clone()
     };
+    // a doorway wider than his belly: he walks straight through (arms tucked in); a narrow one: sideways, belly in
+    const doorW = door ? (() => { const sz = new THREE.Box3().setFromObject(door).getSize(V()); return Math.max(sz.x, sz.z); })() : 0.7;
+    this.santaPath.sideways = doorW < 2 * (S.bodyHalfWidth || 0.5) + 0.04;
+    // coming in, the door swings into the room: he walks straight on until he is past the open leaf's free edge, and only
+    // then turns toward his spot (so he never brushes the leaf); going out it swings outward instead (see farewell)
+    this.santaPath.clear = at(centre.clone().addScaledVector(n, doorW + (S.radius || 0.5)));
+    this.santaPath.tuckR = doorW + 0.3;                                      // arms tucked in until he is past the open leaf
     S.object.position.copy(out); S.object.rotation.y = Math.atan2(n.x, n.z);
+    // his spots, moved (once) to where his whole body fits: clear of furniture, the fireplace and the table's edge
+    if (!L.snapped) {
+      L.snapped = true;
+      for (const k of ['santa', 'santaGive', 'santaAside']) L[k].copy(this.freeSpot(L[k]));
+      this.santaPath.stop.copy(L.santa).setY(floorY(L.santa.x, L.santa.z));
+    }
+  }
+  // the free cell (navGrid) nearest to p: where Nicolas can stand without any part of him inside something
+  // margin: extra room around him on top of his body radius (e.g. in front of the fireplace)
+  freeSpot(p, margin = 0) {
+    const N = this.navGrid(), { C, x0, z0, nx, nz, free, solid, R } = N;
+    const i0 = Math.floor((p.x - x0) / C), k0 = Math.floor((p.z - z0) / C), m = Math.ceil((R + margin) / C);
+    const roomy = (i, k) => {                                                // nothing solid (nor a wall) within R + margin
+      if (!free[i * nz + k]) return false;
+      if (!margin) return true;
+      if (i < m || k < m || i >= nx - m || k >= nz - m) return false;
+      for (let a = -m; a <= m; a++) for (let b = -m; b <= m; b++) if (a * a + b * b <= m * m && solid[(i + a) * nz + k + b]) return false;
+      return true;
+    };
+    if (i0 >= 0 && k0 >= 0 && i0 < nx && k0 < nz && roomy(i0, k0)) return p.clone();
+    const cells = [];
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) if (free[i * nz + k]) cells.push([(i - i0) ** 2 + (k - k0) ** 2, i, k]);
+    cells.sort((a, b) => a[0] - b[0]);
+    for (const [, i, k] of cells) if (roomy(i, k)) return V(x0 + (i + 0.5) * C, p.y, z0 + (k + 0.5) * C);
+    return p.clone();
   }
   // sounds (a manifest file wins; otherwise a tiny synthesized one)
   tone(f, d, type = 'sine', v = 0.15, glide = 0) {
@@ -1572,7 +1655,7 @@ export class Flow {
     if (this.s.step !== 'guideIntro') return;
     this.s.step = 'intro'; this.setHint('', '');
     this.setupSanta();
-    if (this.renderer.xr.isPresenting) this.toast('손이 닿지 않는 것은 손으로 가리킨 뒤 집으면 돼요');
+    if (this.renderer.xr.isPresenting) this.toast('Can’t reach something? Point at it, then pinch');
     if (!this.bgm) this.bgm = this.sfx('bgm', { loop: true, volume: 0.5 });
     this.later(1.0, () => this.sfx('fire'));
     this.fire?.setLevel(0.12);
@@ -1580,7 +1663,7 @@ export class Flow {
     const P = this.santaPath;
     if (!this.santa || !P) { this.later(1.0, () => this.showEmotionBook()); return; }      // no santa.js: straight to the book
     // no automatic camera here: the player turns to the door (and to Nicolas) themselves, on PC and in VR
-    this.later(1.4, () => { this.knock(); this.setHint('똑똑, 누가 왔나 봐요', this.renderer.xr.isPresenting ? '오른쪽 앞의 문을 봐주세요.' : '오른쪽 앞의 문을 봐주세요. (오른쪽 버튼을 누른 채 끌어서 둘러보기)'); });
+    this.later(1.4, () => { this.knock(); this.setHint('Knock knock, someone’s here', this.renderer.xr.isPresenting ? 'Look at the door ahead on your right.' : 'Look at the door ahead on your right. (Hold the right mouse button and drag to look around)'); });
     this.later(2.6, () => this.openDoor());
   }
   openDoor() {
@@ -1589,9 +1672,10 @@ export class Flow {
     if (d) { const q0 = this.doorQ0, q1 = q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), this.doorOpen));
       this.tween(1.3, k => d.quaternion.slerpQuaternions(q0, q1, ease.inOut(k))); }
     this.later(0.8, () => {
-      this.setHint('산타마을 촌장 니콜라스', '');
+      this.setHint('Nicolas, chief of Santa’s village', '');
       this.santaWalking = true;
-      S.walkTo(P.via[1], { via: P.via[0], speed: 0.6 })                  // through the door (curved path via the threshold)
+      S.walkTo(P.via[1], { via: P.via[0], speed: 0.6 })                  // through the door (straight in, across the threshold)
+        .then(() => S.walkTo(P.clear, { speed: 0.6 }))                     // on past the door leaf, open into the room
         .then(() => this.santaGo(P.stop))                                  // then around the furniture to his spot
         .then(() => { this.santaWalking = false; this.closeDoor(); return S.turnTo(this.headPos(), 0.7); })
         .then(() => this.startTalk());
@@ -1603,7 +1687,7 @@ export class Flow {
   }
   startTalk() {
     const S = this.santa;
-    const panel = PH.talkPanel();
+    const panel = this.talkPre || PH.talkPanel(); this.talkPre = null;     // (made on the title screen)
     this.scene.add(panel.mesh); this.panels.push(panel);
     const T0 = this.talk = { panel, i: 0, said: -1, t0: performance.now() / 1000, lines: OPENING.lines.flatMap(l => pageLines(l)), src: OPENING.lines.flatMap((l, li) => pageLines(l).map(() => li)) };   // v2: at most 3 lines a bubble (src: which line each page comes from)
     T0.fontOk = pageLines.ready();                                          // not yet: measured again once the chalk font is in
@@ -1614,7 +1698,7 @@ export class Flow {
       catch (e) { this.talk.voice = null; }
     }
     S.setExpression('happy'); S.wave(true);
-    this.setHint('니콜라스의 인사', this.renderer.xr.isPresenting ? '트리거를 당기거나 엄지와 검지로 집으면 다음 대사로 넘어가요.' : '클릭하거나 Space를 누르면 다음 대사로 넘어가요.');
+    this.setHint('Nicolas says hello', this.renderer.xr.isPresenting ? 'Pull the trigger or pinch with thumb and index to continue.' : 'Click or press Space to continue.');
   }
   advanceTalk() {
     const T = this.talk; if (!T || this.s.step !== 'intro') return;
@@ -1690,7 +1774,7 @@ export class Flow {
     // v2: near the doorway he turns sideways and squeezes through (the opening is narrower than his belly)
     if (this.santaPath?.doorC && S.setSqueeze) {
       const p = S.object.position, d = Math.hypot(p.x - this.santaPath.doorC.x, p.z - this.santaPath.doorC.z);
-      S.setSqueeze(this.santaWalking ? THREE.MathUtils.smoothstep(0.75 - d, 0, 0.35) : 0, head);
+      S.setSqueeze(this.santaWalking ? THREE.MathUtils.smoothstep((this.santaPath.tuckR || 0.9) - d, 0, 0.35) : 0, head, this.santaPath.sideways);
     }
     // head follows the player once he is inside (during the walk he looks where he goes)
     S.update(dt, this.santaWalking ? null : (this.santaLook || head));
@@ -1724,7 +1808,7 @@ export class Flow {
       console.warn('recipe book module:', e);
       this.rbTries = (this.rbTries || 0) + 1;
       if (this.rbTries < 5) setTimeout(() => this.loadRecipeBook(), 2000);
-      else { this.rbFailed = true; this.warn('레시피북을 불러오지 못했어요', '인터넷 연결을 확인하고 페이지를 새로고침해주세요.'); }
+      else { this.rbFailed = true; this.warn('Couldn’t load the recipe book', 'Check your internet connection and refresh the page.'); }
     }
   }
   // VR (Quest) fixes for the closed book, where the cover texture broke up in the headset:
@@ -1815,7 +1899,7 @@ export class Flow {
     // the LUSH book (GLB models + page images, ~10 MB) can still be downloading on a slow connection: wait for it instead of
     // showing anything else (the placeholder book is never shown; if the module fails, the hint says so)
     if (!this.rb) {
-      if (!this.rbFailed && !this.rbWait) { this.rbWait = true; this.setHint('레시피북을 펼치는 중…', '책을 불러오고 있어요. 잠시만 기다려주세요.'); }
+      if (!this.rbFailed && !this.rbWait) { this.rbWait = true; this.setHint('Opening the recipe book…', 'Loading the book. Just a moment.'); }
       if (!this.rbFailed) this.later(0.5, () => this.showEmotionBook());
       return;
     }
@@ -1826,7 +1910,7 @@ export class Flow {
     this.follow(this.book, { dist: 0.50, yOff: -0.125, speed: 6, tiltBook: true });   // ~50 cm ahead; yOff scaled with dist so it sits at the same angle below the eyes (~14°)
     this.rb?.open();                                                          // the book's own opening animation
     this.fx.emit(wp(this.book), { color: '#ffe28a', count: 30, speed: 0.5, life: 1, kind: 'spark' }); this.fx.emit(wp(this.book), { color: '#ffd9a0', count: 16, speed: 0.25, life: 1.4, kind: 'glow', size: 1.2 });
-    this.setHint('01 마음 고르기', '테이블의 레시피북이 떠올랐어요. 첫 장에서 전하고 싶은 마음을 손가락으로 눌러 골라주세요. (PC: 클릭)');
+    this.setHint('01 Pick a feeling', 'The recipe book is floating above the table. Tap the feeling you’d like to share on the first page. (PC: click)');
   }
   press(panel, id) {
     this.sfx('click');
@@ -1843,7 +1927,7 @@ export class Flow {
     if (panel === this.pages) {
       if (this.s.step === 'emotion' && EMOTIONS.some(e => e.id === id)) return this.chooseEmotion(id);
       if (id === 'begin' && this.s.step === 'recipe') return this.beginGather();
-      if (id === 'back' && this.s.step === 'recipe') { this.s.step = 'emotion'; this.pages.set({ view: 'choose', selected: null }); this.setHint('01 마음 고르기', '전하고 싶은 마음을 다시 골라주세요.'); }
+      if (id === 'back' && this.s.step === 'recipe') { this.s.step = 'emotion'; this.pages.set({ view: 'choose', selected: null }); this.setHint('01 Pick a feeling', 'Pick the feeling you’d like to share again.'); }
     }
     if (panel === this.talk?.panel && id === 'next') return this.advanceTalk();
     if (panel && panel === this.restartPanel && id === 'restart') location.reload();
@@ -1856,11 +1940,11 @@ export class Flow {
     this.pages.set({ selected: id });
     this.fx.emit(wp(this.book), { color: e.color, count: 24, speed: 0.35, life: 0.9, kind: 'spark' }); this.fx.emit(wp(this.book), { color: e.color, count: 12, speed: 0.2, life: 1.2, kind: 'glow', size: 1.3 });
     if (this.rb) {                                                           // the book shows the recipe itself; then it goes back to the desk
-      this.setHint('02 레시피 확인', `'${e.label}'${josa(e.label, '을', '를')} 담은 배쓰밤 레시피예요. 재료를 확인해주세요. 잠시 뒤 책이 작업대로 내려가고 재료 모으기가 시작돼요.`);
+      this.setHint('02 Check the recipe', `Here’s a bath bomb recipe full of ‘${e.label}’. Check the ingredients. In a moment the book settles on the workbench and gathering begins.`);
       this.later(4.5, () => { if (this.s.step === 'recipe') this.beginGather(); });
       return;
     }
-    this.later(0.6, () => { this.pages.set({ view: 'recipe' }); this.setHint('02 레시피 확인', `'${e.label}'${josa(e.label, '을', '를')} 담은 배쓰밤 레시피예요. 재료를 확인하고 오른쪽 페이지의 '제작 시작'을 눌러주세요.`); });
+    this.later(0.6, () => { this.pages.set({ view: 'recipe' }); this.setHint('02 Check the recipe', `Here’s a bath bomb recipe full of ‘${e.label}’. Check the ingredients, then press ‘Start making’ on the right page.`); });
   }
   beginGather() {
     this.s.step = 'base';
@@ -1870,7 +1954,7 @@ export class Flow {
     this.tween(1.2, k => { const e = ease.inOut(k); this.book.position.lerpVectors(p0, hm.pos, e); this.book.quaternion.slerpQuaternions(q0, hm.quat, e); this.book.scale.lerpVectors(s0, hm.scale, e); });
     this.pages.set({ view: 'work' });
     this.makeMold();
-    this.setHint('03 재료 수집 · 공통 베이스', '작업대 오른쪽의 요정설탕과 별가루 병을 들고, 절구 위에서 병을 기울여 쏟아 넣어주세요. (PC: 병을 클릭한 채 절구 위로 끌어가 R 키를 누른 채 기울이기)');
+    this.setHint('03 Gather · Base', 'Pick up the Fairy Sugar and Star Powder bottles on the right of the workbench and tilt them over the mortar to pour. (PC: drag a bottle over the mortar and hold R to tilt)');
     this.setMarkers([this.bottles[this.nextNeeded()]]);                     // one at a time, in recipe order
     // the book is back on the table (1.2 s): Santa's last two opening lines, then the base step's line
     const lines = OPENING.afterBook || [], step = 5.2; let t = 1.3;
@@ -1885,12 +1969,12 @@ export class Flow {
     if (!P.bg) { g.fillStyle = INK.paper; g.fillRect(0, 0, W, H); }
     const grad = g.createLinearGradient(half - 60, 0, half + 60, 0); grad.addColorStop(0, 'rgba(120,84,50,0)'); grad.addColorStop(0.5, 'rgba(120,84,50,.35)'); grad.addColorStop(1, 'rgba(120,84,50,0)');
     g.fillStyle = grad; g.fillRect(half - 60, 0, 120, H);
-    if (!st.view) { P.text('LUSH SANTA', half / 2, H / 2 - 60, { size: 56, weight: 700, color: INK.red, align: 'center' }); P.text('산타의 레시피북', half / 2, H / 2 + 10, { size: 44, align: 'center' }); P.text('니콜라스의 인사가 끝나면 열려요', half + half / 2, H / 2 - 20, { size: 30, color: INK.sub, align: 'center' }); return; }
+    if (!st.view) { P.text('LUSH SANTA', half / 2, H / 2 - 60, { size: 56, weight: 700, color: INK.red, align: 'center' }); P.text('Santa’s Recipe Book', half / 2, H / 2 + 10, { size: 44, align: 'center' }); P.text('Opens after Nicolas says hello', half + half / 2, H / 2 - 20, { size: 30, color: INK.sub, align: 'center' }); return; }
     if (st.view === 'choose') {
-      P.text('LUSH SANTA · 산타의 레시피북', half / 2, 40, { size: 26, weight: 700, color: INK.red, align: 'center' });
-      P.text('누구에게 어떤 마음을', half / 2, 90, { size: 42, weight: 700, align: 'center' });
-      P.text('전하고 싶나요?', half / 2, 145, { size: 42, weight: 700, align: 'center' });
-      P.text('마음을 하나 골라 손가락으로 눌러주세요', half + half / 2, 40, { size: 26, color: INK.sub, align: 'center' });
+      P.text('LUSH SANTA · Santa’s Recipe Book', half / 2, 40, { size: 26, weight: 700, color: INK.red, align: 'center' });
+      P.text('What feeling would', half / 2, 90, { size: 42, weight: 700, align: 'center' });
+      P.text('you like to share?', half / 2, 145, { size: 42, weight: 700, align: 'center' });
+      P.text('Tap one feeling with your finger', half + half / 2, 40, { size: 26, color: INK.sub, align: 'center' });
       EMOTIONS.forEach((e, i) => {
         const col = i < 3 ? 0 : 1, row = i % 3, x = col * half + 50, y = (col ? 110 : 230) + row * 150;
         P.button(e.id, x, y, half - 100, 128, e.label, { color: st.selected === e.id ? '#2b2b2b' : e.color, size: 38, sub: e.sub });
@@ -1899,39 +1983,39 @@ export class Flow {
     }
     const r = this.s.recipe, e = this.s.emotion; if (!r) return;
     // left page: the recipe
-    P.text(`'${e.label}' 레시피`, 50, 34, { size: 30, weight: 700, color: e.color });
+    P.text(`‘${e.label}’ recipe`, 50, 34, { size: 30, weight: 700, color: e.color });
     const revealed = this.s.revealed;
-    P.text(revealed ? `${r.name} · ${r.moldName}` : '이름 · 모양: ? ? ?  (틀을 열면 공개)', 50, 80, { size: revealed ? 40 : 30, weight: 700, color: revealed ? INK.green : INK.sub });
+    P.text(revealed ? `${r.name} · ${r.moldName}` : 'Name · shape: ? ? ?  (revealed when the mold opens)', 50, 80, { size: revealed ? 40 : 30, weight: 700, color: revealed ? INK.green : INK.sub });
     let y = 150;
-    P.text('① 공통 베이스 (가장 먼저)', 50, y, { size: 28, weight: 700, color: INK.red }); y += 44;
+    P.text('① Base (first)', 50, y, { size: 28, weight: 700, color: INK.red }); y += 44;
     const row = (id, locked) => {
       const it = ING[id], done = this.s.done.has(id), next = this.nextNeeded() === id && st.view === 'work';
       if (next) { P.round(30, y - 8, half - 80, 86, 16); g.fillStyle = '#fff0c4'; g.fill(); }
       const c = done ? INK.green : locked ? '#b9aa9b' : INK.ink;
       P.text(done ? '✓' : locked ? '·' : '○', 50, y, { size: 34, weight: 700, color: c });
       P.text(it.name + (it.real ? ` (${it.real})` : ''), 96, y, { size: 34, weight: 700, color: c });
-      P.text(`${LOC[it.location]} · ${ACT[it.action]}${locked && !done ? ' · 잠김' : ''}`, 96, y + 42, { size: 24, color: done ? INK.green : INK.sub });
+      P.text(`${LOC[it.location]} · ${ACT[it.action]}${locked && !done ? ' · locked' : ''}`, 96, y + 42, { size: 24, color: done ? INK.green : INK.sub });
       y += 92;
     };
     BASE.forEach(id => row(id, false));
-    y += 8; P.text('② 자연재료', 50, y, { size: 28, weight: 700, color: INK.red }); y += 44;
+    y += 8; P.text('② Natural ingredients', 50, y, { size: 28, weight: 700, color: INK.red }); y += 44;
     const baseDone = BASE.every(id => this.s.done.has(id));
     r.naturals.forEach(id => row(id, !baseDone));
     // right page
     const x0 = half + 50;
     if (st.view === 'recipe') {
-      P.text('재료를 확인했나요?', half + half / 2, 120, { size: 40, weight: 700, align: 'center' });
-      P.text('준비가 되면 아래 버튼을 눌러', half + half / 2, 190, { size: 28, color: INK.sub, align: 'center' });
-      P.text('재료를 모으러 가요.', half + half / 2, 230, { size: 28, color: INK.sub, align: 'center' });
-      P.button('begin', half + 90, H - 260, half - 180, 110, '제작 시작', { color: INK.green, size: 44 });
-      P.button('back', half + 160, H - 120, half - 320, 70, '다른 마음 고르기', { color: '#8a6f5e', size: 26 });
+      P.text('Got all the ingredients?', half + half / 2, 120, { size: 40, weight: 700, align: 'center' });
+      P.text('When you’re ready, press the button', half + half / 2, 190, { size: 28, color: INK.sub, align: 'center' });
+      P.text('and go gather them.', half + half / 2, 230, { size: 28, color: INK.sub, align: 'center' });
+      P.button('begin', half + 90, H - 260, half - 180, 110, 'Start making', { color: INK.green, size: 44 });
+      P.button('back', half + 160, H - 120, half - 320, 70, 'Pick another feeling', { color: '#8a6f5e', size: 26 });
     } else {
-      P.text('지금 할 일', x0, 50, { size: 30, weight: 700, color: INK.red });
+      P.text('What to do now', x0, 50, { size: 30, weight: 700, color: INK.red });
       P.text(this.hintTitle || '', x0, 100, { size: 34, weight: 700, maxW: half - 100 });
       P.text(this.hintBody || '', x0, 160, { size: 26, color: INK.sub, maxW: half - 100, lineH: 36 });
       const left = this.needed().filter(id => !this.s.done.has(id)).length;
-      P.text(left ? `남은 재료 ${left}개` : '재료 준비 완료 ✓', x0, H - 160, { size: 32, weight: 700, color: left ? INK.ink : INK.green });
-      if (this.s.step === 'pound' || this.s.pounds) P.text(`젓기 ${this.s.pounds} / ${POUNDS}`, x0, H - 100, { size: 30, color: INK.sub });
+      P.text(left ? `${left} ingredient${left > 1 ? 's' : ''} left` : 'All ingredients ready ✓', x0, H - 160, { size: 32, weight: 700, color: left ? INK.ink : INK.green });
+      if (this.s.step === 'pound' || this.s.pounds) P.text(`Pound ${this.s.pounds} / ${POUNDS}`, x0, H - 100, { size: 30, color: INK.sub });
     }
   }
 
@@ -1939,8 +2023,8 @@ export class Flow {
   canAdd(id) {
     const st = this.s.step;
     if (!this.needed().includes(id)) { this.warnWrong(id); return false; }
-    if (this.s.done.has(id)) { this.toast(`${ING[id].name}${josa(ING[id].name, '은', '는')} 이미 넣었어요`); return false; }
-    if (!ING[id].base && !BASE.every(b => this.s.done.has(b))) { this.toast('먼저 공통 베이스(요정설탕, 별가루)를 넣어주세요'); return false; }
+    if (this.s.done.has(id)) { this.toast(`${ING[id].name} is already in`); return false; }
+    if (!ING[id].base && !BASE.every(b => this.s.done.has(b))) { this.toast('Add the base (Fairy Sugar, Star Powder) first'); return false; }
     if (!['base', 'naturals'].includes(st)) return false;
     return true;
   }
@@ -1955,8 +2039,8 @@ export class Flow {
         this.sfx('add'); Foley.squish(c);
         this.fx.emit(c, { color: ING[id].color, count: 18, speed: 0.22, gravity: 0.7, life: 0.6, kind: 'drop', size: 0.7 });
         this.absorb(obj, c);
-        this.toast(`${ING[id].name} 반쪽 넣기! 나머지 반쪽도 넣어주세요`);
-        if (['base', 'naturals'].includes(this.s.step)) this.setHint('04 손질 · 즙 짜기', `남은 ${ING[id].name} 반쪽도 절구 위에서 꽉 쥐어 넣어주세요.`);
+        this.toast(`Half the ${ING[id].name} is in! Add the other half too`);
+        if (['base', 'naturals'].includes(this.s.step)) this.setHint('04 Prep · Squeeze', `Squeeze the other ${ING[id].name} half over the mortar too.`);
         this.setMarkers([other]);
         return true;
       }
@@ -1968,7 +2052,7 @@ export class Flow {
     this.fx.emit(c, { color: ING[id].color, count: 30, speed: 0.25, gravity: 0.6, life: 0.7, kind: 'dust' });
     if (obj && absorb) this.absorb(obj, c);
     this.updateContents();
-    this.toast(`${ING[id].name} 넣기 완료`);
+    this.toast(`${ING[id].name} added`);
     if (this.s.step === 'base' && BASE.every(b => this.s.done.has(b))) this.toNaturals();
     else if (this.s.step === 'naturals' && this.needed().every(x => this.s.done.has(x))) this.later(0.8, () => this.toPound());
     else if (this.s.step === 'naturals') this.naturalsHint();
@@ -1985,8 +2069,8 @@ export class Flow {
     const ids = [...this.s.done]; if (!ids.length) return;
     const col = new THREE.Color(0, 0, 0); ids.forEach(id => col.add(new THREE.Color(ING[id].color))); col.multiplyScalar(1 / ids.length);
     this.contents.material.color.copy(col); this.contents.visible = true;
-    this.contents.position.y = 0.02 + Math.min(ids.length, 5) * 0.006;
-    const s = 0.75 + Math.min(ids.length, 5) * 0.05; this.contents.scale.set(s, 1, s);
+    const y = 0.026 + Math.min(ids.length, 5) * 0.005; this.contents.position.y = y;   // rises inside the bowl's cavity
+    const s = cavityR(y) * 0.96 / 0.058; this.contents.scale.set(s, 1, s);
   }
   toNaturals() {
     this.s.step = 'naturals';
@@ -1995,8 +2079,8 @@ export class Flow {
   }
   naturalsHint() {
     const left = this.s.recipe.naturals.filter(id => !this.s.done.has(id));
-    const lines = left.map(id => `${ING[id].name}(${LOC[ING[id].location]})`).join(', ');
-    this.setHint('03~04 자연재료 수집 · 손질', `레시피북을 보며 ${lines}${josa(lines, '을', '를')} 모아 손질한 뒤 절구에 넣어주세요.${left.some(id => ING[id].location === 'drawer') ? ' 서랍은 손잡이를 쥐고 앞으로 당기면 열려요 (PC: 클릭).' : ''}`);
+    const lines = left.map(id => `${ING[id].name} (${LOC[ING[id].location]})`).join(', ');
+    this.setHint('03~04 Gather · Prep the naturals', `Following the recipe book, gather ${lines}, prep them and add them to the mortar.${left.some(id => ING[id].location === 'drawer') ? ' Grab a drawer handle and pull to open it (PC: click).' : ''}`);
     const next = this.nextNeeded();
     this.setMarkers([next && this.locationTarget(next)]);                     // only the next ingredient of the recipe
     // motion guide for that ingredient: a drawer one -> pull the drawer (grab), a bottle one -> pour, a herb in the pots on the left shelf -> pinch
@@ -2114,7 +2198,7 @@ export class Flow {
     this.ungrab(o); o.removeFromParent();
     const d = this.drawers.find(x => x.id === id); if (d) d.item = pieces;
     this.fx.emit(p, { color: ING[id].color, count: 24, speed: 0.3, gravity: 0.8, life: 0.6, kind: 'dust' });
-    this.toast(ING[id].action === 'tear' ? '찢었어요! 절구에 넣어주세요' : '부러뜨렸어요! 절구에 넣어주세요');
+    this.toast(ING[id].action === 'tear' ? 'Torn! Now add it to the mortar' : 'Snapped! Now add it to the mortar');
     if (!pieces.userData.holder) this.restBelow(pieces);
     if (this.guideName === 'snap') this.setGuide(this.s.step === 'naturals' ? 'grab' : null);   // snapped: back to the drawer guide
   }
@@ -2122,7 +2206,7 @@ export class Flow {
   // knife: cut what lies on the board
   tryCut() {
     const item = this.board.userData.item;
-    if (!item) return this.toast('도마 위에 재료를 먼저 올려주세요');
+    if (!item) return this.toast('Put an ingredient on the cutting board first');
     const id = item.userData.ing, c = wp(this.board, V(0, 0.02, 0)); this.sfx('cut');
     try { window.Audio3D?.shot('cut', c); } catch (e) {} if (ING[id].action === 'cutSqueeze') Foley.fruit(c); else Foley.wood(c);   // a short thud: the juicy squish + drips belong to the squeeze, not the cut
     this.fx.emit(c, { color: ING[id].color, count: 24, speed: 0.25, gravity: 0.8, life: 0.5, kind: 'drop', size: 0.7 });
@@ -2138,40 +2222,46 @@ export class Flow {
         h.userData.ing = id; h.userData.squeeze = true; h.userData.pairId = id;
         this.grab(h, { modes: ['pinch', 'fist'], reach: 0.04 });
       });
-      this.toast('반으로 잘렸어요! 두 반쪽을 모두 절구 위에서 짜 넣어주세요');
-      if (making) this.setHint('04 손질 · 즙 짜기', '자른 두 반쪽을 하나씩 들고 절구 위에서 손을 꽉 쥐거나 놓아 즙을 짜 넣어주세요. (PC: 반쪽을 클릭한 채 절구 위로 끌어가 Space)');
+      this.toast('Cut in half! Squeeze both halves over the mortar');
+      if (making) this.setHint('04 Prep · Squeeze', 'Pick up each half and squeeze it over the mortar by closing your hand tight. (PC: drag a half over the mortar and press Space)');
     } else {
       const s = this.make('pieces_' + id, () => PH.pieces(id));
       s.position.copy(this.group.worldToLocal(c.clone())); this.group.add(s);
       s.userData.ing = id; s.userData.squeeze = true;
       this.grab(s, { modes: ['pinch', 'fist'], reach: 0.05 });
-      this.toast('썰었어요! 썬 진저를 절구에 넣어주세요');
-      if (making) this.setHint('04 손질 · 썰기 완료', '썰린 진저를 집어 절구에 넣어주세요.');
+      this.toast('Sliced! Add the ginger slices to the mortar');
+      if (making) this.setHint('04 Prep · Sliced', 'Pick up the ginger slices and add them to the mortar.');
     }
   }
 
   // ================================================================ 05 pound
   toPound() {
     this.s.step = 'pound'; this.s.pounds = 0;
-    this.setHint('05 젓기', `절굿공이를 절구 안에 넣고 솥을 젓듯 빙글빙글 ${POUNDS}바퀴 저어 고운 가루로 만들어주세요. (PC: 절굿공이를 클릭한 채 Space)`);
-    this.pestle.userData.stirA = 0; this.pestle.userData.stirLast = null;
+    this.setHint('05 Pound', `Lift the pestle and bring it down into the mortar ${POUNDS} times, thump thump, to make a fine powder. (PC: hold the pestle and press Space)`);
+    this.pestle.userData.armed = true; this.pestle.userData.lastTip = null;
     this.setMarkers([this.pestle]); this.pages.redraw(); this.stageSay('pound');
   }
   pound() {
-    if (this.s.step !== 'pound') return this.toast('재료를 다 넣은 뒤에 저어요');
-    this.s.pounds++; this.sfx('pound'); Foley.grind(this.zonePoint(this.zones.mortar));
-    if (this.mouseObj === this.pestle || this.pestle.userData.holder === 'mouse') this.stirSnd.pulse(0.7);
+    if (this.s.step !== 'pound') return this.toast('Add every ingredient before pounding');
+    this.s.pounds++; this.sfx('pound'); Foley.stone(this.zonePoint(this.zones.mortar), true); Foley.grind(this.zonePoint(this.zones.mortar));   // a stone thump + the crunch of the pestle head
     const c = this.zonePoint(this.zones.mortar);
     this.fx.emit(c, { color: this.s.recipe.powder, count: 18, speed: 0.3, gravity: 0.8, life: 0.6, dir: V(0, 1, 0), kind: 'dust' });
-    this.toast(`휘익! ${this.s.pounds} / ${POUNDS}`);
+    this.toast(`Thump! ${this.s.pounds} / ${POUNDS}`);
     if (this.mouseObj === this.pestle) this.pestleDip = 1;
     this.contents.material.color.lerp(new THREE.Color(this.s.recipe.powder), 1 / (POUNDS - this.s.pounds + 1));
     this.pages.redraw();
     if (this.s.pounds >= POUNDS) {
       this.s.step = 'powder'; this.later(0.2, () => Foley.chime(c));
-      this.toast('가루 완성!');
-      this.setHint('가루 완성!', `${this.s.recipe.powderDesc}가 만들어졌어요.`);
-      this.later(1.2, () => this.toPour());
+      const heap = this.mortarPowder;                                        // the loose powder heap of the mortar module pops up in the recipe's colour
+      if (heap) {
+        heap.material.color.set(this.s.recipe.powder); heap.visible = true; this.contents.visible = false;
+        this.tween(0.5, k => heap.scale.set(1, Math.max(0.05, ease.back(k)), 1));
+        this.fx.emit(c, { color: this.s.recipe.powder2 || '#fff3b0', count: 22, speed: 0.3, life: 0.9, kind: 'spark' });
+      }
+      this.toast('Powder done!');
+      this.setHint('Powder done!', `You made ${this.s.recipe.powderDesc.replace(/^An? /, m => m.toLowerCase())}.`);
+      this.later(0.6, () => this.showMold());                                // only now does the mold come onto the desk
+      this.later(1.4, () => this.toPour());
     }
   }
 
@@ -2179,13 +2269,33 @@ export class Flow {
   makeMold() {
     if (this.mold) return;
     this.mold = this.make('mold_' + this.s.recipe.shape, () => PH.mold(this.s.recipe.shape)); this.mold.position.copy(L.mold); this.group.add(this.mold);
-    const tag = labelPlane('틀', 0.05); tag.position.set(0.075, 0.03, 0); tag.rotation.y = Math.PI / 2; this.mold.add(tag);
+    // the mold stays off the desk until the powder is ready (showMold): the mortar has the middle of the table to itself till then.
+    // Made (and its shaders warmed) now, so it pops in later without a hitch.
+    this.mold.visible = false; this.warm([this.mold]);
+    this.moldRim = 0.036;                                                     // where the lid shuts (above the mold's origin)
+    const mold = this.mold;
+    loadTool('mold_' + (BOMB_OF_SHAPE[this.s.recipe.shape] || 'silent')).then(m => {   // the stone mold in the recipe's own shape
+      if (!m || mold !== this.mold) return;
+      const base = m.getObjectByName('Mold_Base'), lid = m.getObjectByName('Mold_Lid'), powder = m.getObjectByName('Mold_Powder');
+      if (!base || !lid) return;
+      this.useModel(mold, base); this.moldRim = base.position.y;                // the base's rim (its cavity goes down from there)
+      lid.removeFromParent(); lid.position.set(0, 0, 0); this.moldLidModel = lid;
+      if (powder) { powder.removeFromParent(); powder.position.y -= base.position.y; this.moldPowderModel = powder; }
+      this.warm([mold, lid, powder]);                                         // ready (shaders + textures) before it appears
+    });
     this.zones.mold = { obj: this.mold, off: V(0, 0.03, 0), r: 0.1, hover: 0.13 };
+  }
+  showMold() {               // the powder is done: the mold appears on the desk with a soft sparkle, ready for the pour
+    this.makeMold(); const m = this.mold; if (m.visible) return;
+    m.visible = true; m.scale.setScalar(0.01);
+    this.tween(0.6, k => m.scale.setScalar(Math.max(0.01, ease.back(k))));
+    const c = wp(m, V(0, 0.04, 0)), col = this.s.recipe.powder;
+    this.fx.emit(c, { color: '#fff3b0', count: 26, speed: 0.35, life: 0.9, kind: 'spark' }); this.fx.emit(c, { color: col, count: 14, speed: 0.2, life: 1.2, kind: 'glow', size: 1.2 });
   }
   toPour() {
     this.s.step = 'pour';
     this.setGrabEnabled(this.mortar, true); this.forceRelease(this.pestle); this.goHome(this.pestle);
-    this.setHint('06 틀에 붓기', '절구를 들고 왼쪽의 틀 위에서 기울여 가루를 부어주세요. (PC: 절구를 클릭한 채 틀 위로 끌어가 R 키를 누른 채)');
+    this.setHint('06 Pour into the mold', 'Pick up the mortar and tilt it over the mold that just appeared beside it to pour the powder. (PC: drag the mortar over the mold and hold R)');
     this.setMarkers([this.mortar]); this.stageSay('pour');
   }
   moldFilled() {
@@ -2193,23 +2303,32 @@ export class Flow {
     this.setGuide(null);
     this.forceRelease(this.mortar); this.setGrabEnabled(this.mortar, false); this.goHome(this.mortar);
     this.contents.visible = false;
-    this.fill = new THREE.Mesh(new THREE.CircleGeometry(0.068, 28).rotateX(-Math.PI / 2), mat(this.s.recipe.powder, { roughness: 1 }));
-    this.fill.position.y = 0.022; this.mold.add(this.fill);
-    this.lid = this.make('moldLid', PH.lid); this.lid.position.copy(this.group.worldToLocal(wp(this.mold, V(0, LID_UP, 0)))); this.group.add(this.lid);
+    this.mortarPowder && (this.mortarPowder.visible = false);
+    const pw = this.moldPowderModel;
+    if (pw) {                                                                  // the mold module's powder heap fills the cavity from the bottom up
+      this.fill = new THREE.Group(); this.fill.position.y = this.moldRim; this.fill.add(pw); this.mold.add(this.fill);
+      pw.geometry.computeBoundingBox(); const y0 = pw.position.y, lo = pw.geometry.boundingBox.min.y;
+      this.tween(0.5, k => { const f = Math.max(0.02, ease.out(k)); pw.scale.y = f; pw.position.y = y0 + lo - lo * f; });
+    } else {
+      this.fill = new THREE.Mesh(new THREE.CircleGeometry(0.068, 28).rotateX(-Math.PI / 2), mat(this.s.recipe.powder, { roughness: 1 }));
+      this.fill.position.y = 0.022; this.mold.add(this.fill);
+    }
+    this.lid = this.make('moldLid', PH.lid); this.useModel(this.lid, this.moldLidModel);
+    this.lid.position.copy(this.group.worldToLocal(wp(this.mold, V(0, this.moldRim + LID_UP - 0.036, 0)))); this.group.add(this.lid);
     this.lidPressT = 0;
-    this.setHint('06 눌러 뭉치기', '틀 위에 손을 올리고 꾹 눌러 뚜껑을 닫아주세요. (PC: 뚜껑을 클릭하거나 Space)');
+    this.setHint('06 Press it together', 'Put your hands on the mold and press down to close the lid. (PC: click the lid or press Space)');
     this.setMarkers([this.lid]); this.stageSay('press');
   }
   lidClick() { if (this.s.step === 'press') this.closeLid(); else if (this.s.step === 'open') this.openLid(); }
   closeLid() {
     if (this.s.step !== 'press') return;
     this.s.step = 'closing'; Foley.press(wp(this.mold));                     // 꾸욱
-    const p0 = this.lid.position.clone(), p1 = this.group.worldToLocal(wp(this.mold, V(0, 0.036, 0)));
+    const p0 = this.lid.position.clone(), p1 = this.group.worldToLocal(wp(this.mold, V(0, this.moldRim, 0)));
     this.tween(0.5, k => this.lid.position.lerpVectors(p0, p1, ease.inOut(k)), () => {
       this.fx.emit(wp(this.mold, V(0, 0.04, 0)), { color: '#ffffff', count: 30, speed: 0.4, life: 0.6, kind: 'dust', size: 1.2 });
       this.s.step = 'open';
       this.grab(this.lid, { modes: ['pinch', 'fist'], reach: 0.05 }); this.stageSay('open');
-      this.setHint('06 틀 열기', '뚜껑 손잡이를 잡고 위로 들어 올려 틀을 열어보세요. 어떤 배쓰밤일까요? (PC: 뚜껑 클릭)');
+      this.setHint('06 Open the mold', 'Grab the lid handle and lift it to open the mold. Which bath bomb will it be? (PC: click the lid)');
     });
   }
   openLid() {
@@ -2252,9 +2371,10 @@ export class Flow {
   bombDone() {
     this.s.step = 'decorated';
     this.zones.bomb = { obj: this.bomb, off: V(0, 0.06, 0), r: 0.09, hover: 0.12 };
-    this.setHint('배쓰밤 완성!', '이제 선물을 포장하러 가볼까요?');
+    this.setHint('Bath bomb done!', 'Shall we go wrap the gift?');
     this.setMarkers([]);
     this.warmStage();                                    // anything new on the desk since the title screen: ready before the belt runs
+    this.prepareLeaving([this.conv.t1, ...this.t1Objects(true)]);
     this.later(1.8, () => this.toWrap());
   }
 
@@ -2267,13 +2387,13 @@ export class Flow {
       this.decorObj = this.make('decor_' + this.s.recipeId, () => PH.decorPlace(d));
       this.decorObj.position.copy(this.group.worldToLocal(wp(this.mold).add(V(0.12, 0.0, 0.06)))); this.group.add(this.decorObj);
       this.grab(this.decorObj, { modes: ['pinch', 'fist'], reach: 0.04 });
-      this.setHint('07 최종 장식', `${d.label}${josa(d.label, '을', '를')} 집어 배쓰밤 위에 올려주세요. (PC: 클릭한 채 배쓰밤 위로 끌어가 놓기)`);
+      this.setHint('07 Final touch', `Pick up the ${d.label} and place it on the bath bomb. (PC: drag it onto the bath bomb and let go)`);
     } else {
       this.decorObj = this.make('shaker_' + this.s.recipeId, () => PH.shaker(d));
       this.decorObj.position.copy(this.group.worldToLocal(wp(this.mold).add(V(0.12, 0.0, 0.06)))); this.group.add(this.decorObj);
       this.grab(this.decorObj, { modes: ['fist', 'pinch'], reach: 0.04 });
       this.sprinkleT = 0;
-      this.setHint('07 최종 장식', `장식통을 들고 배쓰밤 위에서 기울여 ${d.label}${josa(d.label, '을', '를')} 뿌려주세요. (PC: R 키를 누른 채)`);
+      this.setHint('07 Final touch', `Pick up the shaker and tilt it over the bath bomb to sprinkle the ${d.label}. (PC: hold R)`);
     }
     this.setMarkers([this.decorObj]); this.stageSay(d.mode === 'place' ? 'decorPlace' : 'decorSprinkle');
   }
@@ -2282,9 +2402,10 @@ export class Flow {
     this.forceRelease(this.decorObj); this.ungrab(this.decorObj);
     if (this.s.recipe.decor.mode === 'sprinkle') this.goHome(this.decorObj);
     this.fx.emit(wp(this.bomb, V(0, 0.05, 0)), { color: '#fff3b0', count: 50, speed: 0.4, life: 1.0, kind: 'spark' });
-    this.setHint('배쓰밤 완성!', '이제 선물을 포장하러 가볼까요?');
+    this.setHint('Bath bomb done!', 'Shall we go wrap the gift?');
     this.setMarkers([]);
     this.warmStage();                                    // anything new on the desk since the title screen: ready before the belt runs
+    this.prepareLeaving([this.conv.t1, ...this.t1Objects(true)]);
     this.later(1.8, () => this.toWrap());
   }
   sprinkleOn(n) {
@@ -2308,35 +2429,35 @@ export class Flow {
   // finds everything ready.
   warm(objs) {
     const kit = this.warmKit ||= Object.assign(new THREE.Group(), { name: 'WarmUp' });
-    const done = this.warmDone ||= [new WeakSet(), new WeakSet()];
-    const planes = this.conv?.planes;
+    // v2 perf: a material is warmed again when it changed since (material.version: a new onBeforeCompile pass such as the
+    // tables' dissolve, its own clipping planes, ...), so a patch applied after the title screen is compiled ahead too
+    const done = this.warmDone ||= new WeakMap();
+    const sig = m => m.version + '|' + (m.clippingPlanes?.length || 0);
     for (const r of objs) r?.traverse?.(o => {
       if (!(o.isMesh || o.isPoints || o.isLine) || !o.geometry) return;
       const src = [].concat(o.material);
       if (src.some(m => m?.isShaderMaterial)) {            // (cloning those would re-upload their textures)
-        // our own GLSL materials (shaderfx.js) are drawn once as they are, sharing the material: one program, nothing to copy
-        if (src.every(m => m?.userData.warmShare) && !done[0].has(src[0])) {
-          src.forEach(m => done[0].add(m));
+        // GLSL materials (shaderfx.js, the bottles' glitter, the dissolve glitter, ...) are drawn once as they are, sharing the
+        // material: one program, nothing to copy (v2 perf: all of them now, not only the ones marked warmShare)
+        if (src.every(m => m) && src.some(m => done.get(m) !== sig(m))) {
+          src.forEach(m => done.set(m, sig(m)));
           const p = new (o.isPoints ? THREE.Points : THREE.Mesh)(o.geometry, o.material); p.frustumCulled = false; kit.add(p);
         }
         return;
       }
-      for (const [vi, clip] of [[0, null], [1, planes]]) {
-        if (vi && !clip) continue;
-        const todo = src.filter(m => m && !done[vi].has(m) && !(vi === 0 && m.clippingPlanes?.length));
-        if (!todo.length) continue;
-        todo.forEach(m => done[vi].add(m));
-        const mats = src.map(m => { if (!m) return m; const n = m.clone(); n.onBeforeCompile = m.onBeforeCompile; n.customProgramCacheKey = m.customProgramCacheKey; n.clippingPlanes = clip; return n; });
-        const mm = Array.isArray(o.material) ? mats : mats[0];
-        let p;
-        if (o.isSkinnedMesh) { p = new THREE.SkinnedMesh(o.geometry, mm); p.bindMode = o.bindMode; p.bind(o.skeleton, o.bindMatrix); }
-        else if (o.isInstancedMesh) { p = new THREE.InstancedMesh(o.geometry, mm, o.count); p.instanceMatrix = o.instanceMatrix; p.instanceColor = o.instanceColor; }
-        else if (o.isPoints) p = new THREE.Points(o.geometry, mm);
-        else if (o.isLine) p = new (o.isLineSegments ? THREE.LineSegments : o.isLineLoop ? THREE.LineLoop : THREE.Line)(o.geometry, mm);
-        else p = new THREE.Mesh(o.geometry, mm);
-        p.frustumCulled = false; p.castShadow = o.castShadow; p.receiveShadow = o.receiveShadow;
-        kit.add(p);
-      }
+      if (!src.some(m => m && done.get(m) !== sig(m))) return;
+      src.forEach(m => m && done.set(m, sig(m)));
+      const mats = src.map(m => { if (!m) return m; const n = m.clone(); n.onBeforeCompile = m.onBeforeCompile; n.customProgramCacheKey = m.customProgramCacheKey; n.clippingPlanes = m.clippingPlanes; return n; });
+      const mm = Array.isArray(o.material) ? mats : mats[0];
+      let p;
+      if (o.isSkinnedMesh) { p = new THREE.SkinnedMesh(o.geometry, mm); p.bindMode = o.bindMode; p.bind(o.skeleton, o.bindMatrix); }
+      else if (o.isInstancedMesh) { p = new THREE.InstancedMesh(o.geometry, mm, o.count); p.instanceMatrix = o.instanceMatrix; p.instanceColor = o.instanceColor; }
+      else if (o.isPoints) p = new THREE.Points(o.geometry, mm);
+      else if (o.isLine) p = new (o.isLineSegments ? THREE.LineSegments : o.isLineLoop ? THREE.LineLoop : THREE.Line)(o.geometry, mm);
+      else p = new THREE.Mesh(o.geometry, mm);
+      p.frustumCulled = false; p.castShadow = o.castShadow; p.receiveShadow = o.receiveShadow;
+      p.userData.warmClone = true;
+      kit.add(p);
     });
     this.warmPending ||= kit.children.length > 0;
   }
@@ -2344,21 +2465,74 @@ export class Flow {
   // browser's parallel shader compile, so frames keep coming), then the stand-ins are drawn a few at a time under the floor,
   // one small batch per frame, so the texture uploads are spread out instead of all landing in one long frame.
   warmTick() {
+    this.linkTick();
+    if (this.litUndo) { this.litUndo(); this.litUndo = null; }
     const kit = this.warmKit; if (!kit) return;
-    if (this.warmShown) { for (const o of this.warmShown) o.removeFromParent(); this.warmShown = null; }
+    if (this.warmShown) {
+      // v2 perf: each batch is drawn a second frame with the basin's candle light on (at zero brightness: nothing changes on
+      // screen), so the programs for when that light is on are compiled and linked now too (see setupBasin)
+      if (!this.warmShownLit && this.basinLight && !this.basinLight.visible) { this.warmShownLit = true; this.litUndo = this.lightFrame(false); return; }
+      for (const o of this.warmShown) o.removeFromParent(); this.warmShown = null;
+    }
     if (this.warmPending && !this.warmCompiling) {
       this.warmPending = false;
       const list = [...kit.children]; kit.clear();
       const tmp = new THREE.Group(); tmp.add(...list);
       this.warmCompiling = true;
       const done = () => { tmp.clear(); (this.warmQ ||= []).push(...list); this.warmCompiling = false; };
-      try { (this.renderer.compileAsync ? this.renderer.compileAsync(tmp, this.camera, this.scene) : Promise.resolve()).then(done, done); } catch (e) { done(); }
+      try { (this.renderer.compileAsync ? this.litCompile(tmp) : Promise.resolve()).then(done, done); } catch (e) { done(); }
+    } else if (this.litWarmScene && !this.warmCompiling && this.basinLight) {
+      // v2 perf: the whole room once more with the basin's light on, compiled in the background, then drawn once (one frame,
+      // everything, light at zero) so it is linked too; again when the headset starts (its programs differ from the page's)
+      this.litWarmScene = false; this.warmCompiling = true;
+      const done = () => { this.warmCompiling = false; this.litSceneFrame = true; };
+      try { this.litCompile(this.scene).then(done, done); } catch (e) { done(); }
     }
     if (this.warmQ?.length) {
       const g = this.warmHolder ||= Object.assign(new THREE.Group(), { name: 'WarmUp' });
       if (!g.parent) { g.position.set((LANE.x0 + LANE.x1) / 2, -3, LANE.stopZ); g.scale.setScalar(0.001); this.scene.add(g); }
-      const batch = this.warmQ.splice(0, 6); g.add(...batch); this.warmShown = batch;
+      const batch = this.warmQ.splice(0, 6); g.add(...batch); this.warmShown = batch; this.warmShownLit = false;
+    } else if (this.litSceneFrame && !this.warmCompiling && !this.warmShown) {
+      this.litSceneFrame = false; this.litUndo = this.lightFrame(true);
     } else if (this.warmHolder?.parent && !this.warmShown) this.warmHolder.removeFromParent();
+  }
+  // the basin's light on at zero brightness for one frame (all: and nothing culled, so every material in the scene draws)
+  lightFrame(all) {
+    const bl = this.basinLight; if (!bl || bl.visible) return null;
+    const i0 = bl.intensity, unculled = [];
+    bl.intensity = 0; bl.visible = true;
+    if (all) this.scene.traverseVisible(o => { if ((o.isMesh || o.isPoints || o.isLine || o.isSprite) && o.frustumCulled) { o.frustumCulled = false; unculled.push(o); } });
+    return () => { bl.visible = !!this.table3?.visible; bl.intensity = i0; for (const o of unculled) o.frustumCulled = true; };
+  }
+  // compile objs for the scene's lights as they are now, and (v2 perf) also with the basin's candle light on: three.js picks
+  // the matching program when that light turns on, instead of compiling every material again in that frame
+  litCompile(objs) {
+    const R = this.renderer, bl = this.basinLight, jobs = [], prev = R.getRenderTarget();
+    // compile() builds each program for the render target set right now. On the page the room is drawn through the bloom
+    // composer (into a render target: no tone mapping, linear colour); in the headset straight to its layer (like the canvas).
+    // So on the page a small stand-in target is set for the compile, or the programs would not be the ones drawn later.
+    R.setRenderTarget(R.xr.isPresenting ? null : (this.compileRT ||= new THREE.WebGLRenderTarget(1, 1)));
+    try {
+      jobs.push(R.compileAsync(objs, this.camera, this.scene));
+      if (bl && !bl.visible) {
+        bl.visible = true;                                 // (compile() reads the lights now; compileAsync only waits afterwards)
+        try { jobs.push(R.compileAsync(objs, this.camera, this.scene)); } finally { bl.visible = false; }
+      }
+    } finally { R.setRenderTarget(prev); }
+    return Promise.all(jobs);
+  }
+  // v2 perf: without KHR_parallel_shader_compile, compileAsync() cannot wait for the driver, and a compiled program is only
+  // linked when it first draws (the stall the warm-up is meant to avoid, e.g. all the programs for the basin's light). So a
+  // program made ahead is linked here, one per frame, while nothing depends on it yet. (With the extension: nothing to do.)
+  linkTick() {
+    const R = this.renderer;
+    if (this.parallelCompile ??= R.extensions.has('KHR_parallel_shader_compile')) return;
+    const gl = R.getContext(), seen = this.linked ||= new WeakSet();
+    for (const p of R.info.programs) {
+      if (seen.has(p)) continue;
+      seen.add(p); gl.getProgramParameter(p.program, gl.LINK_STATUS);
+      break;
+    }
   }
   // the things that only appear later, built now (kept for when their step comes)
   warmExtras() {
@@ -2370,6 +2544,7 @@ export class Flow {
     g.add(PH.envelope());
     for (const shape of new Set(Object.values(RECIPES).map(r => r.shape))) g.add(PH.bathbomb(shape, '#ffffff'));
     g.add(new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.03), mat('#bfe6ff', { metalness: 0.3, roughness: 0.4 })));
+    g.add(tableVanishWarmPoints());                     // v2 perf: the tables' dissolve glitter
     return g;
   }
   // everything of the coming steps; once on the title screen, again (for the headset's settings) when VR starts / ends
@@ -2378,8 +2553,15 @@ export class Flow {
       const hl = this.ensureHandLetter();
       this.warmX ||= this.warmExtras();
       // the tables' dissolve pass (table-vanish.js) goes in now, so its programs are compiled with the warm-up
-      for (const r of [this.table2, this.table3, this.group, ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n))]) patchTableVanish(r, this.scene);
-      this.warm([this.table2, this.table3, this.group, this.book, hl?.anchor, this.warmX,
+      patchTableVanish([this.table2, this.table3, this.group, this.book, ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n))], this.scene);
+      try { this.setupSanta(); } catch (e) { console.warn('santa', e); }      // v2 perf: the rigged Santa is built and warmed here, not when the door opens
+      // v2 perf: the menu / first guide and Nicolas's two chalk boards are built here too (each board draws its rough chalk
+      // frame on a canvas: ~0.3 s for the menu and tens of ms a board, which landed in the first frames of the game)
+      // (each in a task of its own, so they do not add up into one long frame)
+      setTimeout(() => { try { this.initMenu(); this.warm([this.menuMain?.mesh, this.menuIntro?.mesh, this.menuGear?.mesh]); } catch (e) { console.warn('menu', e); } }, 50);
+      setTimeout(() => { if (!this.bubble) { const p = PH.talkPanel(); p.mesh.visible = false; this.scene.add(p.mesh); this.bubble = { panel: p }; this.warm([p.mesh]); } }, 150);
+      setTimeout(() => { if (!this.talkPre && !this.talk) { this.talkPre = PH.talkPanel(); this.warm([this.talkPre.mesh]); } }, 250);
+      this.warm([this.table2, this.table3, this.group, this.book, hl?.anchor, this.warmX, this.santa?.object,
         ...['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n)),
         ...(this.garden?.items || []).map(it => it.mesh || it.obj)]);
     } catch (e) { console.warn('prewarm', e); }
@@ -2401,15 +2583,27 @@ export class Flow {
 
   // ================================================================ conveyor: one table out to the left, the next one in from the right
   // modules/conveyor.js. Table 1 is the room's desk: when the bath bomb is done, the desk and everything still standing on it ride out.
-  t1Objects() {
+  t1Objects(peek = false) {
     const keep = new Set([this.bomb, this.hint?.mesh]);
     const onT1 = (o) => { const p = wp(o); return p.x > LANE.x0 - 0.12 && p.x < LANE.x1 + 0.06 && p.z > -0.95 && p.z < 0.9 && p.y > 0.6 && p.y < 1.6; };
     const flowObjs = this.group.children.filter(o => !keep.has(o) && o.visible !== false && onT1(o));
     // the herb tray and the mug stay on the side desk (beside the lane): not in this list
     const room = ['Desk', 'Cube008', 'Cube010', 'Cube023', 'Cube009', 'Cube026', 'HerbTray002', 'MaterialDrawer'].map(n => this.root.getObjectByName(n));
     const loose = (this.garden?.items || []).map(it => it.mesh || it.obj).filter(o => o && o.parent && onT1(o));   // picked herbs left lying on the desk
-    this.unfollow(this.book);
+    if (!peek) this.unfollow(this.book);
     return [...room, this.book, ...flowObjs, ...loose];
+  }
+  // v2 perf: what will leave with the next table gets its dissolve pass now and is warmed up (compiled in the background),
+  // a few seconds before the swap, instead of compiling in the frame the table starts to vanish
+  prepareLeaving(objs) {
+    try {
+      objs = objs.filter(Boolean);
+      patchTableVanish(objs, this.scene);
+      this.warm(objs);
+    } catch (e) { console.warn('prepareLeaving', e); }
+  }
+  table2Leaving(box = this.recvBox) {
+    return this.group.children.filter(o => o !== box && o !== this.hint?.mesh && (() => { const p = wp(o); return p.x > LANE.x0 - 0.1 && p.x < LANE.x1 + 0.05 && p.y > 0.8 && p.y < 1.3 && Math.abs(p.z - LANE.stopZ) < 0.9; })());
   }
   beltSound(dur) {
     try {
@@ -2443,7 +2637,7 @@ export class Flow {
   // ================================================================ 08 wrapping (table 2)
   toWrap() {
     this.s.step = 'wrapPrep';
-    this.setHint('08 포장 준비', '작업대가 왼쪽 벽 너머로 넘어가고, 포장 테이블이 오른쪽에서 들어와요.');
+    this.setHint('08 Getting ready to wrap', 'The workbench slides away past the left wall and the wrapping table comes in from the right.');
     this.setMarkers([]); this.setGuide(null);
     for (const o of [...this.grabs]) { if (o === this.bomb) continue; this.forceRelease(o); this.ungrab(o); }
     // the bath bomb floats up in front of the player (above the passing tables) and waits there
@@ -2463,7 +2657,7 @@ export class Flow {
     this.s.step = 'wrapPull';
     const bomb = this.bomb; this.unfloat(bomb);                      // the bath bomb moves aside, clear of the rack
     this.tweenTo(bomb, L.holdWrap.clone(), new THREE.Quaternion(), 0.7, () => this.float(bomb, L.holdWrap));
-    this.setHint('08 포장지 고르기', '나무 랙에서 마음에 드는 포장지 롤을 잡고(핀치) 내 쪽으로 당겨주세요. 충분히 당기면 알맞은 크기로 잘려 테이블에 놓여요. (PC: 롤을 누른 채 아래로 드래그)');
+    this.setHint('08 Pick a wrapping paper', 'Pinch a paper roll you like on the wooden rack and pull it toward you. Pull far enough and a sheet is cut to size and laid on the table. (PC: hold a roll and drag down)');
     this.setMarkers([this.rack.root]); this.stageSay('wrapPull');
   }
   // the roll (index) a hand at world point p is touching, or -1
@@ -2594,7 +2788,7 @@ export class Flow {
       this.s.step = 'wrap';
       const bomb = this.bomb;
       this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.05 }); bomb.userData.home = { pos: (this.rack ? L.holdWrap : L.hold).clone(), quat: new THREE.Quaternion() };
-      this.setHint('08 포장', '떠 있는 배쓰밤을 잡아 포장 테이블의 포장지 위에 올려주세요.');
+      this.setHint('08 Wrapping', 'Grab the floating bath bomb and set it on the paper on the wrapping table.');
       this.setMarkers([bomb]); this.stageSay('wrap');
     });
   }
@@ -2613,7 +2807,7 @@ export class Flow {
     const F = this.foldW.userData.flaps;
     if (this.foldI >= F.length) return this.toRibbon();
     const tab = this.foldTab = F[this.foldI].tab; tab.visible = true; F[this.foldI].u = 0;
-    this.setHint('08 포장 · 접기', `노란 탭을 손으로 집은 채 선물 위까지 들어 올려 넘기면 포장지가 접혀요. (${this.foldI + 1} / 4) (PC: 탭을 클릭한 채 끌기)`);
+    this.setHint('08 Wrapping · Fold', `Pinch the circled corner of the paper and lift it over the gift to fold it. (${this.foldI + 1} / 4) (PC: drag the paper corner)`);
     this.setMarkers([tab]); if (this.foldI === 0) this.stageSay('wrapCover');
   }
   // v2: folding is done by hand. Hold the yellow tab and carry it along the fold (up the side, then over the top): the flap
@@ -2679,7 +2873,7 @@ export class Flow {
     this.s.step = 'wrapRibbon';
     const sp = this.foldW.userData.spool; sp.visible = true; sp.scale.setScalar(0.01); this.tween(0.4, k => sp.scale.setScalar(Math.max(0.01, ease.back(k))));
     this.foldTab = sp;
-    this.setHint('08 포장 · 리본', '금색 리본 실패를 건드리면 리본이 감기고 매듭이 묶여요. (PC: 클릭)');
+    this.setHint('08 Wrapping · Ribbon', 'Touch the gold ribbon spool and the ribbon wraps around and ties a bow. (PC: click)');
     this.setMarkers([sp]);
   }
   tieRibbon() {
@@ -2707,7 +2901,7 @@ export class Flow {
       this.fx.emit(c.clone().add(V(0, 0.06, 0)), { color: '#ffd34d', count: 50, speed: 0.4, life: 0.9, kind: 'spark' });
       this.gift.scale.setScalar(0.01); this.tween(0.6, k => this.gift.scale.setScalar(Math.max(0.01, ease.back(k))));
     }
-    this.setHint('포장 완료!', '리본까지 예쁘게 묶였어요.');
+    this.setHint('All wrapped!', 'Ribbon tied and everything.');
     this.setMarkers([]);
     this.later(tied ? 2.0 : 1.6, () => this.toLetter());
   }
@@ -2720,6 +2914,7 @@ export class Flow {
   // PC: hold the left button and drag on the paper.
   toLetter() {
     this.s.step = 'letter';
+    this.later(1.5, () => this.preloadRecv());                               // v2 perf: the gift you will receive, ready ahead
     // v2: Nicolas comes over to the handing-over spot now, while the letter is written, and then stays put (no walking around
     // while you hold the gift and the letter, nor after he hands you the other Santa's gift)
     if (this.santa && !this.santaWalking) this.later(1.5, () => { if (!this.santaWalking) this.santaWalk(L.santaGive); });
@@ -2737,7 +2932,7 @@ export class Flow {
       else this.rack.root.visible = false;
     });
     this.handLetter.show(); this.layLetter(true); this.stageSay('letter', 7);
-    this.setHint('09 손편지', '깃펜을 집어(꼬집거나 쥐어서) 이름 모를 산타에게 그림편지를 그려보세요. 왼쪽 물감 통에 펜 끝을 담그면 색이 바뀌어요. 다 그리면 오른쪽 맨 아래 [보내기]를 잠시 누르고 있어요. (PC: 종이 위에서 왼쪽 버튼을 누른 채 끌어서 그리기)');
+    this.setHint('09 A handmade letter', 'Pick up the quill (pinch or grab it) and draw a letter to a Santa you’ve never met. Dip the tip in a paint pot on the left to change colour. When you’re done, hold [Send] at the bottom right for a moment. (PC: hold the left mouse button on the paper and drag to draw)');
     this.setMarkers([]);
   }
   // the hand letter is built during the title screen (prewarm), not when its step starts
@@ -2746,14 +2941,14 @@ export class Flow {
       const hl = this.handLetter = createHandLetter({
         renderer: this.renderer, scene: this.scene, camera: this.camera,
         parent: this.scene,                                // placed in world space (the player rig is turned to face the desk)
-        lang: 'ko', storageKey: 'santa-attic-hand-letter-v2',
+        lang: 'en', storageKey: 'santa-attic-hand-letter-v2',
         deskY: DESK_Y,                                     // lies flat on the wrapping table
         addLight: false,                                   // the attic has its own lights (a hemisphere light would light the whole room)
       });
       // the room renders with AgX tone mapping: keep the parchment, paint pots and buttons at the colours of the design
       hl.anchor.traverse((m) => { if (m.isMesh && m.material.isMeshBasicMaterial) m.material.toneMapped = false; });
       hl.onBeforeSend = (img) => {
-        this.letterImage = img; this.setHint('09 손편지', '편지를 접어 봉투에 넣고 봉인하고 있어요.');
+        this.letterImage = img; this.setHint('09 A handmade letter', 'Folding the letter, tucking it into the envelope and sealing it.');
         // v2: the letter goes into its envelope in the middle of the table top, and the sealed envelope stays there
         const top = new THREE.Box3(); for (const d of this.table2?.userData.surfaces || []) top.union(new THREE.Box3().setFromObject(d));
         const mid = top.isEmpty() ? V(L.letter.x, DESK_Y, L.letter.z) : top.getCenter(V()).setY(DESK_Y);
@@ -2792,7 +2987,7 @@ export class Flow {
   finishLetter() {
     if (this.s.step !== 'letter') return;
     this.s.step = 'givePrep';
-    this.toast('편지 완성');
+    this.toast('Letter done');
     // the sealed envelope the letter module left on the table stays right there (the placeholder only if there is none)
     const sealed = this.handLetter?.takeEnvelope();
     this.handLetter?.hide();
@@ -2863,14 +3058,48 @@ export class Flow {
   // shelf would look stuck in it), and the board does not cover his face or his held-out hands. The first free spot wins;
   // the current one is kept while it stays free (checked a few times a second), so the board does not jump around.
   uiObstacles() {
-    const dyn = [this.santa?.object, this.table2, this.table3, this.rack?.root, this.group, this.basin].filter(Boolean);
+    const dyn = [this.santaRayProxy(), this.table2, this.table3, this.rack?.root, this.group, this.basin].filter(Boolean);
     return [...(this.colliders || []), ...dyn];
+  }
+  // v2 perf: a ray against a skinned mesh poses every vertex of every triangle it tests, again for each ray. The board check
+  // casts ~30 rays, so Nicolas's posed vertices are worked out once per frame into plain stand-in meshes (same triangles,
+  // same material, never drawn) and the rays test those. A hit reports the real mesh, so everything else stays the same.
+  santaRayProxy(pose = false) {
+    const S = this.santa; if (!S?.object) return null;
+    const frame = this.renderer.info.render.frame;
+    let P = this.santaRay;
+    if (!P) {
+      P = this.santaRay = { group: new THREE.Group(), list: [], frame: -1 };
+      S.object.traverse(o => {
+        if (!o.isSkinnedMesh) return;
+        const g = new THREE.BufferGeometry(); if (o.geometry.index) g.setIndex(o.geometry.index);
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(o.geometry.attributes.position.count * 3), 3));
+        g.groups = o.geometry.groups;
+        const m = new THREE.Mesh(g, o.material); m.matrixAutoUpdate = false; m.userData.real = o;
+        P.list.push(m); P.group.add(m);
+      });
+    }
+    if (pose && P.frame !== frame) {
+      P.frame = frame;
+      const v = V();
+      for (const m of P.list) {
+        const o = m.userData.real, pos = m.geometry.attributes.position, n = pos.count;
+        m.visible = o.visible && (() => { for (let q = o.parent; q; q = q.parent) if (!q.visible) return false; return true; })();
+        if (!m.visible) continue;
+        o.updateWorldMatrix(true, false); m.matrixWorld.copy(o.matrixWorld);
+        for (let i = 0; i < n; i++) { o.getVertexPosition(i, v); pos.setXYZ(i, v.x, v.y, v.z); }
+        pos.needsUpdate = true; m.geometry.computeBoundingSphere(); m.geometry.boundingBox = null;
+      }
+    }
+    return P.group;
   }
   uiRayHit(from, to, objs) {
     const r = this.uiRay ||= new THREE.Raycaster(), d = V().subVectors(to, from), len = d.length(); if (len < 1e-4) return null;
     r.set(from, d.divideScalar(len)); r.near = 0; r.far = len; r.firstHitOnly = true;
+    if (this.santaRay && objs.includes(this.santaRay.group)) this.santaRayProxy(true);   // pose the stand-ins (once a frame)
     const isUI = (o) => { for (let q = o; q; q = q.parent) { if (!q.visible || q.userData?.panel || q === this.guide || q === this.hint?.mesh) return true; } return false; };
     for (const h of r.intersectObjects(objs, true)) {
+      if (h.object.userData.real) h.object = h.object.userData.real;          // (Nicolas's ray stand-ins)
       const o = h.object; if (!o.isMesh) continue;
       if ([].concat(o.material).every(m => m && (m.depthTest === false || m.transparent && m.opacity < 0.2))) continue;
       if (this.markers.some(m => { for (let q = o; q; q = q.parent) if (q === m.obj) return true; return false; })) continue;
@@ -2930,29 +3159,45 @@ export class Flow {
   // in it below his height (looking straight down from 1.5 m, the first thing hit is above the floor) or it is on the
   // conveyor lane; blocked cells grow by his body's radius. A route is the shortest path over the free cells (A*), pulled
   // straight wherever the way is clear, and he walks it as one smooth curve.
+  // Where Nicolas can stand: a 5 cm grid over the room's floor (inside its walls, up to the conveyor lane). A cell is blocked
+  // when anything is between ankle and hat height (0.1..1.66 m) there; then every cell closer than his body radius R to a
+  // blocked cell or a wall is not free. R = the rigged Santa's own footprint (santa.js: belly + mittens), so his body never
+  // goes into furniture, posts, the fireplace or the tables.
   navGrid() {
     if (this.nav) return this.nav;
-    const C = 0.05, x0 = -1.2, x1 = LANE.x0, z0 = -2.05, z1 = 1.12, R = 0.28;
+    const R = this.santa?.radius || 0.5, C = 0.05;
+    // the room's inside from its wall frame (the old fixed box no longer matched the room); the lane edge is a wall too
+    const shell = this.root?.getObjectByName('WallFrame_merged') || this.root?.getObjectByName('RoomShell');
+    const sb = shell ? new THREE.Box3().setFromObject(shell) : new THREE.Box3(V(-1.2, 0, -2.05), V(0, 0, 1.12));
+    const x0 = sb.min.x, x1 = LANE.x0, z0 = sb.min.z, z1 = sb.max.z;
     const nx = Math.ceil((x1 - x0) / C), nz = Math.ceil((z1 - z0) / C), solid = new Uint8Array(nx * nz);
-    const skip = /^(DecoVine_|Mistletoe_|GLBWIN_|XmasLights|Rug_|DoorLeaf|DoorPanel|DoorThreshold|Table\d)/;
-    const objs = (this.colliders || []).filter(o => !skip.test(o.name));
-    const ray = new THREE.Raycaster(); ray.firstHitOnly = true;
+    const skip = /^(DecoVine_|Mistletoe_|GLBWIN_|XmasLights|Rug_|DoorLeaf|DoorPanel|DoorKnob|DoorThreshold|DoorSnowRamp|Rafter_|Roof)/;
+    const bb = new THREE.Box3(), sz = V();
+    const objs = [], tall = [];
+    for (const o of (this.colliders || [])) {
+      if (skip.test(o.name)) continue;
+      bb.setFromObject(o); bb.getSize(sz);
+      if (Math.max(sz.x, sz.z) > 3 || bb.max.y < 0.1 || bb.min.y > 1.66) continue;           // walls / floor / shell, or out of his height
+      if (bb.max.y > 1.85 && Math.min(sz.x, sz.z) < 0.4) tall.push(bb.clone());                 // posts: a ray from inside them sees nothing
+      else objs.push(o);
+    }
+    const ray = new THREE.Raycaster(); ray.far = 1.8;
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
-      ray.set(V(x0 + (i + 0.5) * C, 1.5, z0 + (k + 0.5) * C), V(0, -1, 0)); ray.far = 1.5;
-      const h = ray.intersectObjects(objs, false)[0];
-      if (h && h.point.y > 0.1) solid[i * nz + k] = 1;
+      const x = x0 + (i + 0.5) * C, z = z0 + (k + 0.5) * C;
+      ray.set(V(x, 1.9, z), V(0, -1, 0));
+      if (ray.intersectObjects(objs, false).some(h => h.point.y > 0.1 && h.point.y < 1.66)) solid[i * nz + k] = 1;
+      else for (const b of tall) if (x > b.min.x - C / 2 && x < b.max.x + C / 2 && z > b.min.z - C / 2 && z < b.max.z + C / 2) { solid[i * nz + k] = 1; break; }
     }
     const n = Math.ceil(R / C), free = new Uint8Array(nx * nz);
     for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
-      let ok = i < nx - n;                                                  // the lane edge (x1) counts as a wall
+      let ok = i >= n && i < nx - n && k >= n && k < nz - n;                  // the walls and the lane edge
       for (let a = -n; ok && a <= n; a++) for (let b = -n; ok && b <= n; b++) {
         if (a * a + b * b > n * n) continue;
-        const ii = i + a, kk = k + b;
-        if (ii < 0 || kk < 0 || kk >= nz || ii < nx && solid[ii * nz + kk]) ok = false;   // the map's edges are the room's walls
+        if (solid[(i + a) * nz + k + b]) ok = false;
       }
       free[i * nz + k] = ok ? 1 : 0;
     }
-    return (this.nav = { C, x0, z0, nx, nz, free });
+    return (this.nav = { C, x0, z0, nx, nz, free, solid, R });
   }
   santaRoute(from, to) {
     const N = this.navGrid(), { C, x0, z0, nx, nz, free } = N;
@@ -2994,8 +3239,9 @@ export class Flow {
     out.push(to.clone());
     return out.filter((p, q) => q === 0 || p.distanceTo(out[q - 1]) > 0.04);
   }
-  santaGo(to, speed = 0.6) {
+  santaGo(to, speed = 0.6, exact = false) {
     const S = this.santa; this.santaWalking = true;
+    if (!exact) to = this.freeSpot(to);                                      // never ends with part of him inside something
     let pts; try { pts = this.santaRoute(S.object.position, to); } catch (e) { console.warn('santaRoute', e); pts = [S.object.position.clone(), to.clone()]; }
     return (S.walkPath ? S.walkPath(pts, { speed }) : S.walkTo(to, { speed }));
   }
@@ -3010,11 +3256,11 @@ export class Flow {
     for (const o of [this.gift, this.env]) this.grab(o, { modes: ['pinch', 'fist'], reach: 0.06 });
     this.gift.userData.home = { pos: a, quat: new THREE.Quaternion() }; this.env.userData.home = { pos: b, quat: new THREE.Quaternion() };
     this.zones.santa = { obj: this.santa ? this.santa.anchors.hands : this.gift, off: V(0, 0, 0), r: 0.3, hover: 0.04 };
-    this.setHint('10 니콜라스에게 전달', '니콜라스가 오고 있어요.');
+    this.setHint('10 Give it to Nicolas', 'Nicolas is on his way.');
     const ready = () => {
       this.santa?.pose('offer');
       this.santaSay('Ho ho ho! I’ll deliver your gift and letter myself. Hand them over!', 5);
-      this.setHint('10 니콜라스에게 전달', '선물과 편지를 하나씩 잡아 니콜라스가 내민 손 위에서 놓아주세요. (PC: 클릭한 채 니콜라스의 손 위로 끌어가 놓기)');
+      this.setHint('10 Give it to Nicolas', 'Grab the gift and the letter one at a time and let go over Nicolas’s outstretched hand. (PC: drag onto his hand and let go)');
       this.setMarkers([this.gift, this.env, { obj: this.santa.anchors.hands, off: V(0, 0, 0) }]);
     };
     const near = this.santa && Math.hypot(this.santa.object.position.x - L.santaGive.x, this.santa.object.position.z - L.santaGive.z) < 0.15;
@@ -3036,7 +3282,7 @@ export class Flow {
       });
     }));
     this.given++;
-    if (this.given === 1) this.toast('하나 더! 남은 것도 니콜라스에게 건네주세요.');
+    if (this.given === 1) this.toast('One more! Hand Nicolas the other one too.');
     if (this.given >= 2) { this.s.step = 'given'; this.setMarkers([]); this.later(1.1, () => this.receive()); }
   }
 
@@ -3044,12 +3290,9 @@ export class Flow {
   receive() {
     this.s.step = 'receivePrep';
     const S = this.santa;
-    const others = Object.keys(RECIPES).filter(k => k !== this.s.recipeId);
-    this.recvId = others[Math.floor(Math.random() * others.length)];
-    const rc = RECIPES[this.recvId];                                           // the LUSH model of that recipe, downloading while Nicolas hands it over
-    this.recvModel = bathBomb(rc.shape).then(m => m && this.prepMelt(m, rc.powder));
+    this.preloadRecv();                                                      // (normally already picked and loaded when the bath bomb was done)
     this.santaSay('Thank you kindly! And, ahem… this one is a gift another Santa sent just for you.', 5.5);
-    this.setHint('다른 산타의 선물', '니콜라스가 뒷주머니에서 무언가를 꺼내요.');
+    this.setHint('A gift from another Santa', 'Nicolas pulls something out of his back pocket.');
     S.pose('pocket');
     this.later(0.9, () => {
       this.recvBox = this.make('giftBox', () => PH.giftBox(this.wrapTexFor(0.11, this.otherWrapKey()), '#bfe6ff'));
@@ -3058,8 +3301,8 @@ export class Flow {
       const p0 = wp(this.recvBox);
       this.tween(0.9, k => { const e = ease.inOut(k); this.recvBox.position.copy(this.group.worldToLocal(p0.clone().lerp(wp(S.anchors.hands, V(0, -0.03, 0)), e))); this.recvBox.scale.setScalar(0.3 + 0.7 * e); },
         () => {
-          this.s.step = 'receive'; this.sfx('arrive'); this.warmStage();
-          this.setHint('다른 산타의 선물이 도착했어요!', '니콜라스가 내민 선물 상자를 손으로 만지거나 잡아서 받아주세요. (PC: 클릭)');
+          this.s.step = 'receive'; this.sfx('arrive'); this.warmStage(); this.prepareLeaving([this.table2, ...this.table2Leaving()]);
+          this.setHint('A gift from another Santa has arrived!', 'Touch or grab the gift box Nicolas is holding out to take it. (PC: click)');
           this.setMarkers([this.recvBox]);
         });
     });
@@ -3073,15 +3316,15 @@ export class Flow {
     this.tweenTo(box, L.hold.clone(), new THREE.Quaternion(), 0.8, () => this.float(box, L.hold));
     this.santa?.pose(null); this.santa?.nod?.();
     // v2: Nicolas stays where he handed it over (he used to walk back across the desk here)
-    this.setHint('수반 테이블', '포장 테이블이 넘어가고, 수반이 있는 테이블이 들어와요.');
-    const rest = this.group.children.filter(o => o !== box && o !== this.hint?.mesh && (() => { const p = wp(o); return p.x > LANE.x0 - 0.1 && p.x < LANE.x1 + 0.05 && p.y > 0.8 && p.y < 1.3 && Math.abs(p.z - LANE.stopZ) < 0.9; })());
+    this.setHint('The basin table', 'The wrapping table slides away and the table with the basin comes in.');
+    const rest = this.table2Leaving(box);
     this.later(1.2, () => {
       this.conv.adopt(this.table2, rest);
       this.runBelt(this.table2, this.table3).then(() => {
         this.s.step = 'basin'; this.basinLive = true; this.basinAudio?.unlock();
         // v2: the box stays floating in front of you; take the ribbon with both hands and pull it apart to open it
         this.untie = { box, armed: null };
-        this.setHint('12 선물 열기', '떠 있는 선물 상자의 리본을 양손으로 잡고 양쪽으로 당겨 풀어주세요. (PC: 리본 클릭)');
+        this.setHint('12 Open the gift', 'Grab the ribbon of the floating gift box with both hands and pull it apart. (PC: click the ribbon)');
         this.setMarkers([{ obj: box, off: V(0, 0.12, 0) }]); this.stageSay('basin');
       });
     });
@@ -3109,7 +3352,7 @@ export class Flow {
     const box = U.box; this.unfloat(box); this.stopTween(box);
     const ph = box.userData.placeholder, bow = ph?.userData.bow, ribbons = ph?.userData.ribbons || [];
     this.basinHaptic(null, 0.5, 60); Foley.rustle?.(wp(box)); this.later(0.25, () => Foley.rustle?.(wp(box)));
-    this.setHint('포장을 여는 중…', '');
+    this.setHint('Unwrapping…', '');
     // the ribbon slips off with a swish: the bow loops spin loose and fall away, the bands slide down and fade
     const parts = [...(bow ? [bow] : []), ...ribbons];
     for (const m of parts) m.traverse(o => { if (o.material) { o.material = o.material.clone(); o.material.transparent = true; } });
@@ -3152,7 +3395,7 @@ export class Flow {
       this.s.step = 'observe';
       const bomb = this.recvBomb, r = RECIPES[this.recvId];
       this.grab(bomb, { modes: ['pinch', 'fist'], reach: 0.06 });
-      this.setHint(`${r.name}`, '배쓰밤을 잡고 물에 넣어 저어보세요.');
+      this.setHint(`${r.name}`, 'Grab the bath bomb, drop it in the water and give it a stir.');
       this.setMarkers([bomb]);
       this.recvOpen = box;
     });
@@ -3217,6 +3460,15 @@ export class Flow {
   }
   // the received bath bomb's materials get the melting shader (shaderfx.js dissolveMaterial; untouched while uMelt = 0) and are
   // warmed up right away, so the first frame of melting doesn't stall
+  // v2 perf: the other Santa's gift (a different recipe) is picked while you write the letter, and its LUSH model is
+  // downloaded, prepared for melting and warmed up then, not when Nicolas hands it over
+  preloadRecv() {
+    if (this.recvId) return;
+    const others = Object.keys(RECIPES).filter(k => k !== this.s.recipeId);
+    this.recvId = others[Math.floor(Math.random() * others.length)];
+    const rc = RECIPES[this.recvId];
+    this.recvModel = bathBomb(rc.shape).then(m => m && this.prepMelt(m, rc.powder));
+  }
   prepMelt(m, color) {
     const uni = dissolveUniforms(color);
     m.updateMatrixWorld(true);
@@ -3241,24 +3493,24 @@ export class Flow {
     const P = this.santaPath;
     // v2: on the way out he stops at the fireplace and wonders about the chimney (the Santa way out) ... then thinks better
     // of it and takes the door after all
-    const fire = L.chimney.clone(), spot = V(fire.x + 0.55, 0, fire.z);
+    const fire = L.chimney.clone(), spot = this.freeSpot(V(fire.x + 0.55, 0, fire.z), 0.35);   // a good step back from the fireplace
     const pause = (s) => new Promise(res => this.later(s, res));
     const bye = this.voiceOf('Well, I’d best be off. So many gifts to deliver! Merry Christmas, little fairy! Ho ho ho!');
     this.later(Math.max(4.2, (bye?.d ?? 0) - 2.5), () => {
       S.wave(false);
       this.santaWalking = true;
-      this.santaGo(spot, 0.55)
+      this.santaGo(spot, 0.55, true)
         .then(() => { this.santaWalking = false; this.santaLook = fire.clone().add(V(0, 0.6, 0)); return S.turnTo(fire, 0.6); })
         .then(() => new Promise(res => { const w = () => this.voicePlaying() ? this.later(0.1, w) : res(); w(); }))   // lets him finish his goodbye
         .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); const l = 'Hmm... the chimney would be the quickest way out, wouldn’t it?'; this.santaSay(l, 3.6); return pause(Math.max(3.8, (this.voiceOf(l)?.d ?? 0) + 0.3)); })
         .then(() => { S.lookUp?.(0.5); this.fx.emit(fire.clone().add(V(0, 0.25, 0)), { color: '#bfb7ad', count: 14, speed: 0.12, gravity: -0.25, life: 1.4, kind: 'dust', size: 1.6 }); return pause(1.4); })
         .then(() => { S.pose(null); S.lookUp?.(0); this.santaLook = null; S.setExpression?.('happy'); return S.turnTo(this.headPos(), 0.5); })
         .then(() => { const l = 'Ho ho ho! No, no… not with this belly. The door it is!'; this.santaSay(l, 3.6); return pause(Math.max(3.8, (this.voiceOf(l)?.d ?? 0) + 0.3)); })
-        .then(() => { this.santaWalking = true; return this.santaGo(P.via[1]); })
+        .then(() => { this.santaWalking = true; return this.santaGo(P.via[1], 0.6, true); })   // (just inside the doorway)
         .then(() => {
         this.creak();
         const d = this.door;
-        if (d) { const q0 = this.doorQ0, q1 = q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), this.doorOpen));
+        if (d) { const q0 = this.doorQ0, q1 = q0.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), -this.doorOpen));   // out: the door swings outward, away from him
           this.tween(1.1, k => d.quaternion.slerpQuaternions(q0, q1, ease.inOut(k))); }
         return new Promise(res => this.later(0.9, res));
       }).then(() => S.walkTo(P.start, { via: P.via[0], speed: 0.6 }))
@@ -3311,7 +3563,7 @@ export class Flow {
       g.fillText(LABEL, P.W / 2, P.H / 2 + 6);
       P.buttons.push({ id: 'restart', x: 0, y: 0, w: P.W, h: P.H });
     } });
-    const m = pnl.mesh; m.material.depthTest = false; m.renderOrder = 10000;
+    const m = pnl.mesh; m.material.depthTest = false; m.material.transparent = true; m.renderOrder = 10000;
     m.position.copy(this.viewFront(0.7)); m.quaternion.copy(this.viewFrame().q); this.scene.add(m);
     this.follow(m, { dist: 0.7, yOff: 0, speed: 3 });
     this.panels.push(pnl); this.garden?.blockers.push(m);
@@ -3326,7 +3578,7 @@ export class Flow {
     if (this.menu) return;
     this.vol ||= { bgm: 3, sfx: 4 };
     const pnl = this.menu = new Panel({ w: 0.44, h: 0.40, px: 1000, name: 'GameMenu', draw: (g, P) => this.drawMenu(g, P) });
-    const m = pnl.mesh; m.material.depthTest = false; m.renderOrder = 10000; m.visible = false; this.scene.add(m);
+    const m = pnl.mesh; m.material.depthTest = false; m.material.transparent = true; m.renderOrder = 10000; m.visible = false; this.scene.add(m);
     this.panels.push(pnl); this.garden?.blockers.push(m);
     // the first guide gets its own, larger chalkboard
     this.menuMain = pnl;
@@ -3351,7 +3603,7 @@ export class Flow {
       g.beginPath(); g.arc(0, 0, 42, 0, Math.PI * 2); g.fill(); g.beginPath(); g.arc(0, 0, 18, 0, Math.PI * 2); g.fillStyle = '#080808'; g.fill(); g.restore();
       P.buttons.push({ id: 'menu', x: 0, y: 0, w: P.W, h: P.H });
     } });
-    gear.mesh.visible = false; gear.mesh.renderOrder = 9999; gear.mesh.material.depthTest = false; this.scene.add(gear.mesh); this.panels.push(gear);
+    gear.mesh.visible = false; gear.mesh.renderOrder = 9999; gear.mesh.material.depthTest = false; gear.mesh.material.transparent = true; this.scene.add(gear.mesh); this.panels.push(gear);
     this.audioMaster();
   }
   // one master gain for the sound effects (everything on the shared audio context except the music), so 효과음 can be turned down
@@ -3380,13 +3632,13 @@ export class Flow {
     const title = (t, sub) => { P.text(t, W / 2, 70, { size: 62, weight: 700, color: white, align: 'center' }); if (sub) P.text(sub, W / 2, 152, { size: 32, color: soft, align: 'center' }); };
     const bw = W - 280, bx = 140, bh = 112;
     if (v === 'main') {
-      title('메뉴', '게임은 잠시 멈춰 있어요');
-      this.chalkButton(P, 'resume', bx, 232, bw, bh, '계속하기');
-      this.chalkButton(P, 'restart', bx, 370, bw, bh, '처음부터 다시 시작');
-      this.chalkButton(P, 'settings', bx, 508, bw, bh, '설정');
-      this.chalkButton(P, 'quit', bx, 646, bw, bh, '게임 종료');
+      title('Menu', 'The game is paused');
+      this.chalkButton(P, 'resume', bx, 232, bw, bh, 'Resume');
+      this.chalkButton(P, 'restart', bx, 370, bw, bh, 'Restart from the beginning');
+      this.chalkButton(P, 'settings', bx, 508, bw, bh, 'Settings');
+      this.chalkButton(P, 'quit', bx, 646, bw, bh, 'Quit game');
     } else if (v === 'settings') {
-      title('설정', '소리 크기');
+      title('Settings', 'Volume');
       const row = (y, label, key) => {
         P.text(label, 130, y + 28, { size: 42, weight: 700, color: white });
         this.chalkButton(P, key + '-', 365, y, 100, 100, '−', 56);
@@ -3396,8 +3648,8 @@ export class Flow {
         }
         this.chalkButton(P, key + '+', 800, y, 100, 100, '+', 56);
       };
-      row(250, '배경음악', 'bgm'); row(400, '효과음', 'sfx');
-      this.chalkButton(P, 'back', bx, 646, bw, bh, '돌아가기');
+      row(250, 'Music', 'bgm'); row(400, 'Effects', 'sfx');
+      this.chalkButton(P, 'back', bx, 646, bw, bh, 'Back');
     }
   }
   // a button on the chalkboard: black, a hand-drawn white chalk outline (a few loose strokes), white type
@@ -3422,25 +3674,25 @@ export class Flow {
     const W = P.W, H = P.H, white = '#f4f1ea', soft = 'rgba(244,241,234,.72)';
     const bt = this._introBoard ||= boardTexture(W, H / W);
     g.drawImage(bt.image, 0, 0, W, H);
-    P.text('시작하기 전에', W / 2, 70, { size: 62, weight: 700, color: white, align: 'center' });
-    P.text('컨트롤러 없이 맨손으로 해요', W / 2, 150, { size: 34, color: soft, align: 'center' });
+    P.text('Before you start', W / 2, 100, { size: 62, weight: 700, color: white, align: 'center' });
+    P.text('No controllers needed, just your hands', W / 2, 185, { size: 34, color: soft, align: 'center' });
     // the left of each row is left empty: the 3D chalk hands of the motion-guide panel loop the motion there (introHands)
-    const rows = [['메뉴', '왼손 손바닥 보기 → 톱니 터치'], ['잡기', '엄지 + 검지로 집기'], ['멀리 잡기', '가리킨 채 집기']];
+    const rows = [['Menu', 'Left palm up → tap the gear'], ['Grab', 'Pinch with thumb + index finger'], ['Reach', 'Point, then pinch']];
     let y = INTRO_ROW_Y0;
     for (const [i, [t, d]] of rows.entries()) {
       P.text(t, 330, y + 10, { size: 54, weight: 700, color: white });
-      if (i === 0 && this.introGearTried) P.text('✓ 잘했어요', W - 70, y + 14, { size: 40, weight: 700, color: '#ffd9a8', align: 'right' });
+      if (i === 0 && this.introGearTried) P.text('✓ Nice!', W - 70, y + 14, { size: 40, weight: 700, color: '#ffd9a8', align: 'right' });
       P.text(d, 330, y + 82, { size: 36, color: soft });
       y += INTRO_ROW_DY;
     }
     // the start button: the same START image as under the title screen logo (assets/ui/start-button.png, 480 x 223)
     const img = this._startImg ||= Object.assign(new Image(), { src: 'assets/ui/start-button.png', onload: () => this.menuIntro?.redraw() });
-    const bh = 170, bw = Math.round(bh * 480 / 223), bx = (W - bw) / 2, by = H - 215;
+    const bh = 150, bw = Math.round(bh * 480 / 223), bx = (W - bw) / 2, by = H - 240;
     if (img.complete && img.naturalWidth) g.drawImage(img, bx, by, bw, bh);
     P.buttons.push({ id: 'go', x: bx, y: by, w: bw, h: bh });
   }
   openMenu(view = 'main') {
-    this.initMenu();
+    this.initMenu(); this.menuLive = true;
     if (this.menuOpen && this.menuView === view) return;
     this.menu.mesh.visible = false; this.menu = view === 'intro' ? this.menuIntro : this.menuMain;
     this.menuView = view; this.menuOpen = true; this.menu.redraw();
@@ -3524,8 +3776,8 @@ export class Flow {
   }
   // per frame: controller buttons, the wrist gear
   updateMenu(dt) {
-    if (!this.menu && this.s.step === 'dark') return;
-    this.initMenu();
+    if (!this.menuLive && this.s.step === 'dark') return;  // (the menu is built on the title screen now; it comes alive with the game)
+    this.menuLive = true; this.initMenu();
     if (this.dimSphere) {
       const d = this.dimSphere, mt = d.material; mt.opacity += (this.dimTarget - mt.opacity) * Math.min(1, dt * 4);
       d.visible = mt.opacity > 0.005; if (d.visible) d.position.copy(this.headPos());
@@ -3573,7 +3825,7 @@ export class Flow {
     // v2: the full mortar in hand: show where it goes (ring + arrow on the mold, the pour-tilt hand guide)
     if (o === this.mortar && this.s.step === 'pour') {
       this.setMarkers([this.mold]); this.setGuide('pour');
-      this.setHint('06 틀에 붓기', '절구를 틀 위로 가져가서, 손목을 돌려 기울이면 가루가 부어져요.');
+      this.setHint('06 Pour into the mold', 'Bring the mortar over the mold and turn your wrist to tilt it and pour the powder.');
     }
   }
   // the sound of picking it up: glass + liquid, rustle, wood, fruit, stone, metal
@@ -3595,19 +3847,19 @@ export class Flow {
     if ((ING[id]?.action === 'cutSqueeze' && (o === this.fruits[id])) || (id === 'ginger' && !o.userData.squeeze)) {
       if (this.over(o, this.zones.board)) {
         if (!this.needed().includes(id)) { this.warnWrong(id); return this.homeOrFloat(o); }
-        if (this.board.userData.item && this.board.userData.item !== o) { this.toast('도마 위에 이미 재료가 있어요'); return this.homeOrFloat(o); }
+        if (this.board.userData.item && this.board.userData.item !== o) { this.toast('There’s already something on the cutting board'); return this.homeOrFloat(o); }
         this.board.userData.item = o; o.userData.onBoard = true;
         this.tweenTo(o, wp(this.board, V(0, 0.024, 0)), new THREE.Quaternion(), 0.3);
-        this.setHint('04 손질 · 자르기', `칼꽂이에서 칼을 뽑아 ${ING[id].name} 위로 한 번 내려주세요. (PC: 칼을 클릭한 채 Space)`);
+        this.setHint('04 Prep · Cut', `Pull the knife from the block and bring it down once on the ${ING[id].name}. (PC: hold the knife and press Space)`);
         this.setMarkers([this.knife]); if (this.s.step === 'naturals') this.setGuide('cut');
         return;
       }
-      if (this.over(o, this.zones.mortar)) { if (!this.needed().includes(id)) this.warnWrong(id); else this.toast('먼저 도마 위에서 칼로 손질해주세요'); }
+      if (this.over(o, this.zones.mortar)) { if (!this.needed().includes(id)) this.warnWrong(id); else this.toast('Prep it with the knife on the cutting board first'); }
       return this.homeOrFloat(o);
     }
     // things that go into the mortar
     if (o.userData.squeeze || (ING[id]?.action === 'pour') || o.userData.breakable) {
-      if (o.userData.breakable && !o.userData.broken) { if (this.over(o, this.zones.mortar) && !this.needed().includes(id)) { this.warnWrong(id); return this.homeOrFloat(o); } if (this.over(o, this.zones.mortar)) this.toast(ING[id].action === 'tear' ? '양손으로 찢어서 넣어주세요 (PC: Space)' : '양손으로 부러뜨려서 넣어주세요 (PC: Space)'); return this.homeOrFloat(o); }
+      if (o.userData.breakable && !o.userData.broken) { if (this.over(o, this.zones.mortar) && !this.needed().includes(id)) { this.warnWrong(id); return this.homeOrFloat(o); } if (this.over(o, this.zones.mortar)) this.toast(ING[id].action === 'tear' ? 'Tear it with both hands, then add it (PC: Space)' : 'Snap it with both hands, then add it (PC: Space)'); return this.homeOrFloat(o); }
       if (o.userData.squeeze && this.over(o, this.zones.mortar)) { if (this.addToMortar(o, id)) { this.cleanupPair(o); return; } }
       if (this.bottles[id] === o && o.userData.home) return this.goHome(o, 0.45);   // a bottle snaps back to its own spot on the shelf
       return this.homeOrFloat(o);
@@ -3743,6 +3995,9 @@ export class Flow {
     for (const x of [...this.timers]) { x.t -= dt; if (x.t <= 0) { this.timers.splice(this.timers.indexOf(x), 1); x.fn(); } }
     for (const x of [...this.tweens]) { x.t += dt; const k = Math.min(1, x.t / x.dur); x.upd(k); if (k >= 1) { this.tweens.splice(this.tweens.indexOf(x), 1); x.done?.(); } }
     this.conv?.update(dt);
+    const bl = this.basinLight;                            // the basin's candle glow is on while table 3 is there
+    if (bl && bl.visible !== !!this.table3?.visible) bl.visible = !!this.table3?.visible;
+    if (bl?.visible) bl.position.copy(bl.userData.local).applyMatrix4(bl.userData.frame.matrixWorld);
     this.warmTick();
     for (const d of this.drawers) {
       if (d.ds && d.ds.t > 0.12 && !(d.item && d.item.parent)) this.spawnDrawerItem(d);   // an open drawer holds its ingredient
@@ -3788,8 +4043,11 @@ export class Flow {
         const wet = o === this.recvBomb && this.basinLive ? this.basinRayHit(ray) : null;   // PC: the bath bomb over the water goes in and stirs
         if (wet) p = wet.setY(wet.y - 0.012);
         else for (const z of Object.values(this.zones)) if (z.obj?.visible !== false && this.over(o, z) && o !== z.obj) { p = this.zonePoint(z).add(V(0, z.hover || 0.12, 0)); break; }
-        if (o === this.pestle && this.pestleDip) { this.pestleDip = Math.max(0, this.pestleDip - dt * 1.6); const t = (1 - this.pestleDip) * Math.PI * 2, r = 0.035 * Math.sin(this.pestleDip * Math.PI);   // PC: one stirring circle
-          p.x += Math.cos(t) * r; p.z += Math.sin(t) * r; p.y -= Math.min(1, this.pestleDip * 4) * 0.03; }
+        // PC: an oil bottle tipped over the mortar swings round its base; keep its mouth (where the stream leaves) over the bowl
+        if (LIQUID[o.userData.ing] && this.bottles?.[o.userData.ing] === o && this.over(o, this.zones.mortar)) {
+          const m = V(0, 0.148, 0).applyQuaternion(o.getWorldQuaternion(new THREE.Quaternion())); p.x -= m.x * 0.85; p.z -= m.z * 0.85;
+        }
+        if (o === this.pestle && this.pestleDip) { this.pestleDip = Math.max(0, this.pestleDip - dt * 3.2); p.y -= Math.sin(this.pestleDip * Math.PI) * 0.08; }   // PC: one strike down into the bowl and back up
         const cur = wp(o); cur.lerp(p, 1 - Math.exp(-dt * 14)); o.position.copy(this.group.worldToLocal(cur));
         this.tiltAmt += ((this.tiltKey ? 1 : 0) - this.tiltAmt) * Math.min(1, dt * 6);
         const camYaw = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ').y;
@@ -3806,7 +4064,6 @@ export class Flow {
     if (this.renderer.xr.isPresenting) this.updateTouch(dt);
     this.basinTick(dt);
     this.updateNotice(dt);
-    const sv = this._stir || [false, 0, null]; this._stir = null; this.stirSnd.update(dt, ...sv);
     this.fx.update();
   }
   continuous(dt) {
@@ -3815,14 +4072,27 @@ export class Flow {
     for (const b of Object.values(this.bottles)) {
       if (!this.held(b)) continue;
       const id = b.userData.ing;
-      if (this.tilted(b) && this.over(b, this.zones.mortar)) {
+      // an oil pours where its stream lands: in a headset, the bottle's mouth (not its middle) has to be over the mortar
+      const mz = this.zones.mortar, overM = LIQUID[id] && b.userData.holder !== 'mouse'
+        ? (m => { const c = this.zonePoint(mz); return Math.hypot(m.x - c.x, m.z - c.z) < mz.r * 1.2 && m.y > c.y - 0.04 && m.y < c.y + 0.5; })(wp(b, V(0, 0.148, 0)))
+        : this.over(b, mz);
+      if (this.tilted(b) && overM) {
         b.userData.pourT = (b.userData.pourT || 0) + dt; (id === 'coconutOil' ? Foley.gurgle : Foley.sand)(wp(b, V(0, 0.11, 0)));   // oil gurgles, powders hiss
-        if (Math.random() < 0.7) this.fx.emit(wp(b, V(0, 0.11, 0)), { color: ING[id].color, count: 2, speed: 0.15, gravity: 1.5, life: 0.5, dir: V(0, -1, 0), spread: 0.4, kind: 'dust', size: 0.7 });
+        if (LIQUID[id]) {                                                     // oils: the bottle pack's stream of drops from the mouth
+          const up = V(0, 1, 0).applyQuaternion(b.getWorldQuaternion(new THREE.Quaternion()));
+          this.stream.pour(dt, wp(b, V(0, 0.148, 0)), up, THREE.MathUtils.clamp((0.45 - up.y) / 0.9, 0, 1) * 0.8 + 0.2, LIQUID[id]);
+        } else if (Math.random() < 0.7) this.fx.emit(wp(b, V(0, 0.11, 0)), { color: ING[id].color, count: 2, speed: 0.15, gravity: 1.5, life: 0.5, dir: V(0, -1, 0), spread: 0.4, kind: 'dust', size: 0.7 });
         if ((id === 'fairySugar' || id === 'starDust') && Math.random() < 0.5)   // magic powders sparkle on the way down
           this.fx.emit(wp(b, V(0, 0.11, 0)), { color: id === 'starDust' ? '#fff3b0' : '#ffffff', count: 1, speed: 0.12, gravity: 0.9, life: 0.8, dir: V(0, -1, 0), spread: 0.6, kind: 'spark', size: 0.6 });
         if (b.userData.pourT > 1.0) { b.userData.pourT = 0; if (this.addToMortar(null, id)) { /* bottle stays in hand */ } }
       } else b.userData.pourT = 0;
     }
+    if (this.stream.drops.length) {                                          // the drops in the air run on into the mortar
+      const z = this.zones.mortar, c = this.zonePoint(z);
+      this.stream.update(dt, { p: c.setY(c.y - 0.035), r: z.r * 0.8 }, (p, col) => {
+        if (Math.random() < 0.35) this.fx.emit(p, { color: '#' + col.getHexString(), count: 2, speed: 0.12, gravity: 1.2, life: 0.3, dir: V(0, 1, 0), spread: 0.8, kind: 'drop', size: 0.5 });
+      });
+    } else if (this.stream.mesh.visible) this.stream.update(dt);
     if (this.draw) this.updateDraw();                                        // a hand drawing the knife out of its block
     // knife touching what lies on the board (XR)
     if (this.held(this.knife) && this.knife.userData.holder !== 'mouse' && this.board.userData.item) {
@@ -3839,21 +4109,14 @@ export class Flow {
       const h = o.userData.holder; if (!h || h === 'mouse' || !o.userData.breakable || o.userData.broken) continue;
       for (const s of this.garden.hands) if (s !== h && s.connected && (s.pinch || s.fist) && s.point.distanceTo(wp(o)) < 0.1) { this.breakItem(o); break; }
     }
-    // XR: the pestle tip stirs round the mortar like a cauldron: every full turn (either direction) counts as one stir
+    // XR: the pestle is pounded straight down into the mortar: the tip coming down fast into the bowl counts one strike;
+    // it has to be lifted back up out of the bowl before the next one counts (no counting by wiggling inside the bowl)
     if (st === 'pound' && this.held(this.pestle) && this.pestle.userData.holder !== 'mouse') {
       const u = this.pestle.userData, tip = wp(this.pestle), c = this.zonePoint(this.zones.mortar);
-      const dx = tip.x - c.x, dz = tip.z - c.z, r = Math.hypot(dx, dz);
-      const inBowl = r < 0.085 && tip.y < c.y + 0.03;
-      const stirV = u.stirTip ? tip.distanceTo(u.stirTip) / Math.max(dt, 1e-3) : 0; u.stirTip = tip.clone();
-      this._stir = [inBowl && r > 0.008, stirV, c];
-      if (inBowl && r > 0.008) {
-        const a = Math.atan2(dz, dx);
-        if (u.stirLast != null) { let d = a - u.stirLast; d = Math.atan2(Math.sin(d), Math.cos(d));
-          if (Math.sign(d) !== Math.sign(u.stirA || 0) && Math.abs(u.stirA || 0) < Math.PI * 0.5) u.stirA = 0;   // changed direction early: start the turn again
-          u.stirA = (u.stirA || 0) + d;
-          if (Math.abs(u.stirA) >= Math.PI * 2) { u.stirA = 0; this.pound(); } }
-        u.stirLast = a;
-      } else u.stirLast = null;
+      const vy = u.lastTip ? (tip.y - u.lastTip.y) / Math.max(dt, 1e-3) : 0; u.lastTip = tip;
+      const inBowl = Math.hypot(tip.x - c.x, tip.z - c.z) < 0.085 && tip.y < c.y + 0.005;
+      if (u.armed !== false && inBowl && vy < -0.2) { u.armed = false; this.pound(); }
+      if (tip.y > c.y + 0.035) u.armed = true;
     }
     // mortar tipped over the mold
     if (st === 'pour' && this.held(this.mortar)) {
@@ -3903,4 +4166,4 @@ export class Flow {
 }
 
 export function startFlow(ctx) { return new Flow(ctx); }
-export { PH };   // (tests build placeholder props with it)
+export { PH, L, LANE };   // (tests build placeholder props with it; L / LANE: the santa clearance check)

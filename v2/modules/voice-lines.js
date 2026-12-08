@@ -17,10 +17,6 @@ export const VOICE_LINES = {
   "f": "Sound/Voice/lines/naturals.mp3",
   "d": 6.74
  },
- "That’s everything! Give the mortar five good stirs with the pestle, just like a cauldron. Ho ho!": {
-  "f": "Sound/Voice/lines/pound.mp3",
-  "d": 7.3
- },
  "My, what a fine powder! Tip the mortar and pour it into the mold.": {
   "f": "Sound/Voice/lines/pour.mp3",
   "d": 5.74
@@ -80,5 +76,9 @@ export const VOICE_LINES = {
  "Ho ho ho! No, no… not with this belly. The door it is!": {
   "f": "Sound/Voice/lines/door.mp3",
   "d": 7.18
+ },
+ "That’s everything! Now pound it five times with the pestle. Thump, thump! Ho ho!": {
+  "f": "Sound/Voice/lines/pound.mp3",
+  "d": 7.75
  }
 };

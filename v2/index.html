@@ -69,25 +69,25 @@
 <body>
 <div id="app"></div>
 
-<div id="loading"><div style="color:#ffd9a8;font-size:14px">작업실 불러오는 중…</div><div id="bar"><i></i></div></div>
+<div id="loading"><div style="color:#ffd9a8;font-size:14px">Loading the workshop…</div><div id="bar"><i></i></div></div>
 
 <div id="hud">
   <div class="panel">
-    <h1>Santa Attic · 1인칭</h1>
+    <h1>Santa Attic · First person</h1>
     <div class="row" id="cams"></div>
-    <label class="slider">밝기 <input id="exp" type="range" min="0.2" max="3" step="0.05" value="1.23"><b id="expv">1.23</b></label>
-    <label class="slider">블룸 <input id="blm" type="range" min="0" max="0.8" step="0.02" value="0.16"><b id="blmv">0.16</b></label>
-    <label class="slider">조명 <input id="lit" type="range" min="0.2" max="3" step="0.05" value="1"><b id="litv">1.00</b></label>
+    <label class="slider">Brightness <input id="exp" type="range" min="0.2" max="3" step="0.05" value="1.23"><b id="expv">1.23</b></label>
+    <label class="slider">Bloom <input id="blm" type="range" min="0" max="0.8" step="0.02" value="0.16"><b id="blmv">0.16</b></label>
+    <label class="slider">Lights <input id="lit" type="range" min="0.2" max="3" step="0.05" value="1"><b id="litv">1.00</b></label>
     <div class="row" style="margin-top:8px">
-      <button id="mode" aria-pressed="true">1인칭 걷기</button>
-      <button id="shadows" aria-pressed="false">그림자</button>
-      <button id="music" aria-pressed="true">음악</button>
+      <button id="mode" aria-pressed="true">Walk</button>
+      <button id="shadows" aria-pressed="false">Shadows</button>
+      <button id="music" aria-pressed="true">Music</button>
     </div>
   </div>
 </div>
 <div id="start">
   <img class="logo" src="assets/ui/dear-stranger-logo.png" alt="Dear Stranger">
-  <button id="startBtn" type="button" disabled aria-label="시작하기"><img src="assets/ui/start-button.png" alt="START"></button>
+  <button id="startBtn" type="button" disabled aria-label="Start"><img src="assets/ui/start-button.png" alt="START"></button>
 </div>
 <div id="cross"></div>
 <div id="toast"></div>
@@ -133,6 +133,7 @@ import * as THREE from 'three';
 await window.herbsReady; await window.mugReady; await window.drawersReady; await window.turntableReady; await window.propsReady; await window.kitchenReady;
 const { HerbGarden, MugModule, DrawerSet, Turntable, Jukebox, Prop } = window;
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { expandRoom } from './modules/room-expand.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -202,10 +203,10 @@ const B2T = (p) => new THREE.Vector3(p[0], p[2], -p[1]);
 
 // spawn points (eye position + look target, from the Blender cameras)
 const VIEWS = {
-  '시작 위치': { pos:[1.07, 0.0, 1.60], target:[-0.5, 0.08, 1.05] },
-  '창문':     { pos:[0.45, 0.05, 1.50], target:[-1.05, 0.03, 1.55] },
-  '벽난로':   { pos:[0.15, 0.42, 1.55], target:[-0.52, 1.45, 0.72] },
-  '옷걸이':   { pos:[1.55, 0.70, 1.45], target:[1.92, 1.98, 1.10] }
+  'Start': { pos:[1.07, 0.0, 1.60], target:[-0.5, 0.08, 1.05] },
+  'Window':   { pos:[0.45, 0.05, 1.50], target:[-1.05, 0.03, 1.55] },
+  'Fireplace': { pos:[0.15, 0.42, 1.55], target:[-0.52, 1.45, 0.72] },
+  'Coat rack': { pos:[1.55, 0.70, 1.45], target:[1.92, 1.98, 1.10] }
 };
 
 const P = {
@@ -620,6 +621,7 @@ const SPACE_LAYOUT = (() => {
 })();
 const fireLevel = { k: 1 };
 const ROOM_DZ = +(new URLSearchParams(location.search).get('dz') ?? 0.55);
+let roomX = { map: p => p, D: 0, SD: 0 };      // set by expandRoom (onRoom)
 const PLAY_AREA = new Set(['Desk', 'Cube008', 'Cube009', 'Cube010', 'Cube023', 'Cube026', 'Cube002', 'Cube024', 'HerbTray002', 'HerbTray',
   'MaterialDrawer', 'MugCup', 'BookShelf', 'ChristmasRug', 'CTRL_Mistletoe', 'DeskSpot', 'DeskSpot001', 'Table2_Wrapping', 'Table3_Basin']);
 function onRoom(gltf) {
@@ -630,6 +632,8 @@ function onRoom(gltf) {
   // their world spot. ?dz=0.4 tries another amount (metres; 0 = as before).
   for (const c of [...root.children]) if (!PLAY_AREA.has(c.name)) c.position.z += ROOM_DZ;
   root.updateMatrixWorld(true);
+  // v2: the room is 1 m wider to the front, left and right (back wall stays), bigger frosted window (modules/room-expand.js)
+  roomX = expandRoom(THREE, root, PLAY_AREA);
 
   // glTF brings the punctual lights in; thin them out so the shader stays sane
   const lights = [];
@@ -665,7 +669,7 @@ function onRoom(gltf) {
   for (const a of (LITE ? [] : AREA)) {                 // RectAreaLights are expensive: desktop only
     const L = new THREE.RectAreaLight(new THREE.Color().setRGB(1.0, 0.62, 0.38, THREE.LinearSRGBColorSpace),
                                       a.watts * 0.86, a.w, a.h);
-    L.position.copy(B2T(a.pos)); L.position.z += ROOM_DZ;
+    L.position.copy(B2T(a.pos)); L.position.z += ROOM_DZ; L.position.copy(roomX.map(L.position));
     L.lookAt(L.position.clone().add(B2T(a.dir)));
     L.userData.baseIntensity = L.intensity;
     rectLights.push(L);
@@ -817,7 +821,7 @@ function onRoom(gltf) {
     inst.frustumCulled = false; scene.add(inst);
   }, e => showErr('trees.glb: ' + e.message))).catch(e => showErr('trees.glb: ' + e.message));
   const snowLayers = [   // [count, xRange, yRange, zRange, dotSize, fallSpeed, opacity]
-    [LITE ? 600 : 1400, [-6, -1.25], [-1, 4], [-3.5, 3.5], 0.03, 0.3, 0.85],
+    [LITE ? 600 : 1400, [-6 - roomX.D, -1.25 - roomX.D], [-1, 4], [-4.5, 4.5], 0.03, 0.3, 0.85],
     [LITE ? 700 : 1800, [-26, -6],   [-1, 11], [-14, 14],  0.16, 0.9, 0.6]
   ].map(([N, X, Y, Z, size, v, op]) => {
     const P = new Float32Array(N * 3), S = new Float32Array(N);
@@ -912,9 +916,20 @@ function onRoom(gltf) {
   // tree: 0.12 into the room, then 0.15 to the player's RIGHT (player faces -x, right = Blender +y = three -z): net three z -0.03
   ['CTRL_tree', 'CTRL_gifts', 'TreeGlow', 'TreeTop', 'TreeAccent0', 'TreeAccent1', 'TreeAccent2']
     .forEach(n => { const o = root.getObjectByName(n); if (o && o.parent === root) o.position.z -= 0.03; });
+  // v2: the tree (with its gifts and the reindeer, index below) goes into the back-right corner (behind the player, to the
+  // right): TREE_DZ toward the right wall, so its lowest branches just reach it. The coat rack that hung in that corner moves
+  // to the back wall where the tree stood (turned to face the room, a little higher so it clears the turntable).
+  const TREE_DZ = -1.05;
+  ['CTRL_tree', 'CTRL_gifts', 'TreeGlow', 'TreeTop', 'TreeAccent0', 'TreeAccent1', 'TreeAccent2']
+    .forEach(n => { const o = root.getObjectByName(n); if (o && o.parent === root) o.position.z += TREE_DZ; });
+  const RACK_M = (() => {   // world: right wall (z -1.51 - SD) at x 1.90 -> back wall (x 2.72) at z -0.45, 0.40 up, turned -90 deg
+    const c0 = new THREE.Vector3(1.90, 0, -1.51 - roomX.SD), c1 = new THREE.Vector3(2.72, 0.40, -0.45);
+    return new THREE.Matrix4().makeTranslation(c1.x, c1.y, c1.z).multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2)).multiply(new THREE.Matrix4().makeTranslation(-c0.x, -c0.y, -c0.z)); })();
+  { const o = root.getObjectByName('CTRL_CoatRack'); if (o && o.parent === root) { root.updateMatrixWorld(true);
+    const R = root.matrixWorld, Ri = R.clone().invert(); o.updateMatrix(); o.applyMatrix4(Ri.clone().multiply(RACK_M).multiply(R)); } }
   // door: closed by default (the leaf's pivot is its hinge, so zero rotation = shut). Kept dynamic so it can be animated later.
   const doorLeaf = root.getObjectByName('DoorLeaf');
-  if (doorLeaf) { doorLeaf.quaternion.identity(); doorLeaf.matrixAutoUpdate = true; doorLeaf.userData.dynamic = true; window.doorLeaf = doorLeaf; }
+  if (doorLeaf) { doorLeaf.quaternion.copy(doorLeaf.userData.closedQ || new THREE.Quaternion()); doorLeaf.matrixAutoUpdate = true; doorLeaf.userData.dynamic = true; window.doorLeaf = doorLeaf; }
   // ---- bookshelf: back to where it was (whole shelf 0.20 up, like the desk), and ONLY the first floor's ceiling comes down by
   // SHELF_DROP. So: the shelf bottom, its position and its contact with the desk are exactly as before; the 2nd-floor board is at
   // 0.90 - SHELF_DROP, the boards above follow. The shelf is one 40-vertex box mesh: vertices below y=0.3 (bottom slab) move
@@ -1029,8 +1044,8 @@ function onRoom(gltf) {
     jukebox.setPosition(new THREE.Vector3(TB.x, tableTop + 0.1, TB.z));                          // the music comes out of the turntable
     const c = bookBox.getCenter(new THREE.Vector3()), boardY = bookBox.min.y - 0.03;            // 3rd floor, left part (where the books were)
     new Prop(scene, 'angel', { scale: 0.30, position: new THREE.Vector3(c.x, boardY, c.z), rotationY: face(c.x, c.z), grab: true, garden });
-    new Prop(scene, 'snow', { scale: 0.32, position: new THREE.Vector3(2.25, 1.55, -1.955 + ROOM_DZ), rotationY: face(2.25, -1.955 + ROOM_DZ), garden });   // coat-rack board top y=1.55
-    new Prop(scene, 'deer', { scale: 0.45, position: new THREE.Vector3(1.95, 0.012, -0.40 + ROOM_DZ), rotationY: face(1.95, -0.40 + ROOM_DZ), garden });   // tree centre is at Blender y 1.23, its front edge ~0.46
+    { const sp = new THREE.Vector3(2.25, 1.55, -1.955 + ROOM_DZ - roomX.SD).applyMatrix4(RACK_M); new Prop(scene, 'snow', { scale: 0.32, position: sp, rotationY: face(sp.x, sp.z), garden }); }   // coat-rack board top y=1.55
+    new Prop(scene, 'deer', { scale: 0.45, position: new THREE.Vector3(1.95, 0.012, -0.40 + ROOM_DZ + TREE_DZ), rotationY: face(1.95, -0.40 + ROOM_DZ + TREE_DZ), garden });   // tree centre is at Blender y 1.23, its front edge ~0.46
     // bottles, lemon and knife (kitchen.js) are built by the flow (modules/flow.js) so they can be poured and cut there
     const go = () => jukebox.start();
     ['pointerdown', 'keydown'].forEach(ev => addEventListener(ev, go, { passive: true }));
@@ -1115,7 +1130,7 @@ function onRoom(gltf) {
   { const rolls = root.getObjectByName('PaperRollRack'); if (rolls) rolls.visible = false; }   // shown on the wrapping table (conveyor.js)
   if (HerbGarden) try {   // herbs.js: edit there, both pages follow
     let picked = 0;
-    garden = new HerbGarden(root, scene, { colliders: [root], onHarvest: (label, k, it) => toast(`${label} ${it?.count || 1}개 채취 · 모두 ${picked += (it?.count || 1)}개`) });
+    garden = new HerbGarden(root, scene, { colliders: [root], onHarvest: (label, k, it) => toast(`Picked ${it?.count || 1} ${label} · ${picked += (it?.count || 1)} in total`) });
     garden.attachHands(renderer, rig);
     garden.enableMouse(renderer.domElement, camera, 0);   // desktop: left button on a plant/mug; right-drag = look
     if (MugModule && !V2_NO_SIDE_DESK) window.__mug = new MugModule(root, scene, garden, camera);   // mug.js: cocoa, steam, drink at the mouth
@@ -1295,7 +1310,11 @@ function onRoom(gltf) {
   applyStand();    // stand on the real floor now that it exists
   // v2 (no start-up hitch): compile the room's shaders in the background (parallel shader compile) before the first frame
   // that draws it; the loading screen stays up meanwhile
-  (renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve()).catch(e => console.warn('compileAsync', e))
+  // (v2 perf: into a small render target, like the bloom composer draws the room on the page: otherwise the programs compiled
+  // here were the canvas' variant and the first frame compiled every one of them again)
+  const compileRT = new THREE.WebGLRenderTarget(1, 1); renderer.setRenderTarget(renderer.xr.isPresenting ? null : compileRT);
+  let compiling; try { compiling = renderer.compileAsync ? renderer.compileAsync(scene, camera) : Promise.resolve(); } finally { renderer.setRenderTarget(null); }
+  compiling.catch(e => console.warn('compileAsync', e))
     .then(() => { sceneReady = true; document.getElementById('loading').classList.add('done'); });
   // the experience: Nicolas comes in through the door and greets you -> recipe book -> make a bath bomb -> wrap -> letter -> send
   import('./modules/flow.js').then(({ startFlow }) => {
@@ -1305,7 +1324,7 @@ function onRoom(gltf) {
     window.__flow = flow;
   }).catch(e => { console.error(e); showErr('flow: ' + e.message); });
 }
-const onRoomErr = (e) => { sceneReady = true; showErr('GLB 로드 실패: ' + (e?.message || e) + '\n→ room.glb.js (또는 room.glb) 파일이 index.html 옆에 있어야 해요.');
+const onRoomErr = (e) => { sceneReady = true; showErr('Failed to load the GLB: ' + (e?.message || e) + '\n→ room.glb.js (or room.glb) must sit next to index.html.');
   document.getElementById('loading').classList.add('done'); };
 window.BIN.room.then(buf => loader.parse(buf, '', onRoom, onRoomErr), onRoomErr);
 
@@ -1325,7 +1344,7 @@ litEl.oninput = () => {
 const modeBtn = document.getElementById('mode');
 modeBtn.onclick = () => {
   walkMode = !walkMode;
-  modeBtn.textContent = walkMode ? '1인칭 걷기' : '자유 비행';
+  modeBtn.textContent = walkMode ? 'Walk' : 'Free fly';
   modeBtn.setAttribute('aria-pressed', String(walkMode));
   if (walkMode) { const fy = colliders.length ? floorAt(camera.position.x, camera.position.y - P.eye, camera.position.z) : null;
     if (fy !== null) P.feet.set(camera.position.x, fy, camera.position.z); }
