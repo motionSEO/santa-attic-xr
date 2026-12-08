@@ -1,0 +1,23 @@
+# every English line Nicolas says, exactly as the game shows it (v2/modules/flow.js). id -> text
+LINES = {
+  'open1': 'Ho ho ho! Hello there, little fairy! It’s me, Santa.',
+  'open2': 'Now then, what feeling would you like to give a child this Christmas? Pick one, and we’ll make a bath bomb full of it!',
+  'base': 'Ahem! Let’s begin. Tip the fairy sugar and star dust into the mortar for me.',
+  'naturals': 'Ho ho, wonderful! Now let’s gather the natural ingredients from the recipe book, one at a time.',
+  'pound': 'That’s everything! Now pound it five times with the pestle. Thump, thump! Ho ho!',
+  'pour': 'My, what a fine powder! Tip the mortar and pour it into the mold.',
+  'press': 'Now press the lid down nice and firm with both hands. Hup!',
+  'open': 'Ho ho, here comes the exciting part! Let’s lift the lid.',
+  'decorPlace': 'Oh, it needs a little something. Pick up the decoration and place it on top.',
+  'decorSprinkle': 'Oh, it needs a little sparkle. Tilt the shaker and sprinkle it on. Ho ho!',
+  'wrapPull': 'Ho ho! Here comes the wrapping table. Pick a paper you like and pull it off the roll.',
+  'wrap': 'Ooh, lovely paper! Now set the bath bomb on it.',
+  'wrapCover': 'Grab the edge of the paper and fold it over, nice and snug.',
+  'letter': 'Ahem! How about a letter for a Santa you’ve never met? Press Send when you’re done!',
+  'basin': 'Ho ho! Now take the ribbon in both hands and pull. Let’s see what’s inside!',
+  'give': 'Ho ho ho! I’ll deliver your gift and letter myself. Hand them over!',
+  'receive': 'Thank you kindly! And, ahem… this one is a gift another Santa sent just for you.',
+  'farewell': 'Well, I’d best be off. So many gifts to deliver! Merry Christmas, little fairy! Ho ho ho!',
+  'chimney': 'Hmm... the chimney would be the quickest way out, wouldn’t it?',
+  'door': 'Ho ho ho! No, no… not with this belly. The door it is!',
+}
