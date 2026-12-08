@@ -544,7 +544,7 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
   trail.onBeforeRender = ((f) => (r, s, c, g2, m) => { f(r); if (flying >= 0 && lastTick !== T.value) { lastTick = T.value; fly(); } })(trail.onBeforeRender);
   let lastTick = -1;
 
-  // sleigh bells: one jingle-bell track (Sound/SFX/sleigh-bells.mp3, embedded as 'bells' in audio.data.js) that plays for the
+  // sleigh bells: one jingle-bell track (Sound/SFX/sleigh-bells.mp3, the user's Christmas Bells clip looped to 14 s, embedded as 'bells' in audio.data.js) that plays for the
   // whole flight, from the sleigh's direction, fading in as it rises over the roofs and out as it disappears behind the hills
   let bell = null;
   function bellsStart() {
