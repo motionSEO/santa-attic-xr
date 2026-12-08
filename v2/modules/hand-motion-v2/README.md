@@ -14,7 +14,7 @@
 | PINCH | pinch | pinch, pluck |
 | PREP | cut | cut, tear |
 | SNAP | snap | snap |
-| GRIND | pound | pound, grind |
+| POUND | pound | pound, grind (위아래로 콩콩 찧기) |
 | POUR | pour | pour |
 | PRESS | press | press, wrap |
 
