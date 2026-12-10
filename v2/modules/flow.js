@@ -109,6 +109,7 @@ export const ING = {
   coconutOil: { name: 'Coconut Oil', location: 'shelf', action: 'pour', color: '#f6f1e4' }
 };
 const DRAWER_STOCK = 4;   // pieces of its ingredient in each drawer of the chest
+const EUCA_FWD = 0.06;     // the eucalyptus pot beside the chest: this far out in front of the chest's middle (metres)
 const LOC = { basket: 'fruit basket, right', pot: 'pots on the drawer chest, left', drawer: 'drawers, left', shelf: 'bottles, right' };
 // the liquid bottles and the colour of what runs out of them (the pack's coconut oil drop colour; benzoin a warm amber)
 const LIQUID = { coconutOil: '#ffecc0', benzoin: '#d9a050' };
@@ -177,7 +178,7 @@ const L = {
   // arm's reach on the lifted desk (x 0.16..0.82, z -0.81..0.68, top y 0.905): left (+z) basket + fir, book, mold; centre mortar;
   // right (-z) board, knife, mug and the 2-tier bottle shelf; herb tray on the bookshelf to the left; drawer cabinet behind-left
   stand:   new THREE.Vector3(1.07, 0, 0),
-  book:    new THREE.Vector3(0.354, DESK_Y, -0.32),            // behind the mortar, right of the drawer chest (moved 24 cm right of 정서's mark when the chest grew to carry the herb pots)
+  book:    new THREE.Vector3(0.354, DESK_Y, -0.20),            // behind the mortar, right of the drawer chest (12 cm right of 정서's mark -0.081: the eucalyptus pot stands beside the chest)
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
   pestle:  new THREE.Vector3(0.74, DESK_Y + 0.012, 0.16),     // a little further out so it clears the 1.5x mortar
   board:   new THREE.Vector3(0.647, DESK_Y, -0.512),           // board 1.5x (about 33 x 20 cm), in front of the bottle rack where 정서 marked it; the knife block stands right of it
@@ -185,7 +186,7 @@ const L = {
   // across the desk (z), the slot running toward the player so the knife's handle leans out toward you. The knife lives in it.
   knifeBlock: { pos: new THREE.Vector3(0.645, DESK_Y, -0.742), yaw: Math.PI },
   mold:    new THREE.Vector3(0.66, DESK_Y, -0.20),             // between the mortar and the cutting board (the fruit basket took its old spot)
-  basket:  new THREE.Vector3(0.682, DESK_Y, 0.384),            // where 정서 marked it (between the drawer chest and the pestle)
+  basket:  new THREE.Vector3(0.715, DESK_Y, 0.33),             // between the drawer chest and the pestle (a little out from 정서's mark 0.682, 0.384: the chest grew)
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
   firPot:  new THREE.Vector3(0.40, DESK_Y + 0.241, 0.43),       // the eucalyptus pot, on top of the drawer chest (chest top = desk + 0.241)
   drawers: ['cedarwood', 'rosewood', 'ginger', 'cinnamon', 'vanilla', 'fir'],   // the chest's drawers, top row left to right, then the bottom row
@@ -761,9 +762,10 @@ export class Flow {
     this.fruits = {};
     [['bergamot', -0.035], ['lemon', 0.035]].forEach(([id, dz]) => this.spawnFruit(id, dz, false));
     const euca = this.make('eucaPot', PH.eucaPot); euca.position.copy(L.firPot); G.add(euca);
-    if (this.drawerSet?.topPoint) {                                          // on the drawer chest's top, at its Cedarwood end (the herb pots' tray fills the rest)
-      const p = this.drawerSet.topPoint(-1), q = this.drawerSet.topPoint(1), r = new THREE.Box3().setFromObject(euca).getSize(V()).x / 2;
-      p.addScaledVector(q.sub(p).normalize(), r + 0.015); euca.position.copy(p);
+    if (this.drawerSet?.topPoint) {                                          // on the desk, right beside the drawer chest's Cinnamon end (the herb pots' tray is on its top)
+      const ds = this.drawerSet, p = ds.topPoint(1), q = ds.topPoint(-1), r = new THREE.Box3().setFromObject(euca).getSize(V()).x / 2;
+      const along = p.clone().sub(q).setY(0).normalize(), front = ds.worldDir().setY(0).normalize();
+      p.addScaledVector(along, r + 0.02).addScaledVector(front, EUCA_FWD); p.y = DESK_Y; euca.position.copy(p);
     }
     const eucaPlant = euca.userData.placeholder.userData.plant; if (eucaPlant && this.garden) this.garden.addPlant(eucaPlant, 'eucalyptus');
     // drawers of the bookcase: each holds one ingredient
