@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 
 export const LANE = {
-  x0: 0.16, x1: 0.82,          // desk front-to-back (world x)
+  x0: 0.01, x1: 0.82,          // desk front-to-back (world x; 15 cm deeper in v2, index.html DESK_DEEPER)
   stopZ: -0.065,               // a table's centre (world z) when it stands in front of the player
   rightZ: -2.05, leftZ: 1.12,  // the two hatches (inner wall faces)
   travel: 2.75,                // one conveyor step: the old table is fully through the left wall, the new one fully in

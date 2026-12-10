@@ -216,6 +216,10 @@ const P = {
   radius: 0.2, step: 0.32, minHead: 1.05, ceil: 9, walk: 1.25, run: 2.6, gravity: 9.8
 };
 // The player stays in one spot at the work desk (no walking, no teleport): only the view turns.
+// drawer chest: size (x the 1.2 m asset), where its centre stands on the making desk (x, z) and its turn. It is big enough to carry
+// the herb pots' tray on its top, and stands across the desk's back-left corner
+const DESK_DEEPER = 0.15;   // the making desk (and tables 2, 3) this much deeper, grown away from the player: far edge x 0.16 -> 0.01
+const CHEST_SCALE_V2 = 0.55, CHEST_AT = [0.31, 0.37], CHEST_YAW_DEG = -55;   // -55 = 45° + 10° clockwise (seen from above): drawers angled towards the player
 const STAND = { feet: new THREE.Vector3(1.07, 0, 0), yaw: Math.PI / 2, pitch: -0.95 };   // in front of the lifted desk (same spot as the space package's player)
 let walkMode = true;               // false = free-fly (no collision), for inspecting the scene
 let yaw = 0, pitch = 0;
@@ -1127,6 +1131,19 @@ function onRoom(gltf) {
     P.needsUpdate = true; o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere();
     moveW(o, 0, 0, -0.13);
   });
+  // v2: the desk 15 cm deeper (front to back, seen from the player), grown away from the player so its near edge stays where it was:
+  // the top and apron stretch (every vertex on the far half moves back), the far legs move back with them. Tables 2 and 3 are copies
+  // of this desk (modules/conveyor.js), so they come out the same size.
+  { const MID = 0.49; root.updateMatrixWorld(true);
+    ['Desk', 'Cube008'].forEach(n => {
+      const o = root.getObjectByName(n); if (!o || !o.isMesh) return;
+      const inv = o.matrixWorld.clone().invert(), P = o.geometry.attributes.position, V = new THREE.Vector3();
+      for (let i = 0; i < P.count; i++) { V.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld); if (V.x < MID) V.x -= DESK_DEEPER; V.applyMatrix4(inv); P.setXYZ(i, V.x, V.y, V.z); }
+      P.needsUpdate = true; o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere();
+    });
+    ['Cube010', 'Cube023', 'Cube009', 'Cube026'].forEach(n => { const o = root.getObjectByName(n); if (!o) return;
+      if (new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()).x < MID) moveW(o, -DESK_DEEPER, 0, 0); });
+  }
   { const rolls = root.getObjectByName('PaperRollRack'); if (rolls) rolls.visible = false; }   // shown on the wrapping table (conveyor.js)
   if (HerbGarden) try {   // herbs.js: edit there, both pages follow
     let picked = 0;
@@ -1137,11 +1154,25 @@ function onRoom(gltf) {
     window.__garden = garden;
   } catch (e) { garden = null; console.error(e); showErr('herbs: ' + e.message); }
   try {   // drawers.js moves front + knob + name tag; the flow decides when a drawer opens (click / point / touch), so it gets its own hub
-    if (DrawerSet) { drawerSet = new DrawerSet(root, scene, { extras: [], ray: new THREE.Raycaster() }); window.__drawers = drawerSet; }
+    // the chest is made big enough to carry the herb pots' tray on its top (tray ~68 x 25 cm + the eucalyptus pot at one end):
+    // 0.55 of the 1.2 m asset = about 69 x 21 cm, as long as the tray (it was 0.42, about 53 x 16 cm)
+    if (DrawerSet) { drawerSet = new DrawerSet(root, scene, { extras: [], ray: new THREE.Raycaster() }, { scale: CHEST_SCALE_V2 }); window.__drawers = drawerSet; }
     // CONVEYOR: the drawer chest stands on the back-left of the making desk, its drawers facing the player (+x)
     // (the chest has its own paper name tags; paperTags() below was for the old cabinet's plates)
     const cab = root.getObjectByName('MaterialDrawer');
-    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, -Math.PI / 4 - THREE.MathUtils.degToRad(10), 0.40, 0.40, 0.906 - b.min.y); }   // 45° + 10° clockwise (seen from above): drawers face the player
+    const CAB_YAW = THREE.MathUtils.degToRad(CHEST_YAW_DEG);
+    if (cab) { root.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(cab); placeW(cab, CAB_YAW, CHEST_AT[0], CHEST_AT[1], 0.906 - b.min.y); }   // drawers face the player
+    // the herb pots' tray (Lavender, Mint, Lemongrass, Rose) leaves the bookshelf on the left and stands on the chest's top, turned with
+    // the chest, centred on it (the eucalyptus pot stands on the desk beside the chest, modules/flow.js). It becomes part of the chest,
+    // so it travels with it (conveyor, table vanish).
+    if (cab && trayN && drawerSet) {
+      root.updateMatrixWorld(true);
+      const top = drawerSet.topPoint(0).y, tb = new THREE.Box3().setFromObject(trayN), trayLen = tb.max.x - tb.min.x;
+      const end = drawerSet.topPoint(1), start = drawerSet.topPoint(-1), along = end.clone().sub(start), W = along.length(); along.normalize();
+      const c = end.clone().addScaledVector(along, -W / 2);                          // centred on the top
+      placeW(trayN, CAB_YAW, c.x, c.z, top - tb.min.y + 0.001);
+      cab.attach(trayN); trayN.traverse(o => { o.userData.dynamic = true; });
+    }
   } catch (e) { console.error(e); showErr('drawers: ' + e.message); }
   // these move at run time: keep them out of the static freeze below
   garden?.plants.forEach(p => { p.mesh.userData.dynamic = true; });
