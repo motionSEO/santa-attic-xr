@@ -583,8 +583,13 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
     group, placePine, sleighDuration: DUR,
     sleigh() { flying = T.value; lastEmit = T.value; tb.fill(-99); sleigh.visible = trail.visible = true; bellsStart(); return DUR; },
     get flying() { return flying >= 0; },
-    /** where the sleigh is heard from (world, 5 m out in its direction, like the bells), or null when it is not flying */
-    sleighAt() { return flying >= 0 && sleigh.visible ? group.localToWorld(_p.clone().normalize().multiplyScalar(5)) : null; },
+    /** where Santa's laugh from the sleigh is heard: just outside the window (1.5 m out from the glass), drifting a little
+     *  left / right and up with the sleigh, so to the player it comes through the window; null when it is not flying */
+    sleighAt() {
+      if (!(flying >= 0 && sleigh.visible)) return null;
+      const d = _p.clone().normalize();
+      return group.localToWorld(V(THREE.MathUtils.clamp(d.x * 1.5, -0.9, 0.9), THREE.MathUtils.clamp(d.y * 1.5, 0, 0.6) + 0.2, -1.5));
+    },
     debugTime(t) { fixedT = t; }
   };
 }

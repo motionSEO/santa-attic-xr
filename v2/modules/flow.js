@@ -1507,7 +1507,7 @@ export class Flow {
     const g = this.guide;
     if (!name) { g.visible = false; this.guideName = null; return; }
     if (name !== this.guideName) { this.guideName = name; g.playFor(name); g.userData.placed = false; }
-    g.visible = true;
+    g.visible = !(this.uiHold > 0);                                          // (not while Santa is still talking)
   }
   // the thing the current motion is done with: the next bottle (or the mortar while a bottle is in hand), the next drawer,
   // the pestle (the mortar once it is in hand), the mold
@@ -1523,6 +1523,7 @@ export class Flow {
   }
   updateGuide(dt) {
     const g = this.guide; if (!g || !this.guideName) return;
+    if (this.uiHold > 0) { g.visible = false; return; }      // hidden until Santa's line is over
     g.visible = true;
     g.update(dt);
     if (g.userData.placed) return;
@@ -3038,6 +3039,9 @@ export class Flow {
     if (!dur) this.voice?.stop();                                            // (a new unvoiced line cuts off the old voice)
     B.voiced = dur > 0;
     B.per = (i) => this.pageTime(B.pages, i, secs, dur);
+    // v2: the motion guide and the marker arrows stay hidden while he says it, and show once he has finished
+    // (voiced: the recording's length; unvoiced: about the time to read it)
+    this.uiHold = Math.max(this.uiHold || 0, dur ? dur + 0.2 : B.pages.reduce((a, t, i) => a + B.per(i), 0) - 1.0);
     B.until = B.per(0); B.panel.board.say(B.pages[0]);
     S.talk(true, { voice: B.voiced }); S.setExpression('happy');
     return B.pages.reduce((a, t, i) => a + B.per(i), 0);
@@ -3522,7 +3526,7 @@ export class Flow {
           if (v?.sleigh) { this.later(1.6, () => v.sleigh()); wait = 1.6 + (v.sleighDuration || 13) + 0.5; }
           // his last 'Ho ho ho ho ho!' (the recording's last clip) rings out from the sleigh as it passes the moon, and follows it
           if (v?.sleighAt) this.later(1.6 + 0.38 * (v.sleighDuration || 13), () => {
-            if (!this.voice?.play('laugh', v.sleighAt(), 5)) return;
+            if (!this.voice?.play('laugh', v.sleighAt(), 3)) return;
             this.tween(2.6, () => { const q = v.sleighAt(); if (q) this.voice.at(q); });
           });
           this.later(wait, () => this.fadeOut());
@@ -4020,7 +4024,9 @@ export class Flow {
       const p = f.base.clone(); p.y += Math.sin(t * 2 + f.ph) * 0.012;
       f.obj.position.copy(f.obj.parent.worldToLocal(p)); f.obj.rotation.y += dt * 0.5;
     }
+    if (this.uiHold > 0) this.uiHold -= dt;                 // (Santa is still saying this step's line: markers + guide wait)
     for (const m of this.markers) {
+      if (this.uiHold > 0) { m.obj.visible = false; continue; }
       if (!m.target.parent || m.target.visible === false) { m.obj.visible = false; continue; }
       if (m.target.userData.holder) { m.obj.visible = false; continue; }    // in a hand: the job is done
       m.obj.visible = true; m.obj.position.copy(wp(m.target)).add(m.rel); m.obj.update(dt, this.camera);
