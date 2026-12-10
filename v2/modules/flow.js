@@ -72,7 +72,7 @@ const bathBomb = (shape) => {                 // Promise<THREE.Group | null>: th
 };
 const RESTART_LABEL = 'Play Again';   // the LUSH font (Parkway Lush) has Latin letters only
 const LAZY_FOLLOW_DEG = 30;   // v2: a floating thing in front of you re-centres only after you look this far away from it
-const END_WAIT = 3;            // seconds after the bath bomb has melted before Nicolas says goodbye and leaves
+const END_WAIT = 0;            // seconds after the bath bomb has melted before Nicolas says goodbye and leaves (0: right away)
 
 // ------------------------------------------------------------------ data (from the original game)
 // opening: Santa (Nicolas, the village chief) opens the door, walks in, waves and says these lines
