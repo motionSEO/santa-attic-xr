@@ -336,6 +336,15 @@ export function expandRoom(THREE, root, PLAY_AREA) {
     const dz = elevated ? Mz(c.z) - c.z : c.z > 1.3 ? SD : c.z < -1.15 ? -SD : 0;
     return [dx, dz];
   };
+  // the string of bulbs along the right wall (GarN_*: bulbs + their point lights) hung ~40 cm in front of the wall already, and
+  // following the roof (below) left it ~67 cm out, floating mid-air. It goes flush onto the wall (as far off it as the left
+  // wall's string, 6 cm) and a little higher, so it runs above the door's top trim (2.07 m) instead of across it.
+  const GAR_R = { z: WALL_R - SD + 0.06, dy: 0.15 };
+  for (const o of [...root.children]) {
+    if (!/^GarN_/.test(o.name)) continue; done.add(o);
+    const bb = new THREE.Box3().setFromObject(o), c = bb.isEmpty() ? o.getWorldPosition(new THREE.Vector3()) : bb.getCenter(new THREE.Vector3());
+    moveW(o, Lx(c.x) - c.x, GAR_R.dy, GAR_R.z - c.z);
+  }
   for (const o of [...root.children]) {
     if (done.has(o) || PLAY_AREA.has(o.name) || /^Table\d/.test(o.name) || o.isCamera) continue;
     const bb = new THREE.Box3().setFromObject(o);
