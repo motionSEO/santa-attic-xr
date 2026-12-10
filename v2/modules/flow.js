@@ -24,6 +24,8 @@ const RB_SCALE = 0.7;
 const BOOK_TILT = Math.PI / 6;      // on the desk the book leans back 30° toward the player                       // the open spread is ~0.6 m wide; 0.7 keeps it the size of the old book in front of you
 const RB_RECIPE = { santa: 'magicalSanta', tree: 'christmasTree', ginger: 'gingerbread', snowman: 'snowmanDreaming', silent: 'silentNight', drift: 'snowdrift' };
 import { createHandLetter } from './hand-letter.js';
+// Nicolas's recorded voice: each line is a clip of one recording, played as 3D sound from his head
+import { SantaVoice } from './santa-voice.js';
 // the three work tables pass in front of the player like on a conveyor belt (making -> wrapping -> basin)
 import { createConveyor, LANE } from './conveyor.js';
 // sounds of handling things: glass + liquid for bottles, rustling for herbs, wooden knocks / snaps for twigs, squelch for fruit
@@ -79,13 +81,12 @@ export const OPENING = {
   // v2 setting: the player is a fairy who runs the bath bomb shop in Santa's village; Santa comes to pick up bath bombs as
   // Christmas gifts for the children, and the player picks the feeling they want to give a child and makes one.
   lines: ['Ho ho ho! Hello there, little fairy! It’s me, Santa.',
-    'Now then, what feeling would you like to give a child this Christmas? Pick one, and we’ll make a bath bomb full of it!'],
+    'Now then, what feeling would you like to give a child this Christmas?',
+    'Pick one, and we’ll make a bath bomb full of it!'],
   // said once the recipe is picked and the book has settled back on the table (before the base step's line)
   afterBook: [],
-  // the recorded voice (Sound/Voice/santa_voice1.mp3) was for the old lines, so it is off until it is recorded again:
-  // put the file back in voice and the start / end second of each line in cues
-  voice: null,
-  cues: [],
+  // the recorded voice for each line (modules/santa-voice.js CUES): one key per line above
+  keys: ['hello', 'pick', 'pickOne'],
   hold: 1.2            // seconds the last line stays up after the voice ends
 };
 export const ING = {
@@ -138,17 +139,25 @@ const MORTAR_SCALE = 1.5;   // the stone mortar is drawn 1.5× the LUSH_Mortar_m
 export const STAGE_LINES = {   // v2: Santa talks like Santa (a friendly ahem, a ho ho ho)
   base:    'Ahem! Let’s begin. Tip the fairy sugar and star dust into the mortar for me.',
   naturals:'Ho ho, wonderful! Now let’s gather the natural ingredients from the recipe book, one at a time.',
-  pound:   'That’s everything! Now pound it five times with the pestle. Thump, thump! Ho ho!',
+  pound:   'That’s everything! Now pound the mortar five times with the pestle. Thump, thump!',
   pour:    'My, what a fine powder! Tip the mortar and pour it into the mold.',
   press:   'Now press the lid down nice and firm with both hands. Hup!',
   open:    'Ho ho, here comes the exciting part! Let’s lift the lid.',
   decorPlace: 'Oh, it needs a little something. Pick up the decoration and place it on top.',
   decorSprinkle: 'Oh, it needs a little sparkle. Tilt the shaker and sprinkle it on. Ho ho!',
-  wrapPull: 'Ho ho! Here comes the wrapping table. Pick a paper you like and pull it off the roll.',
+  wrapPull: 'Here comes the wrapping table. Pick a paper you like and pull it off the roll.',
   wrap:    'Ooh, lovely paper! Now set the bath bomb on it.',
   wrapCover: 'Grab the edge of the paper and fold it over, nice and snug.',
   letter:  'Ahem! How about a letter for a Santa you’ve never met? Press Send when you’re done!',
-  basin:   'Ho ho! Now take the ribbon in both hands and pull. Let’s see what’s inside!'
+  basin:   'Now take the ribbon in both hands and pull. Let’s see what’s inside!'
+};
+// the rest of his lines (handing over, the gift from another Santa, goodbye); voice clips under the same keys
+export const SAY = {
+  give:    'Ho ho ho! I’ll deliver your gift and letter myself. Hand them over!',
+  thanks:  'Thank you kindly! And, ahem… this one is a gift another Santa sent just for you.',
+  bye:     'Well, I’d best be off. So many gifts to deliver! Merry Christmas, little fairy!',
+  chimney: 'Hmm... the chimney would be the quickest way out, wouldn’t it?',
+  door:    'Ho ho ho... No, no… not with this belly. The door it is!'
 };
 // gift-wrap papers (PaperRollRack_Share/web/textures): tile = metres one image covers, as in its paper-config.json
 const WRAPS = {
@@ -1647,7 +1656,7 @@ export class Flow {
   }
   begin() {
     if (this.s.step !== 'dark') return;
-    this.recenter();
+    this.recenter(); this.loadVoice();                                       // (Nicolas's voice decodes while the guide is up)
     // v2: first a short controls guide (how to grab, how to open the menu); its 시작하기 button starts the opening
     this.s.step = 'guideIntro'; this.setHint('', '');
     if (!this.bgm) this.bgm = this.sfx('bgm', { loop: true, volume: 0.5 });
@@ -1691,14 +1700,9 @@ export class Flow {
     const S = this.santa;
     const panel = this.talkPre || PH.talkPanel(); this.talkPre = null;     // (made on the title screen)
     this.scene.add(panel.mesh); this.panels.push(panel);
-    const T0 = this.talk = { panel, i: 0, said: -1, t0: performance.now() / 1000, lines: OPENING.lines.flatMap(l => pageLines(l)) };   // v2: at most 3 lines a bubble
+    const T0 = this.talk = { panel, i: 0, said: -1 };
+    this.talkPages(T0);                                                      // v2: at most 3 lines a bubble
     T0.fontOk = pageLines.ready();                                          // not yet: measured again once the chalk font is in
-    // the voice: its clock drives the lines (falls back to a plain clock with the same cues if it can't play)
-    const file = OPENING.voice && (this.manifest?.sounds?.voice || OPENING.voice);
-    if (file && OPENING.cues?.length) {
-      try { const a = this.talk.voice = new Audio(file); a.volume = 1; a.play().catch(() => { this.talk && (this.talk.voice = null); }); }
-      catch (e) { this.talk.voice = null; }
-    }
     S.setExpression('happy'); S.wave(true);
     this.setHint('Nicolas says hello', this.renderer.xr.isPresenting ? 'Pull the trigger or pinch with thumb and index to continue.' : 'Click or press Space to continue.');
   }
@@ -1708,16 +1712,28 @@ export class Flow {
     const B = T.panel.board;
     if (!B.done) { B.skip(); return; }                                       // first press: finish typing the line
     this.sfx('click');
-    T.i++;
-    const cue = OPENING.cues?.[T.i];                                          // skipping ahead: the voice jumps to that line too
-    if (cue) { if (T.voice) T.voice.currentTime = cue[0]; else T.t0 = performance.now() / 1000 - cue[0]; }
-    else if (T.voice) T.voice.pause();
-    if (T.i === 1) this.santa.wave(false);                                    // waves on the greeting only
-    if (T.i >= T.lines.length) this.endTalk();
+    this.nextTalkPage();                                                     // (a new line starts its own voice clip)
   }
+  // the opening's bubbles: every line split into pages of at most 3 lines; map[i] = which line page i belongs to and how far
+  // into that line (by letters) it ends, so a voiced line turns its pages along with the recording
+  talkPages(T) {
+    T.lines = []; T.map = [];
+    OPENING.lines.forEach((l, li) => {
+      const pg = pageLines(l), total = pg.reduce((a, t) => a + t.length, 0) || 1; let acc = 0;
+      pg.forEach((t, k) => { acc += t.length; T.lines.push(t); T.map.push({ line: li, first: k === 0, last: k === pg.length - 1, end: acc / total }); });
+    });
+  }
+  nextTalkPage() {
+    const T = this.talk; if (!T) return;
+    T.i++; T.wait = 0;
+    if (T.i === 1) this.santa.wave(false);                                    // waves on the greeting only
+    if (T.i >= T.lines.length && !T.closing) { T.closing = true; this.later(0, () => this.endTalk()); }
+  }
+  // where his voice comes from: his face (moves with him)
+  santaMouth() { const S = this.santa, h = S?.parts?.head; return h ? wp(h) : S ? S.object.position.clone().setY(1.6) : null; }
   endTalk() {
     const T = this.talk; if (!T) return; this.talk = null;
-    T.voice?.pause();
+    this.voice?.stop();
     this.panels = this.panels.filter(p => p !== T.panel);
     const m = T.panel.mesh, s0 = m.scale.clone();
     this.tween(0.35, k => m.scale.set(s0.x, s0.y * Math.max(0.05, 1 - k), s0.z), () => m.removeFromParent());
@@ -1738,25 +1754,26 @@ export class Flow {
       this.view.set(y0 + Math.atan2(Math.sin(yaw - y0), Math.cos(yaw - y0)) * a, p0 + (pitch - p0) * a);
     }
     if (!S.object.visible) return;
+    this.voice?.at(this.santaMouth());                                      // his voice follows his face
     if (T) {
-      const B = T.panel.board;
-      const cues = OPENING.cues;
-      if (cues?.length) {                                                    // voiced: the recording sets the pace
-        const now = performance.now() / 1000;
-        if (T.voice?.ended) T.endT ??= now;                                  // after the recording ends its clock stops: keep counting
-        const vt = !T.voice ? now - T.t0 : T.voice.ended ? T.voice.duration + now - T.endT : T.voice.currentTime;
-        while (T.i < cues.length - 1 && vt >= cues[T.i + 1][0]) { T.i++; if (T.i === 1) S.wave(false); }
-        const cue = cues[T.i];
-        S.talk(!!cue && vt >= cue[0] && vt < cue[1], { voice: !!T.voice });  // mouth moves while he speaks (no blips over the voice)
-        if (T.i === cues.length - 1 && vt >= cue[1] + (OPENING.hold ?? 1) && !T.closing) { T.closing = true; this.later(0, () => this.endTalk()); }
+      const B = T.panel.board, now = performance.now() / 1000;
+      if (!T.fontOk && T.i === 0 && pageLines.ready()) { T.fontOk = true; this.talkPages(T); T.said = -1; }
+      if (T.said !== T.i) {
+        T.said = T.i; B.say(T.lines[T.i] || '');
+        const m = T.map[T.i];                                                // a line's first page starts its voice clip
+        if (m?.first) { const key = OPENING.keys?.[m.line]; T.vdur = key && this.voice?.has(key) ? this.voice.play(key, this.santaMouth()) : 0; T.vline = m.line; T.vt0 = now; }
       }
-      if (!T.fontOk && T.i === 0 && pageLines.ready()) { T.fontOk = true; T.lines = OPENING.lines.flatMap(l => pageLines(l)); T.said = -1; }
-      if (T.said !== T.i) { T.said = T.i; B.say(T.lines[T.i] || ''); }
       B.update(dt);
-      if (!cues?.length) S.talk(!B.done);                                    // no voice: santa.js makes the talking blips itself
-      if (!cues?.length) {                                                   // no voice: each line stays up a moment after it is typed, then the next
+      const m = T.map[T.i], voiced = m && T.vline === m.line && T.vdur > 0;
+      if (voiced) {                                                          // voiced: the recording sets the pace
+        const vt = now - T.vt0, lastLine = T.i === T.lines.length - 1;
+        S.talk(this.voice.playing, { voice: true });                         // mouth moves while he speaks
+        const at = m.last ? T.vdur + (lastLine ? (OPENING.hold ?? 1) : 0.6) : m.end * T.vdur;
+        if (vt >= at && !T.closing) { if (!B.done) B.skip(); this.nextTalkPage(); }   // (the text never lags behind his voice)
+      } else if (m) {                                                        // no voice: each line stays up a moment after it is typed, then the next
+        S.talk(!B.done);
         T.wait = B.done ? (T.wait || 0) + dt : 0;
-        if (T.wait > 2.4 && !T.closing) { T.wait = 0; T.i++; if (T.i === 1) S.wave(false); if (T.i >= T.lines.length) { T.closing = true; this.later(0, () => this.endTalk()); } }
+        if (T.wait > 2.4 && !T.closing) this.nextTalkPage();
       }
       // beside his face, on the player's right if that spot is clear of the room (else the left, above him, or nearer you)
       this.placeBoard(T.panel, 1, dt);
@@ -1944,12 +1961,21 @@ export class Flow {
     this.tween(1.2, k => { const e = ease.inOut(k); this.book.position.lerpVectors(p0, hm.pos, e); this.book.quaternion.slerpQuaternions(q0, hm.quat, e); this.book.scale.lerpVectors(s0, hm.scale, e); });
     this.pages.set({ view: 'work' });
     this.makeMold();
-    this.setHint('03 Gather · Base', 'Pick up the Fairy Sugar and Star Powder bottles on the right of the workbench and tilt them over the mortar to pour. (PC: drag a bottle over the mortar and hold R to tilt)');
-    this.setMarkers([this.bottles[this.nextNeeded()]]);                     // one at a time, in recipe order
+    this.setGuide(null); this.setMarkers([]);                                // v2: the motion guide + the arrow wait until Santa's first line is over
+    const showBase = () => {
+      if (this.s.step !== 'base') return;
+      this.setHint('03 Gather · Base', 'Pick up the Fairy Sugar and Star Powder bottles on the right of the workbench and tilt them over the mortar to pour. (PC: drag a bottle over the mortar and hold R to tilt)');
+      const id = this.nextNeeded(); this.setMarkers(id && this.bottles[id] ? [this.bottles[id]] : []);   // one at a time, in recipe order
+    };
     // the book is back on the table (1.2 s): Santa's last two opening lines, then the base step's line
     const lines = OPENING.afterBook || [], step = 5.2; let t = 1.3;
     lines.forEach(l => { this.later(t, () => { if (this.s.step === 'base') this.santaSay(l, step - 0.2); }); t += Math.max(step, this.sayTime(l, step - 0.2) + 0.3); });   // (a line in two bubbles takes longer)
-    this.later(t, () => { if (this.s.step === 'base') this.stageSay('base'); });
+    this.later(t, () => {
+      if (this.s.step !== 'base') return;
+      this.stageSay('base');
+      // once he has finished saying it (the recording's length; unvoiced: the time to read it)
+      this.later(this.voice?.has('base') ? this.voice.length('base') + 0.2 : this.sayTime(STAGE_LINES.base, 6) - 1.5, showBase);
+    });
   }
   needed() { const r = this.s.recipe; return r ? [...BASE, ...r.naturals] : []; }
   nextNeeded() { return this.needed().find(id => !this.s.done.has(id)); }
@@ -3018,22 +3044,39 @@ export class Flow {
   // ================================================================ 10 hand the gift and the letter to Nicolas
   // He comes round to the table, right across from the player (around the furniture, never through it), and holds out his hands. Each thing let go over his hands goes
   // into his hands, then into his back pocket.
-  sayTime(text, secs = 4) { const pg = pageLines(text); return pg.reduce((a, t) => a + Math.max(secs / pg.length, t.length / 28 + 2.0), 0); }
-  santaSay(text, secs = 4) {
-    const S = this.santa; if (!S) return;
+  sayTime(text, secs = 4, key) {
+    const dur = key && this.voice?.has(key) ? this.voice.length(key) : 0, pg = pageLines(text);
+    return pg.reduce((a, t, i) => a + this.pageTime(pg, i, secs, dur), 0);
+  }
+  // how long page i of a line stays up: voiced, the pages turn with the recording (by their share of the letters) and the last
+  // one stays a moment after he stops; unvoiced, each page long enough to read
+  pageTime(pg, i, secs, dur) {
+    const t = pg[i];
+    if (!dur) return Math.max(secs / pg.length, t.length / 28 + 2.0);
+    const total = pg.reduce((a, x) => a + x.length, 0) || 1;
+    return i < pg.length - 1 ? dur * t.length / total : Math.max(dur * t.length / total + 1.3, t.length / 28 + 1.5);
+  }
+  // key: the line's clip in the recording (modules/santa-voice.js CUES); returns how long the bubble stays up
+  santaSay(text, secs = 4, key) {
+    const S = this.santa; if (!S) return 0;
     if (!this.bubble) { const p = PH.talkPanel(); this.scene.add(p.mesh); this.bubble = { panel: p }; }
     // v2: at most three lines a bubble: a longer line comes page by page, each long enough to read
     const B = this.bubble; B.panel.mesh.visible = true; B.pages = pageLines(text); B.pi = 0;
-    B.per = (t) => Math.max(secs / B.pages.length, t.length / 28 + 2.0);
-    B.until = B.per(B.pages[0]); B.panel.board.say(B.pages[0]);
-    S.talk(true); S.setExpression('happy');
+    const dur = key && this.voice?.has(key) ? this.voice.play(key, this.santaMouth()) : 0;
+    if (!dur) this.voice?.stop();                                            // (a new unvoiced line cuts off the old voice)
+    B.voiced = dur > 0;
+    B.per = (i) => this.pageTime(B.pages, i, secs, dur);
+    B.until = B.per(0); B.panel.board.say(B.pages[0]);
+    S.talk(true, { voice: B.voiced }); S.setExpression('happy');
+    return B.pages.reduce((a, t, i) => a + B.per(i), 0);
   }
   updateBubble(dt) {
     const B = this.bubble, S = this.santa; if (!B || !S || !B.panel.mesh.visible) return;
     B.panel.board.update(dt);
-    if (B.panel.board.done) S.talk(false);
+    if (B.voiced) S.talk(this.voice.playing, { voice: true });              // voiced: the mouth moves while the recording plays
+    else if (B.panel.board.done) S.talk(false);
     B.until -= dt;
-    if (B.until <= 0 && B.pages && B.pi < B.pages.length - 1) { B.pi++; B.until = B.per(B.pages[B.pi]); B.panel.board.say(B.pages[B.pi]); S.talk(true); }
+    if (B.until <= 0 && B.pages && B.pi < B.pages.length - 1) { B.pi++; B.until = B.per(B.pi); B.panel.board.say(B.pages[B.pi]); if (!B.voiced) S.talk(true); }
     if (B.until <= 0) { B.panel.mesh.visible = false; B.panel.place = null; S.talk(false); return; }
     this.placeBoard(B.panel, -1, dt);                                       // beside his face on the player's left first
   }
@@ -3232,7 +3275,7 @@ export class Flow {
     let pts; try { pts = this.santaRoute(S.object.position, to); } catch (e) { console.warn('santaRoute', e); pts = [S.object.position.clone(), to.clone()]; }
     return (S.walkPath ? S.walkPath(pts, { speed }) : S.walkTo(to, { speed }));
   }
-  stageSay(key, secs = 6) { const t = STAGE_LINES[key]; if (t) this.santaSay(t, secs); }
+  stageSay(key, secs = 6) { const t = STAGE_LINES[key]; return t ? this.santaSay(t, secs, key) : 0; }
   waitSanta() { return new Promise(res => { const tick = () => this.santaWalking ? this.later(0.1, tick) : res(); tick(); }); }
   santaWalk(to, opts = {}) {
     return this.santaGo(to, opts.speed || 0.6).then(() => { this.santaWalking = false; return this.santa.turnTo(this.headPos(), 0.6); });
@@ -3246,7 +3289,7 @@ export class Flow {
     this.setHint('10 Give it to Nicolas', 'Nicolas is on his way.');
     const ready = () => {
       this.santa?.pose('offer');
-      this.santaSay('Ho ho ho! I’ll deliver your gift and letter myself. Hand them over!', 5);
+      this.santaSay(SAY.give, 5, 'give');
       this.setHint('10 Give it to Nicolas', 'Grab the gift and the letter one at a time and let go over Nicolas’s outstretched hand. (PC: drag onto his hand and let go)');
       this.setMarkers([this.gift, this.env, { obj: this.santa.anchors.hands, off: V(0, 0, 0) }]);
     };
@@ -3278,7 +3321,7 @@ export class Flow {
     this.s.step = 'receivePrep';
     const S = this.santa;
     this.preloadRecv();                                                      // (normally already picked and loaded when the bath bomb was done)
-    this.santaSay('Thank you kindly! And, ahem… this one is a gift another Santa sent just for you.', 5.5);
+    this.santaSay(SAY.thanks, 5.5, 'thanks');
     this.setHint('A gift from another Santa', 'Nicolas pulls something out of his back pocket.');
     S.pose('pocket');
     this.later(0.9, () => {
@@ -3476,21 +3519,21 @@ export class Flow {
     if (!S) return this.fadeOut();
     S.turnTo(this.headPos(), 0.5);
     S.wave(true);
-    this.santaSay('Well, I’d best be off. So many gifts to deliver! Merry Christmas, little fairy! Ho ho ho!', 5.5);
+    const byeT = this.santaSay(SAY.bye, 5.5, 'bye');
     const P = this.santaPath;
     // v2: on the way out he stops at the fireplace and wonders about the chimney (the Santa way out) ... then thinks better
     // of it and takes the door after all
     const fire = L.chimney.clone(), spot = this.freeSpot(V(fire.x + 0.55, 0, fire.z), 0.35);   // a good step back from the fireplace
     const pause = (s) => new Promise(res => this.later(s, res));
-    this.later(4.2, () => {
+    this.later(Math.max(4.2, byeT - 1.2), () => {
       S.wave(false);
       this.santaWalking = true;
       this.santaGo(spot, 0.55, true)
         .then(() => { this.santaWalking = false; this.santaLook = fire.clone().add(V(0, 0.6, 0)); return S.turnTo(fire, 0.6); })
-        .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); this.santaSay('Hmm... the chimney would be the quickest way out, wouldn’t it?', 3.6); return pause(3.8); })
+        .then(() => { S.pose('ponder'); S.lookUp?.(0.35); S.setExpression?.('neutral'); return pause(Math.max(3.8, this.santaSay(SAY.chimney, 3.6, 'chimney') + 0.2)); })
         .then(() => { S.lookUp?.(0.5); this.fx.emit(fire.clone().add(V(0, 0.25, 0)), { color: '#bfb7ad', count: 14, speed: 0.12, gravity: -0.25, life: 1.4, kind: 'dust', size: 1.6 }); return pause(1.4); })
         .then(() => { S.pose(null); S.lookUp?.(0); this.santaLook = null; S.setExpression?.('happy'); return S.turnTo(this.headPos(), 0.5); })
-        .then(() => { this.santaSay('Ho ho ho! No, no… not with this belly. The door it is!', 3.6); return pause(3.8); })
+        .then(() => { return pause(Math.max(3.8, this.santaSay(SAY.door, 3.6, 'door') + 0.2)); })
         .then(() => { this.santaWalking = true; return this.santaGo(P.via[1], 0.6, true); })   // (just inside the doorway)
         .then(() => {
         this.creak();
@@ -3505,6 +3548,11 @@ export class Flow {
           // the room stays until it has gone
           const v = window.__village; let wait = 7;
           if (v?.sleigh) { this.later(1.6, () => v.sleigh()); wait = 1.6 + (v.sleighDuration || 13) + 0.5; }
+          // his last 'Ho ho ho ho ho!' (the recording's last clip) rings out from the sleigh as it passes the moon, and follows it
+          if (v?.sleighAt) this.later(1.6 + 0.38 * (v.sleighDuration || 13), () => {
+            if (!this.voice?.play('laugh', v.sleighAt(), 5)) return;
+            this.tween(2.6, () => { const q = v.sleighAt(); if (q) this.voice.at(q); });
+          });
           this.later(wait, () => this.fadeOut());
         });
     });
@@ -3590,7 +3638,9 @@ export class Flow {
     } });
     gear.mesh.visible = false; gear.mesh.renderOrder = 9999; gear.mesh.material.depthTest = false; gear.mesh.material.transparent = true; this.scene.add(gear.mesh); this.panels.push(gear);
     this.audioMaster();
+    this.loadVoice();
   }
+  loadVoice() { (this.voice ||= new SantaVoice(new URL('../Sound/Voice/LUSH_Santa.mp3', import.meta.url).href)).load(); }
   // one master gain for the sound effects (everything on the shared audio context except the music), so 효과음 can be turned down
   audioMaster() {
     const A = window.Audio3D; if (!A || this.sfxGain) return;
