@@ -3829,6 +3829,8 @@ export class Flow {
     if (o.userData.onBoard) { o.userData.onBoard = false; if (this.board.userData.item === o) this.board.userData.item = null; }
     const d = this.drawers.find(x => x.item === o); if (d) this.unfloat(o);
     o.userData.inDrawer = null;                                              // taken out of its drawer
+    // a needed ingredient to cut (bergamot, lemon, ginger) in hand with the board free: the marker (ring + arrow) moves onto the cutting board
+    if (this.s.step === 'naturals' && this.needsBoard(o) && this.needed().includes(o.userData.ing) && !this.board.userData.item) this.setMarkers([this.board]);
     // v2: the full mortar in hand: show where it goes (ring + arrow on the mold, the pour-tilt hand guide)
     if (o === this.mortar && this.s.step === 'pour') {
       this.setMarkers([this.mold]); this.setGuide('pour');
@@ -3851,7 +3853,7 @@ export class Flow {
     if (st === 'naturals' && ['pour', 'snap'].includes(this.guideName)) this.later(0, () => { if (this.s.step === 'naturals') this.setGuide(this.naturalsGuide()); });
     if (o === this.knife) return this.sheathKnife();                         // let go anywhere: the knife slides back into its block
     // ingredients that go to the board first
-    if ((ING[id]?.action === 'cutSqueeze' && (o === this.fruits[id])) || (id === 'ginger' && !o.userData.squeeze)) {
+    if (this.needsBoard(o)) {
       if (this.over(o, this.zones.board)) {
         if (!this.needed().includes(id)) { this.warnWrong(id); return this.homeOrFloat(o); }
         if (this.board.userData.item && this.board.userData.item !== o) { this.toast('There’s already something on the cutting board'); return this.homeOrFloat(o); }
@@ -3862,6 +3864,7 @@ export class Flow {
         return;
       }
       if (this.over(o, this.zones.mortar)) { if (!this.needed().includes(id)) this.warnWrong(id); else this.toast('Prep it with the knife on the cutting board first'); }
+      if (st === 'naturals' && !this.board.userData.item && this.markers.some(m => m.target === this.board)) { const next = this.nextNeeded(); this.setMarkers([next && this.locationTarget(next)]); }   // not put on the board: the marker goes back to the next ingredient
       return this.homeOrFloat(o);
     }
     // things that go into the mortar
@@ -3883,6 +3886,7 @@ export class Flow {
     if (o === this.mortar && st === 'pour') { this.setGuide(null); this.setMarkers([this.mortar]); }
     return this.homeOrFloat(o);
   }
+  needsBoard(o) { const id = o.userData.ing; return (ING[id]?.action === 'cutSqueeze' && o === this.fruits?.[id]) || (id === 'ginger' && !o.userData.squeeze); }   // whole fruit / ginger: cut on the board first
   homeOrFloat(o) {      // let go somewhere else: it drops onto the desk / shelf right below (only the floor sends it back)
     if (o === this.pestle) return this.layPestle();
     if (this.restBelow(o)) return;
