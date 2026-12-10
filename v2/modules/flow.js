@@ -110,7 +110,6 @@ export const ING = {
   coconutOil: { name: 'Coconut Oil', location: 'shelf', action: 'pour', color: '#f6f1e4' }
 };
 const DRAWER_STOCK = 4;   // pieces of its ingredient in each drawer of the chest
-const EUCA_FWD = 0.06;     // the eucalyptus pot beside the chest: this far out in front of the chest's middle (metres)
 const LOC = { basket: 'fruit basket, right', pot: 'pots on the drawer chest, left', drawer: 'drawers, left', shelf: 'bottles, right' };
 // the liquid bottles and the colour of what runs out of them (the pack's coconut oil drop colour; benzoin a warm amber)
 const LIQUID = { coconutOil: '#ffecc0', benzoin: '#d9a050' };
@@ -195,6 +194,7 @@ const L = {
   // across the desk (z), the slot running toward the player so the knife's handle leans out toward you. The knife lives in it.
   knifeBlock: { pos: new THREE.Vector3(0.645, DESK_Y, -0.742), yaw: Math.PI },
   mold:    new THREE.Vector3(0.66, DESK_Y, -0.20),             // between the mortar and the cutting board (the fruit basket took its old spot)
+  eucaPot: new THREE.Vector3(0.63, DESK_Y, 0.62),             // the eucalyptus pot: between the drawer chest and the fruit basket, at the desk's left end
   basket:  new THREE.Vector3(0.682, DESK_Y, 0.384),            // where 정서 marked it (between the drawer chest and the pestle)
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
   firPot:  new THREE.Vector3(0.40, DESK_Y + 0.241, 0.43),       // the eucalyptus pot, on top of the drawer chest (chest top = desk + 0.241)
@@ -771,11 +771,7 @@ export class Flow {
     this.fruits = {};
     [['bergamot', -0.035], ['lemon', 0.035]].forEach(([id, dz]) => this.spawnFruit(id, dz, false));
     const euca = this.make('eucaPot', PH.eucaPot); euca.position.copy(L.firPot); G.add(euca);
-    if (this.drawerSet?.topPoint) {                                          // on the desk, right beside the drawer chest's Cinnamon end (the herb pots' tray is on its top)
-      const ds = this.drawerSet, p = ds.topPoint(1), q = ds.topPoint(-1), r = new THREE.Box3().setFromObject(euca).getSize(V()).x / 2;
-      const along = p.clone().sub(q).setY(0).normalize(), front = ds.worldDir().setY(0).normalize();
-      p.addScaledVector(along, r + 0.02).addScaledVector(front, EUCA_FWD); p.y = DESK_Y; euca.position.copy(p);
-    }
+    euca.position.copy(L.eucaPot);                                           // on the desk between the drawer chest and the fruit basket (where 정서 asked)
     const eucaPlant = euca.userData.placeholder.userData.plant; if (eucaPlant && this.garden) this.garden.addPlant(eucaPlant, 'eucalyptus');
     // drawers of the bookcase: each holds one ingredient
     this.drawers = [];
