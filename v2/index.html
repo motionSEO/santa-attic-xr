@@ -218,7 +218,8 @@ const P = {
 // The player stays in one spot at the work desk (no walking, no teleport): only the view turns.
 // drawer chest: size (x the 1.2 m asset), where its centre stands on the making desk (x, z) and its turn. It is big enough to carry
 // the herb pots' tray on its top, and stands across the desk's back-left corner
-const CHEST_SCALE_V2 = 0.55, CHEST_AT = [0.41, 0.37], CHEST_YAW_DEG = -55;   // -55 = 45° + 10° clockwise (seen from above): drawers angled towards the player
+const DESK_DEEPER = 0.15;   // the making desk (and tables 2, 3) this much deeper, grown away from the player: far edge x 0.16 -> 0.01
+const CHEST_SCALE_V2 = 0.55, CHEST_AT = [0.31, 0.37], CHEST_YAW_DEG = -55;   // -55 = 45° + 10° clockwise (seen from above): drawers angled towards the player
 const STAND = { feet: new THREE.Vector3(1.07, 0, 0), yaw: Math.PI / 2, pitch: -0.95 };   // in front of the lifted desk (same spot as the space package's player)
 let walkMode = true;               // false = free-fly (no collision), for inspecting the scene
 let yaw = 0, pitch = 0;
@@ -1130,6 +1131,19 @@ function onRoom(gltf) {
     P.needsUpdate = true; o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere();
     moveW(o, 0, 0, -0.13);
   });
+  // v2: the desk 15 cm deeper (front to back, seen from the player), grown away from the player so its near edge stays where it was:
+  // the top and apron stretch (every vertex on the far half moves back), the far legs move back with them. Tables 2 and 3 are copies
+  // of this desk (modules/conveyor.js), so they come out the same size.
+  { const MID = 0.49; root.updateMatrixWorld(true);
+    ['Desk', 'Cube008'].forEach(n => {
+      const o = root.getObjectByName(n); if (!o || !o.isMesh) return;
+      const inv = o.matrixWorld.clone().invert(), P = o.geometry.attributes.position, V = new THREE.Vector3();
+      for (let i = 0; i < P.count; i++) { V.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld); if (V.x < MID) V.x -= DESK_DEEPER; V.applyMatrix4(inv); P.setXYZ(i, V.x, V.y, V.z); }
+      P.needsUpdate = true; o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere();
+    });
+    ['Cube010', 'Cube023', 'Cube009', 'Cube026'].forEach(n => { const o = root.getObjectByName(n); if (!o) return;
+      if (new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()).x < MID) moveW(o, -DESK_DEEPER, 0, 0); });
+  }
   { const rolls = root.getObjectByName('PaperRollRack'); if (rolls) rolls.visible = false; }   // shown on the wrapping table (conveyor.js)
   if (HerbGarden) try {   // herbs.js: edit there, both pages follow
     let picked = 0;

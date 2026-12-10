@@ -184,10 +184,10 @@ const GUIDE = { x: 0.19, z: -0.081, lift: 0.04, tilt: 45, scale: 0.9 };
 const DESK_Y = 0.905;          // desk top in the new space (room setup lifts the desk 0.2 m)
 const L = {
   // the player stands still at STAND (index.html uses the same spot: x 1.07, z 0, facing -x) and everything is laid out within
-  // arm's reach on the lifted desk (x 0.16..0.82, z -0.81..0.68, top y 0.905): left (+z) basket + fir, book, mold; centre mortar;
+  // arm's reach on the lifted desk (x 0.01..0.82 since it was made 15 cm deeper, z -0.81..0.68, top y 0.905): left (+z) basket + fir, book, mold; centre mortar;
   // right (-z) board, knife, mug and the 2-tier bottle shelf; herb tray on the bookshelf to the left; drawer cabinet behind-left
   stand:   new THREE.Vector3(1.07, 0, 0),
-  book:    new THREE.Vector3(0.354, DESK_Y, -0.20),            // behind the mortar, right of the drawer chest (12 cm right of 정서's mark -0.081: the eucalyptus pot stands beside the chest)
+  book:    new THREE.Vector3(0.354, DESK_Y, -0.081),           // where 정서 marked it (behind the mortar, right of the drawer chest)
   mortar:  new THREE.Vector3(0.63, DESK_Y, 0.02),
   pestle:  new THREE.Vector3(0.74, DESK_Y + 0.012, 0.16),     // a little further out so it clears the 1.5x mortar
   board:   new THREE.Vector3(0.647, DESK_Y, -0.512),           // board 1.5x (about 33 x 20 cm), in front of the bottle rack where 정서 marked it; the knife block stands right of it
@@ -195,7 +195,7 @@ const L = {
   // across the desk (z), the slot running toward the player so the knife's handle leans out toward you. The knife lives in it.
   knifeBlock: { pos: new THREE.Vector3(0.645, DESK_Y, -0.742), yaw: Math.PI },
   mold:    new THREE.Vector3(0.66, DESK_Y, -0.20),             // between the mortar and the cutting board (the fruit basket took its old spot)
-  basket:  new THREE.Vector3(0.715, DESK_Y, 0.33),             // between the drawer chest and the pestle (a little out from 정서's mark 0.682, 0.384: the chest grew)
+  basket:  new THREE.Vector3(0.682, DESK_Y, 0.384),            // where 정서 marked it (between the drawer chest and the pestle)
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
   firPot:  new THREE.Vector3(0.40, DESK_Y + 0.241, 0.43),       // the eucalyptus pot, on top of the drawer chest (chest top = desk + 0.241)
   drawers: ['cedarwood', 'rosewood', 'ginger', 'cinnamon', 'vanilla', 'fir'],   // the chest's drawers, top row left to right, then the bottom row
@@ -973,7 +973,7 @@ export class Flow {
       });
       this.liftVanity(v);
       // its front (+z in the model) toward the player (+x), in the middle of the lane, on the floor
-      v.rotation.y = Math.PI / 2; v.position.set((LANE.x0 + LANE.x1) / 2, 0, LANE.stopZ);
+      v.rotation.y = Math.PI / 2; v.position.set(0.49, 0, LANE.stopZ);   // (where the lane's middle was before the desk grew 15 cm deeper)
       const t3 = this.table3;
       for (const c of [...t3.children]) if (/^Table3_Basin_/.test(c.name)) c.removeFromParent();   // the copied desk goes
       t3.userData.surfaces = [];
