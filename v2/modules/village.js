@@ -583,6 +583,8 @@ export function createVillage(THREE, { root, scene, inside = new THREE.Vector3()
     group, placePine, sleighDuration: DUR,
     sleigh() { flying = T.value; lastEmit = T.value; tb.fill(-99); sleigh.visible = trail.visible = true; bellsStart(); return DUR; },
     get flying() { return flying >= 0; },
+    /** where the sleigh is heard from (world, 5 m out in its direction, like the bells), or null when it is not flying */
+    sleighAt() { return flying >= 0 && sleigh.visible ? group.localToWorld(_p.clone().normalize().multiplyScalar(5)) : null; },
     debugTime(t) { fixedT = t; }
   };
 }
