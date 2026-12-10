@@ -1958,12 +1958,21 @@ export class Flow {
     this.tween(1.2, k => { const e = ease.inOut(k); this.book.position.lerpVectors(p0, hm.pos, e); this.book.quaternion.slerpQuaternions(q0, hm.quat, e); this.book.scale.lerpVectors(s0, hm.scale, e); });
     this.pages.set({ view: 'work' });
     this.makeMold();
-    this.setHint('03 Gather · Base', 'Pick up the Fairy Sugar and Star Powder bottles on the right of the workbench and tilt them over the mortar to pour. (PC: drag a bottle over the mortar and hold R to tilt)');
-    this.setMarkers([this.bottles[this.nextNeeded()]]);                     // one at a time, in recipe order
+    this.setGuide(null); this.setMarkers([]);                                // v2: the motion guide + the arrow wait until Santa's first line is over
+    const showBase = () => {
+      if (this.s.step !== 'base') return;
+      this.setHint('03 Gather · Base', 'Pick up the Fairy Sugar and Star Powder bottles on the right of the workbench and tilt them over the mortar to pour. (PC: drag a bottle over the mortar and hold R to tilt)');
+      const id = this.nextNeeded(); this.setMarkers(id && this.bottles[id] ? [this.bottles[id]] : []);   // one at a time, in recipe order
+    };
     // the book is back on the table (1.2 s): Santa's last two opening lines, then the base step's line
     const lines = OPENING.afterBook || [], step = 5.2; let t = 1.3;
     lines.forEach(l => { this.later(t, () => { if (this.s.step === 'base') this.santaSay(l, step - 0.2); }); t += Math.max(step, this.sayTime(l, step - 0.2) + 0.3); });   // (a line in two bubbles takes longer)
-    this.later(t, () => { if (this.s.step === 'base') this.stageSay('base'); });
+    this.later(t, () => {
+      if (this.s.step !== 'base') return;
+      this.stageSay('base');
+      // once he has finished saying it (the recording's length; unvoiced: the time to read it)
+      this.later(this.voice?.has('base') ? this.voice.length('base') + 0.2 : this.sayTime(STAGE_LINES.base, 6) - 1.5, showBase);
+    });
   }
   needed() { const r = this.s.recipe; return r ? [...BASE, ...r.naturals] : []; }
   nextNeeded() { return this.needed().find(id => !this.s.done.has(id)); }
