@@ -54,6 +54,7 @@
   #start button:disabled { cursor:wait; }
   #loading { display:none !important; }   /* the title screen is the loading screen now */
   body.locked #start, body.started #start, body.xr #start { display:none; }
+  html:not(.tune) #hud { display:none; }   /* developer sliders (brightness / bloom / lights): never shown to players, only with ?tune in the address */
   body:not(.started):not(.xr) #hud { display:none; }   /* settings panel appears once the game has started */
   body.locked #hud { opacity:.35; pointer-events:none; }
   #cams, #mode, #pad { display:none !important; }
@@ -67,6 +68,7 @@
 </style>
 </head>
 <body>
+<script>if (/[?&]tune\b/.test(location.search)) document.documentElement.classList.add('tune');</script>
 <div id="app"></div>
 
 <div id="loading"><div style="color:#ffd9a8;font-size:14px">Loading the workshop…</div><div id="bar"><i></i></div></div>
