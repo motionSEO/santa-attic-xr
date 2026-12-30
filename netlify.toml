@@ -1,0 +1,10 @@
+# Netlify 릴리즈 설정. main 에 머지되면 v2 게임이 사이트 첫 화면(/)으로 배포된다.
+[build]
+  command = "bash _tools/build-netlify.sh"
+  publish = "dist"
+
+# 예전 GitHub Pages 식 주소(/v2/)로 들어와도 게임이 열리게
+[[redirects]]
+  from = "/v2/*"
+  to = "/:splat"
+  status = 301
