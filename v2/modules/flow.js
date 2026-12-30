@@ -109,7 +109,8 @@ export const ING = {
   turmeric:   { name: 'Turmeric', location: 'shelf', action: 'pour', color: '#e9a21f' },
   coconutOil: { name: 'Coconut Oil', location: 'shelf', action: 'pour', color: '#f6f1e4' }
 };
-const LOC = { basket: 'fruit basket, right', pot: 'pots on the left shelf', drawer: 'drawers, left', shelf: 'bottles, right' };
+const DRAWER_STOCK = 4;   // pieces of its ingredient in each drawer of the chest
+const LOC = { basket: 'fruit basket, right', pot: 'pots on the drawer chest, left', drawer: 'drawers, left', shelf: 'bottles, right' };
 // the liquid bottles and the colour of what runs out of them (the pack's coconut oil drop colour; benzoin a warm amber)
 const LIQUID = { coconutOil: '#ffecc0', benzoin: '#d9a050' };
 const ACT = { pour: 'tilt and pour', cutSqueeze: 'cut and squeeze', slice: 'slice and add', leaves: 'pick the leaves',
@@ -182,7 +183,7 @@ const GUIDE = { x: 0.19, z: -0.081, lift: 0.04, tilt: 45, scale: 0.9 };
 const DESK_Y = 0.905;          // desk top in the new space (room setup lifts the desk 0.2 m)
 const L = {
   // the player stands still at STAND (index.html uses the same spot: x 1.07, z 0, facing -x) and everything is laid out within
-  // arm's reach on the lifted desk (x 0.16..0.82, z -0.81..0.68, top y 0.905): left (+z) basket + fir, book, mold; centre mortar;
+  // arm's reach on the lifted desk (x 0.01..0.82 since it was made 15 cm deeper, z -0.81..0.68, top y 0.905): left (+z) basket + fir, book, mold; centre mortar;
   // right (-z) board, knife, mug and the 2-tier bottle shelf; herb tray on the bookshelf to the left; drawer cabinet behind-left
   stand:   new THREE.Vector3(1.07, 0, 0),
   book:    new THREE.Vector3(0.354, DESK_Y, -0.081),           // where 정서 marked it (behind the mortar, right of the drawer chest)
@@ -193,6 +194,7 @@ const L = {
   // across the desk (z), the slot running toward the player so the knife's handle leans out toward you. The knife lives in it.
   knifeBlock: { pos: new THREE.Vector3(0.645, DESK_Y, -0.742), yaw: Math.PI },
   mold:    new THREE.Vector3(0.66, DESK_Y, -0.20),             // between the mortar and the cutting board (the fruit basket took its old spot)
+  eucaPot: new THREE.Vector3(0.63, DESK_Y, 0.62),             // the eucalyptus pot: between the drawer chest and the fruit basket, at the desk's left end
   basket:  new THREE.Vector3(0.682, DESK_Y, 0.384),            // where 정서 marked it (between the drawer chest and the pestle)
   bottles: { fairySugar: [0.765, -0.62], starDust: [0.765, -0.70], benzoin: [0.765, -0.78], turmeric: [0.68, -0.66], coconutOil: [0.68, -0.75] },   // index.html puts them on the shelf
   firPot:  new THREE.Vector3(0.40, DESK_Y + 0.241, 0.43),       // the eucalyptus pot, on top of the drawer chest (chest top = desk + 0.241)
@@ -769,10 +771,7 @@ export class Flow {
     this.fruits = {};
     [['bergamot', -0.035], ['lemon', 0.035]].forEach(([id, dz]) => this.spawnFruit(id, dz, false));
     const euca = this.make('eucaPot', PH.eucaPot); euca.position.copy(L.firPot); G.add(euca);
-    if (this.drawerSet?.drawers?.length) {                                   // on the drawer chest's top, above its left-hand (Cedarwood) drawer
-      const ds = this.drawerSet, top = ds.box.max.y, p = ds.drawers[0].group.getWorldPosition(V());
-      euca.position.set(p.x, top, p.z);
-    }
+    euca.position.copy(L.eucaPot);                                           // on the desk between the drawer chest and the fruit basket (where 정서 asked)
     const eucaPlant = euca.userData.placeholder.userData.plant; if (eucaPlant && this.garden) this.garden.addPlant(eucaPlant, 'eucalyptus');
     // drawers of the bookcase: each holds one ingredient
     this.drawers = [];
@@ -782,7 +781,7 @@ export class Flow {
         const id = L.drawers[i]; if (!id) return;
         const front = x.parts[0].o, plate = x.parts.find(p => /^NameTag/.test(p.o.name))?.o || front;
         const c = new THREE.Box3().setFromObject(front).getCenter(V());
-        const d = { obj: front, ds: x, id, c, tag: plate, open: false, item: null };
+        const d = { obj: front, ds: x, id, c, tag: plate, open: false, item: null, stock: [] };
         this.drawers.push(d);
         this.knobGrab(d);
       });
@@ -795,7 +794,7 @@ export class Flow {
         const c = new THREE.Box3().setFromObject(d).getCenter(V());
         const tag = labelPlane(ING[id].name, 0.07); tag.position.set(c.x, c.y + 0.0, 0.738); tag.rotation.y = Math.PI; G.add(tag);
         const p0 = d.position.clone(), local = d.parent.worldToLocal(c.clone().add(V(0, 0, -0.11))).sub(d.parent.worldToLocal(c.clone()));
-        this.drawers.push({ obj: d, id, c, tag, p0, open: false, delta: local, item: null });
+        this.drawers.push({ obj: d, id, c, tag, p0, open: false, delta: local, item: null, stock: [] });
       });
     }
     // CONVEYOR (modules/conveyor.js): table 1 = this desk; table 2 = wrapping (the paper rolls from the bookshelf on it);
@@ -970,7 +969,7 @@ export class Flow {
       });
       this.liftVanity(v);
       // its front (+z in the model) toward the player (+x), in the middle of the lane, on the floor
-      v.rotation.y = Math.PI / 2; v.position.set((LANE.x0 + LANE.x1) / 2, 0, LANE.stopZ);
+      v.rotation.y = Math.PI / 2; v.position.set(0.49, 0, LANE.stopZ);   // (where the lane's middle was before the desk grew 15 cm deeper)
       const t3 = this.table3;
       for (const c of [...t3.children]) if (/^Table3_Basin_/.test(c.name)) c.removeFromParent();   // the copied desk goes
       t3.userData.surfaces = [];
@@ -2173,22 +2172,47 @@ export class Flow {
     }
     if (!d.ds && d.open && !(d.item && d.item.parent)) this.later(0.35, () => this.spawnDrawerItem(d));
   }
-  // the ingredient lies inside its drawer and rides with it: pull the drawer open by its knob, then take it out by hand
-  spawnDrawerItem(d) {
+  // the ingredients lie inside their drawer and ride with it: pull the drawer open by its knob, then take them out by hand.
+  // Each drawer holds DRAWER_STOCK of its ingredient side by side (d.stock = the ones still inside). Every one is its own
+  // grabbable, and a pinch / fist / click takes the single nearest one, so one grab = exactly one piece. The drawer refills
+  // when it is opened again after its last piece was taken.
+  fillDrawer(d) {
+    const ws = d.ds.slot.getWorldScale(V()).x, w = d.ds.floor.w * ws;                 // floor width in metres
+    const wide = d.id === 'ginger' || d.id === 'fir', each = wide ? 0.03 : 0.022;        // room per piece across the drawer (metres)
+    const n = Math.max(2, Math.min(DRAWER_STOCK, Math.floor(0.95 * w / each)));          // as many as fit side by side (ginger: 3 in a small drawer)
+    const gap = Math.min(w / n, wide ? 0.05 : 0.035) / ws;                               // spacing in slot space, centred
+    // a bed of paper shreds raises the floor so the pieces show over the drawer's tall front (and reach in less deep)
+    if (!d.bed) {
+      const f = d.ds.floor, h = f.wall * 0.55, bed = new THREE.Mesh(new THREE.BoxGeometry(f.w + 0.012, h, f.d), mat(0xc9a46a, { roughness: 1 }));
+      bed.position.set(0, h / 2, 0); bed.name = 'DrawerBed'; d.ds.slot.add(bed); d.bed = h;
+    }
+    for (let i = 0; i < n; i++) this.spawnDrawerItem(d, (i - (n - 1) / 2) * gap, i);
+  }
+  spawnDrawerItem(d, u = 0, i = 0) {
     const id = d.id, it = this.make('ing_' + id, () => PH.stick(id));
-    it.userData.ing = id; d.item = it;
+    it.userData.ing = id;
     if (ING[id].action === 'break' || ING[id].action === 'tear') it.userData.breakable = true;
     if (d.ds) {
       // the chest's drawers are open boxes: it lies on the floor inside, along the drawer, and rides with it. Reach in and take it.
-      const ds = this.drawerSet, slot = d.ds.slot, p = ds.floorPoint(d.ds);
-      slot.add(it); it.position.set(0, 0.002, 0); it.rotation.set(0, Math.PI / 2, 0);
-      slot.updateWorldMatrix(true, false); it.scale.setScalar(0.8 / slot.getWorldScale(V()).x);
-      it.updateWorldMatrix(true, true); this.conv?.clip(it);
-      this.grab(it, { modes: ['pinch', 'fist'], reach: 0.05 });
-      it.userData.home = { pos: p.clone(), quat: it.getWorldQuaternion(new THREE.Quaternion()) };
-      it.userData.inDrawer = d;
+      const slot = d.ds.slot, jit = Math.sin(i * 12.9898 + id.length) * 0.5;   // a hair crooked each, not a perfect row
+      slot.add(it); it.position.set(u, (d.bed || 0) + 0.002, -d.ds.floor.d * 0.12 + jit * 0.012);   // on the bed, a little towards the back it.rotation.set(0, Math.PI / 2 + jit * 0.18, 0);
+      slot.updateWorldMatrix(true, false); it.scale.setScalar((id === 'ginger' ? 0.65 : 0.8) / slot.getWorldScale(V()).x);
+      it.updateWorldMatrix(true, true);
+      { // lengthwise along the drawer (front to back), so they lie side by side: the models do not all have their long side on the same axis
+        const inv = slot.matrixWorld.clone().invert(), sb = new THREE.Box3().setFromObject(it).applyMatrix4(inv), sz = sb.getSize(V());
+        if (sz.x > sz.z) { it.rotation.y += Math.PI / 2; it.updateWorldMatrix(true, true); }
+      }
+      this.conv?.clip(it);
+      this.addHitProxy(it, 0.02);                                              // a slim click box: the mouse takes the piece under it, not its neighbour
+      const g = this.grab(it, { modes: ['pinch', 'fist'], reach: 0.035 });
+      // the hub takes the single nearest grabbable. The pieces lie close together (their boxes touch), so "nearest" is measured
+      // to each piece's centre: the hand gets the one it is on, never two
+      if (g) { const bx = new THREE.Box3(), c = V(); g.distance = (q) => { bx.setFromObject(it).getCenter(c); return Math.max(0, c.distanceTo(q) - 0.012); }; }
+      it.userData.home = { pos: wp(it), quat: it.getWorldQuaternion(new THREE.Quaternion()) };
+      it.userData.inDrawer = d; d.stock.push(it);
       return;
     }
+    d.item = it;
     // no painted cabinet: the old way (flies out in front of the cabinet)
     const p = d.c.clone().add(V(0.17, 0.03, 0));
     it.position.copy(this.group.worldToLocal(p.clone())); this.group.add(it);
@@ -3828,7 +3852,9 @@ export class Flow {
     if (o === this.fruits.bergamot || o === this.fruits.lemon) { if (this.board.userData.item === o) this.board.userData.item = null; }
     if (o.userData.onBoard) { o.userData.onBoard = false; if (this.board.userData.item === o) this.board.userData.item = null; }
     const d = this.drawers.find(x => x.item === o); if (d) this.unfloat(o);
-    o.userData.inDrawer = null;                                              // taken out of its drawer
+    const dIn = o.userData.inDrawer;                                         // taken out of its drawer: one piece leaves the stock
+    if (dIn) { dIn.stock = dIn.stock.filter(x => x !== o); dIn.item = o; }
+    o.userData.inDrawer = null;
     // v2: the full mortar in hand: show where it goes (ring + arrow on the mold, the pour-tilt hand guide)
     if (o === this.mortar && this.s.step === 'pour') {
       this.setMarkers([this.mold]); this.setGuide('pour');
@@ -4007,8 +4033,12 @@ export class Flow {
     if (bl?.visible) bl.position.copy(bl.userData.local).applyMatrix4(bl.userData.frame.matrixWorld);
     this.warmTick();
     for (const d of this.drawers) {
-      if (d.ds && d.ds.t > 0.12 && !(d.item && d.item.parent)) this.spawnDrawerItem(d);   // an open drawer holds its ingredient
-      if (d.item?.userData.inDrawer) d.item.visible = d.ds.t > 0.1;                     // tucked away while the drawer is shut
+      if (!d.ds) continue;
+      d.stock = d.stock.filter(x => x.parent && x.userData.inDrawer === d);
+      const open = d.ds.t > 0.12;
+      if (open && !d.wasOpen && !d.stock.length) this.fillDrawer(d);                   // opened (again) with nothing inside: it is full of its ingredient
+      d.wasOpen = open;
+      for (const x of d.stock) x.visible = d.ds.t > 0.1;                                 // tucked away while the drawer is shut
     }
     this.updateSanta(dt);
     this.updateBubble(dt);

@@ -444,6 +444,8 @@ class DrawerSet {
   // the cabinet can be moved / turned after it is made (conveyor table): positions are kept in cabinet space and turned to world here
   get box() { return new THREE.Box3().setFromObject(this.cab); }
   get center() { return this.box.getCenter(new THREE.Vector3()); }
+  // a point on the chest's top surface, u = -1..1 from its Cedarwood end to its Fir-Needles end (seen from the front), world space
+  topPoint(u = 0) { this.chest.object.updateWorldMatrix(true, false); const p = this.chest.object.localToWorld(new THREE.Vector3(u * 0.6, 0, 0)); p.y = new THREE.Box3().setFromObject(this.chest.object).max.y; return p; }   // (the chest itself: not what stands on it)
   worldDir() { return this.dirL.clone().transformDirection(this.cab.matrixWorld); }
   knobPos(d) { return this.cab.localToWorld(d.closedKnob.clone()).addScaledVector(this.worldDir(), d.travel * d.t); }
   // a point on the floor inside drawer d (u, v in -1..1 across / along it), in world space
